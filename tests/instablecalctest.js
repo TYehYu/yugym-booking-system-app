@@ -3,7 +3,7 @@
    每月金額（上＝員工自付、下＝公司負擔）；編輯視窗即時試算。
    費率沿用薪資頁那一套（2026 官方）。 */
 const fs=require('fs');
-const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
+const src=fs.readFileSync(process.env.INDEX_PATH||require('path').join(__dirname,'../index.html'),'utf8');
 
 let pass=0,fail=0;
 const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
@@ -64,7 +64,7 @@ ok('★ 級距欄顯示金額（沒設定時顯示「未設定」），編輯統
    src.includes('<td data-label="投保級距 · 加保日">${c.insured_grade?`<b style="font-size:var(--ui-fs-5)">$${Number(c.insured_grade).toLocaleString()}</b>`:\'<span class="ui-help">未設定</span>\'}'));
 ok('★ 加保日顯示在級距下面', /加保 \$\{String\(c\.insured_enroll_date\)\.slice\(5\)\.replace\('-','\/'\)\}/.test(src));
 ok('★ 編輯視窗：級距與加保日提到最上面，改了即時試算',
-   /<label class="ui-label">投保級距（金額）\*<\/label><input class="ui-input" type="number" id="ins-grade"[^>]*oninput="insPreview/.test(src)
+   /<label class="ui-label"(?: for="ins-grade")?>投保級距（金額）\*<\/label><input class="ui-input" type="number" id="ins-grade"[^>]*oninput="insPreview/.test(src)
    && /function insPreview\(\)\{/.test(src)
    && /合計：員工自付/.test(src));
 ok('　　費率說明列在表格下方（含健保下限與眷屬未計入）',

@@ -15593,6 +15593,23 @@ body.ink .tcard-row .tcard-co:not(.tcard-leavetag){display:none;}
   .cal-ev.cal-ev-std:not(.cag-std) .evc-br{display:none;}
 }
 
+/* 跑步機標籤帶編號（2026-11-28）：「跑1／跑2」。編號 .v-n 只存在縮寫版（.v-ab）裡，完整名稱版（.v-fl）不帶。
+   由 calFitVenueNo 依實測加 class：
+     .use-ab＝完整名稱放不下 → 強制用縮寫版（原本只有卡寬 ≤59px 才換）；
+     .no-n ＝連「跑N」也放不下 → 收掉編號，退回原本單字「跑」。不顯示被切的「跑…」。
+   ⚠ 選擇器都帶 .br-v.use-ab／.br-v.no-n 或 .evc-br:has(.v-n)，沒有編號的標籤（教室、無編號跑步機）完全不受影響。 */
+.cal-ev.cal-ev-std:not(.cag-std) .evc-br .v-n{display:inline;}
+.cal-ev.cal-ev-std:not(.cag-std) .evc-br .br-v.use-ab .v-fl{display:none;}
+.cal-ev.cal-ev-std:not(.cag-std) .evc-br .br-v.use-ab .v-ab{display:block;}
+.cal-ev.cal-ev-std:not(.cag-std) .evc-br .br-v.no-n .v-n{display:none;}
+/* 44–59px 的卡右下角原本預留 38px 給左下徽章（分期／續約），沒有徽章時那段是空的；
+   帶編號的縮寫只在「沒有左下徽章」時放寬到卡寬−8px，才放得下「跑1」。有徽章時維持原本的 −22px。
+   ⚠ 只限 >44px～59px：≤44px 原本就是卡寬−4px（比 −8px 寬），不能再收緊；用 44.01 而不是 45，
+     因為卡寬常是小數（44.4px 既不滿足 ≤44 也不滿足 ≥45，原本那一段就掉在縫隙裡）。 */
+@container (min-width:44.01px) and (max-width:59px){
+  .cal-ev.cal-ev-std:not(.cag-std):not(:has(.evc-bl)) .evc-br:has(.v-n){max-width:calc(100% - 8px);}
+}
+
 /* 手機櫃檯月曆：隔離同名儀表板 mc-head 的直排樣式。 */
 #fd-cal{min-width:0;max-width:100%;}
 #fd-cal .mc-head{display:grid;grid-template-columns:40px minmax(0,1fr) 40px;align-items:center;gap:8px;margin-bottom:14px;}
@@ -15744,6 +15761,18 @@ body.ink .tcard-row .tcard-co:not(.tcard-leavetag){display:none;}
 .ui-lvcard .ui-btn{margin-top:var(--ui-sp-3)}
 @media(min-width:721px){.ui-mob-only{display:none!important}}
 @media(max-width:720px){.ui-desk-only{display:none!important}}
+/* 薪資與勞健保視窗（2026-11-28）：「正在編輯誰」橫幅＋視窗內長字串／數字對齊。只新增，不改既有規則。 */
+.ui-target{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-sp-2);padding:var(--ui-sp-3);border:1.5px solid var(--ui-brand);background:var(--ui-brand-soft);border-radius:var(--ui-r-md);min-width:0}
+.ui-target__k{flex:none;font-size:var(--ui-fs-2);font-weight:800;color:var(--ui-brand)}
+.ui-target__v{min-width:0;flex:0 1 auto;font-size:var(--ui-fs-5);font-weight:800;color:var(--ui-text);overflow-wrap:anywhere;word-break:break-word}
+.ui-target .ui-help{flex:1 1 100%}
+.ui-target--shop{border-color:#b48a56;background:var(--ui-warn-bg)}
+.ui-target--shop .ui-target__k{color:var(--ui-warn-fg)}
+.ui-wraptitle{min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+.ui-salbody{padding-right:8px;min-width:0;overflow-wrap:anywhere}
+.ui-salbody input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
+.ui-salbody .ui-card,.ui-salbody .ui-note{min-width:0}
+.ui-salbody .ui-card .ui-card{background:var(--ui-bg-2)}
 /*UI-SPEC:END*/
 </style>
 </head>
@@ -16042,8 +16071,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261128.0020';
-const APP_VERSION_LABEL = 'v261128.0020';
+const APP_VERSION = '261128.2305';
+const APP_VERSION_LABEL = 'v261128.2305';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -31088,10 +31117,18 @@ async function renderCalendar(opts){
          ⚠ 左下空間不足時改顯示白色「！」，底色沿用同一個狀態色。
          ⚠ 請假卡維持原本的紅色「請假」標籤；遮蔽卡不畫。 */
       const _brVn = _vnShort.trim().replace(/^訓練架$/, '');
+      /* 窄卡的跑步機縮寫帶編號（2026-11-28 使用者：「空間不足時改成『跑1』『跑2』」）——
+         編號只認這一筆預約實際存的 venue_unit（treadmill_1／treadmill_2），
+         不看欄位順序、不看畫面位置、也不從備註猜（舊系統匯入的「教室:跑步機2」不算）。
+         ⚠ 併成一張的雙台卡（_units>1）佔兩台，單一編號不成立 → 不給；
+           venue_unit 不是 treadmill_數字（缺、只有 treadmill、其他場地）也不給，維持原本單字「跑」。
+         ⚠ 只加在縮寫那一版（.v-ab）；完整名稱「跑步機」放得下時照舊，不加編號。 */
+      const _brNo = (selfVenueLabel(b)==='跑步機' && !(Number(b._units)>1))
+        ? ((String(b.venue_unit||'').match(/^treadmill_(\d{1,2})$/)||[])[1]||'') : '';
       const _brCo = (!hideMember && _coachObj && !bkIsCoachLeave(b)) ? {f:_coFull, a:_coAbbr, o:String(_coFull||_coAbbr||'').charAt(0)} : null;
       const _brSub = (_brCo && b.substitute_coach_id) ? true : false;
       const _brOut = (hideMember || bkIsCoachLeave(b) || (!_brVn && !_brCo)) ? '' :
-        `<span class="evc-br">${_brVn?`<i class="br-v"><b class="v-fl">${_tipEscEarly(_brVn)}</b><b class="v-ab">${_tipEscEarly(_brVn.charAt(0))}</b></i>`:''}${
+        `<span class="evc-br">${_brVn?`<i class="br-v"><b class="v-fl">${_tipEscEarly(_brVn)}</b><b class="v-ab">${_tipEscEarly(_brVn.charAt(0))}${_brNo?`<span class="v-n">${_brNo}</span>`:''}</b></i>`:''}${
           _brCo?`<i class="br-c"><b class="c-fl">${_tipEscEarly(_brCo.f)}${_brSub?'（代）':''}</b><b class="c-ab">${_tipEscEarly(_brCo.a)}${_brSub?'代':''}</b></i>`:''}</span>`;
       const _blKind = hideMember ? '' : (_renewAlert ? 'rn' : (_payAlert ? 'in' : ''));
       const _blOut = _blKind
@@ -32180,6 +32217,45 @@ function selfVenueLabel(b){
   return '';
 }
 function CAL_isGroupCat(b){ return bkIsGroup(b); }
+/* 桌機行事曆課卡右下角的跑步機標籤：完整「跑步機」放得下就用完整名稱；放不下改成「跑1／跑2」；再放不下才退回原本的單字「跑」。
+   （2026-11-28 使用者：「空間不足時改成『跑1』『跑2』」；不能被切成「跑…」）
+   ⚠ 只處理「有編號」的標籤（.v-n 只在 venue_unit 是 treadmill_數字、且不是併成一張的雙台卡時才有）；
+     沒有編號的（合併雙台、只有 treadmill、舊匯入）完全維持原本顯示，不捏造編號。
+   ⚠ 只加／拿掉 .use-ab（強制用縮寫版）與 .no-n（收掉編號），不改任何位置、尺寸或資料。
+   量法：橫排比寬度（i.scrollWidth>clientWidth；高度因字形比行高多 2px 會誤報，不量）；
+         直書（又窄又矮的卡，標籤改右緣直排）寬度量不準，改看標籤底緣是否還在卡片內。 */
+function calFitVenueNo(root){
+  const ns=(root||document).querySelectorAll('.evc-br .v-n');
+  const spans=[...ns].map(n=>n.closest('.br-v')).filter(Boolean);
+  spans.forEach(i=>i.classList.remove('use-ab','no-n'));
+  const over=i=>{
+    if(/^vertical/.test(getComputedStyle(i).writingMode)){
+      const c=i.closest('.cal-ev'); return !!(c && i.getBoundingClientRect().bottom>c.getBoundingClientRect().bottom-2);
+    }
+    return i.scrollWidth>i.clientWidth+0.5;
+  };
+  spans.forEach(i=>{
+    if(!i.getClientRects().length) return;
+    const vf=i.querySelector('.v-fl');
+    if(vf && vf.getClientRects().length){            // 目前顯示的是完整名稱
+      if(!over(i)) return;                            // 放得下：維持完整名稱
+      i.classList.add('use-ab');                      // 放不下：改縮寫「跑N」
+    }
+    const ab=i.querySelector('.v-ab'); if(!ab||!ab.getClientRects().length) return;
+    if(over(i)) i.classList.add('no-n');              // 「跑N」也放不下：退回單字「跑」
+  });
+}
+let _calFitVnTimer=null, _calFitVnRO=null;
+function calFitVenueNoSoon(){
+  const host=document.querySelector('.cal-body-wrap')||document;
+  calFitVenueNo(host);
+  if(document.fonts&&document.fonts.ready) document.fonts.ready.then(()=>{ const h=document.querySelector('.cal-body-wrap'); if(h) calFitVenueNo(h); });
+  try{
+    if(_calFitVnRO){ _calFitVnRO.disconnect(); _calFitVnRO=null; }
+    const w=document.querySelector('.cal-body-wrap');
+    if(w && typeof ResizeObserver==='function'){ _calFitVnRO=new ResizeObserver(()=>{ clearTimeout(_calFitVnTimer); _calFitVnTimer=setTimeout(()=>{ const h=document.querySelector('.cal-body-wrap'); if(h) calFitVenueNo(h); },80); }); _calFitVnRO.observe(w); }
+  }catch(_){}
+}
 /* 行事曆卡 hover 跟游標提示（2026-07-25 使用者指示）：白底黑字浮框，內容 data-tip（時間/會員/教練，
    團課逐人分行）。委派在 document 上、只初始化一次；浮框 pointer-events:none 不干擾點擊。 */
 function initCalCursorTip(){
@@ -34443,6 +34519,7 @@ PAGES.calendar=async function(){
   initCalSwipe(document.querySelector('.cal-body')); // 左右滑換週（含手機）
   initCalHoverPreview(); // Phase 3：日檢視 Hover 新增預覽卡
   fitCalWrapHeight(); // 填滿視窗剩餘高度（須在內容進 DOM 後量測）
+  calFitVenueNoSoon();   // 窄卡右下角「跑1／跑2」放不下編號就退回「跑」
   // 還原捲動位置（拖曳移動/操作後不跳回 08:00）
   if(window._calScrollTop!=null){
     const _sb=document.querySelector('.cal-body');
@@ -54020,56 +54097,58 @@ async function renderSalaryTemplates(targetId){
      </div><div style="display:flex;flex-direction:column;gap:12px">${globalCard}${cards}</div>`;
 }
 // ── 全域制度編輯 ──
+function sgInsRowHtml(i,x){
+  /* 一個級距＝一張小卡；三個金額欄各自有標籤（原本只有 placeholder 或沒有標籤）。id 與讀取規則不變。 */
+  return `<div class="ui-card"><div class="ui-card__title">級距 ${i+1}</div>
+    <div class="ui-field"><label class="ui-label" for="sg-ins-grade-${i}">投保級距（金額）</label><input class="ui-input" type="text" id="sg-ins-grade-${i}" value="${escH(x.grade||'')}" placeholder="如 29500"></div>
+    <div class="ui-field-row"><div class="ui-field"><label class="ui-label" for="sg-ins-le-${i}">勞保·員工</label><input class="ui-input" type="number" id="sg-ins-le-${i}" value="${x.le}"></div>
+    <div class="ui-field"><label class="ui-label" for="sg-ins-he-${i}">健保·員工</label><input class="ui-input" type="number" id="sg-ins-he-${i}" value="${x.he}"></div></div>
+    <div class="ui-field"><label class="ui-label" for="sg-ins-co-${i}">公司負擔（三合一：勞保雇主＋健保雇主＋勞退）</label><input class="ui-input" type="number" id="sg-ins-co-${i}" value="${x.co}"></div>
+  </div>`;
+}
 function openSalaryGlobalEdit(){
   const G=window.SALARY_GLOBAL||{};
   const ins=(G.insurance_levels&&G.insurance_levels.length?G.insurance_levels:[{grade:'',labor_emp:0,labor_co:0,health_emp:0,health_co:0}]);
-  const sec=(t)=>`<div style="font-size:12.5px;font-weight:700;color:var(--green);margin:16px 0 8px;">${t}</div>`;
-  showModal(`<div class="ui-modal"></div><div class="ui-modal-title">全域薪資制度</div>
-    <div style="font-size:12px;color:var(--t2);margin-bottom:6px;">這些數值套用到全體員工的月結試算。改這裡即可，不需改程式。</div>
-    <div style="max-height:62vh;overflow-y:auto;padding-right:4px;">
-      ${sec('① 續約獎金（每張）')}
-      <div class="ui-field"><input class="ui-input" type="number" id="sg-renew" value="${G.renew_bonus??0}"></div>
-      ${sec('② 請假扣薪的時薪分母')}
-      <div class="ui-field"><input class="ui-input" type="number" id="sg-div" value="${G.base_hours_divisor??130}"></div>
-      <ul class="rulelist" style="margin:6px 0;">
-        <li><b>時薪</b>　底薪 ÷ 這個數字（預設 130＝一年的月排班時數中位數）</li>
-        <li><b>為什麼用固定分母</b>　同一個人每個月的時薪才會一樣</li>
-        <li><b>扣薪比例</b>　事假全扣、病假半扣；特休與其他假不扣</li>
-      </ul>
-      ${sec('③ 主管津貼（固定）')}
-      <div class="ui-field"><input class="ui-input" type="number" id="sg-sup" value="${G.supervisor_bonus??0}"></div>
-      ${sec('②-2 生日禮金（生日當月自動加給）')}
-      <div class="ui-field"><input class="ui-input" type="number" id="sg-bday" value="${G.birthday_bonus??1000}"></div>
-      ${sec('④ 主管獎金預設值（2026-08 起：逐位教練達標制）')}
-      <div class="ui-field-row">
-        <div class="ui-field" style="margin:0;"><label class="ui-label">門檻① 課堂</label><input class="ui-input" type="number" id="sg-ldt1" value="${G.leader_t1??80}"></div>
-        <div class="ui-field" style="margin:0;"><label class="ui-label">門檻① 獎金</label><input class="ui-input" type="number" id="sg-ldb1" value="${G.leader_b1??4000}"></div>
+  /* 2026-11-28 版面整理（只改呈現）：長表單照業務分成四張卡，每個欄位都有標籤；
+     視窗頂部標明「這是全店設定」，避免誤以為只改一位。欄位 id、儲存函式（saveSalaryGlobal）與讀取方式都沒動。 */
+  showModal(`<div class="ui-modal ui-modal--wide"></div><div class="ui-modal-title ui-wraptitle">全域薪資制度</div>
+    <div class="ui-modal-body ui-salbody">
+      <div class="ui-target ui-target--shop"><span class="ui-target__k">正在編輯</span><span class="ui-target__v">全店薪資設定</span><span class="ui-badge ui-badge--warn">全店共用</span><span class="ui-help">這些數值套用到全體員工的月結試算，不是只改某一位；改這裡即可，不需改程式。</span></div>
+      <div class="ui-card"><div class="ui-card__title">獎金與津貼</div>
+        <div class="ui-field"><label class="ui-label" for="sg-renew">續約獎金（每張）</label><input class="ui-input" type="number" id="sg-renew" value="${G.renew_bonus??0}"></div>
+        <div class="ui-field"><label class="ui-label" for="sg-bday">生日禮金（生日當月自動加給）</label><input class="ui-input" type="number" id="sg-bday" value="${G.birthday_bonus??1000}"></div>
+        <div class="ui-field"><label class="ui-label" for="sg-sup">主管津貼（固定）</label><input class="ui-input" type="number" id="sg-sup" value="${G.supervisor_bonus??0}"></div>
       </div>
-      <div class="ui-field-row">
-        <div class="ui-field" style="margin:0;"><label class="ui-label">門檻② 課堂</label><input class="ui-input" type="number" id="sg-ldt2" value="${G.leader_t2??100}"></div>
-        <div class="ui-field" style="margin:0;"><label class="ui-label">門檻② 追加獎金</label><input class="ui-input" type="number" id="sg-ldb2" value="${G.leader_b2??2000}"></div>
+      <div class="ui-card"><div class="ui-card__title">請假扣薪的時薪分母</div>
+        <div class="ui-field"><label class="ui-label" for="sg-div">時薪分母（小時）</label><input class="ui-input" type="number" id="sg-div" value="${G.base_hours_divisor??130}"></div>
+        <ul class="rulelist" style="margin:6px 0 0;">
+          <li><b>時薪</b>　底薪 ÷ 這個數字（預設 130＝一年的月排班時數中位數）</li>
+          <li><b>為什麼用固定分母</b>　同一個人每個月的時薪才會一樣</li>
+          <li><b>扣薪比例</b>　事假全扣、病假半扣；特休與其他假不扣</li>
+        </ul>
       </div>
-      <div style="font-size:11px;color:var(--t3);margin:6px 0;">＊這裡只是<b>新主管的預設值</b>。實際計算用的是每位主管自己的名單與金額（員工資料 → 薪資規則 → 主管），這樣分店之後每位主管可以單獨設定。<br>＊2026 年 7 月以前的月份仍用舊的全店總堂數制（每滿 ${G.leader_per_classes??80} 堂 $${Number(G.leader_per_amount??4000).toLocaleString()}），歷史薪資不受影響。</div>
-      ${sec('⑤ 勞健保級距表（員工負擔／公司三合一負擔）')}
-      <div id="sg-ins">${ins.map((x,i)=>`<div style="border:1px solid var(--bd);border-radius:8px;padding:8px;margin-bottom:8px;">
-        <div class="ui-field" style="margin:0 0 6px;"><label class="ui-label">投保級距</label><input class="ui-input" type="text" id="sg-ins-grade-${i}" value="${x.grade||''}" placeholder="如 29500"></div>
-        <div class="ui-field-row"><div class="ui-field" style="margin:0;"><label class="ui-label">勞保·員工</label><input class="ui-input" type="number" id="sg-ins-le-${i}" value="${x.labor_emp||0}"></div>
-        <div class="ui-field" style="margin:0;"><label class="ui-label">健保·員工</label><input class="ui-input" type="number" id="sg-ins-he-${i}" value="${x.health_emp||0}"></div></div>
-        <div class="ui-field" style="margin:6px 0 0;"><label class="ui-label">公司負擔（三合一：勞保雇主+健保雇主+勞退）</label><input class="ui-input" type="number" id="sg-ins-co-${i}" value="${x.co_total||((Number(x.labor_co)||0)+(Number(x.health_co)||0))||0}"></div>
-      </div>`).join('')}</div>
-      <button class="ui-btn ui-btn--sm" onclick="sgAddInsRow()">＋ 新增級距</button>
+      <div class="ui-card"><div class="ui-card__title">主管獎金預設值（2026-08 起：逐位教練達標制）</div>
+        <div class="ui-field-row">
+          <div class="ui-field"><label class="ui-label" for="sg-ldt1">門檻① 課堂</label><input class="ui-input" type="number" id="sg-ldt1" value="${G.leader_t1??80}"></div>
+          <div class="ui-field"><label class="ui-label" for="sg-ldb1">門檻① 獎金</label><input class="ui-input" type="number" id="sg-ldb1" value="${G.leader_b1??4000}"></div>
+        </div>
+        <div class="ui-field-row">
+          <div class="ui-field"><label class="ui-label" for="sg-ldt2">門檻② 課堂</label><input class="ui-input" type="number" id="sg-ldt2" value="${G.leader_t2??100}"></div>
+          <div class="ui-field"><label class="ui-label" for="sg-ldb2">門檻② 追加獎金</label><input class="ui-input" type="number" id="sg-ldb2" value="${G.leader_b2??2000}"></div>
+        </div>
+        <div class="ui-note" style="margin-top:4px;">＊這裡只是<b>新主管的預設值</b>。實際計算用的是每位主管自己的名單與金額（員工資料 → 薪資規則 → 主管），這樣分店之後每位主管可以單獨設定。<br>＊2026 年 7 月以前的月份仍用舊的全店總堂數制（每滿 ${G.leader_per_classes??80} 堂 $${Number(G.leader_per_amount??4000).toLocaleString()}），歷史薪資不受影響。</div>
+      </div>
+      <div class="ui-card"><div class="ui-card__title">勞健保級距表（員工負擔／公司三合一負擔）</div>
+        <div id="sg-ins">${ins.map((x,i)=>sgInsRowHtml(i,{grade:x.grade,le:x.labor_emp||0,he:x.health_emp||0,co:x.co_total||((Number(x.labor_co)||0)+(Number(x.health_co)||0))||0})).join('')}</div>
+        <button class="ui-btn ui-btn--sm" style="margin-top:var(--ui-sp-3);" onclick="sgAddInsRow()">＋ 新增級距</button>
+      </div>
     </div>
     <div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">取消</button><button class="ui-btn ui-btn--primary" onclick="saveSalaryGlobal()">儲存</button></div>`);
   window._sgInsCount=ins.length;
 }
 function sgAddInsRow(){
   const i=window._sgInsCount||0; window._sgInsCount=i+1;
-  const d=document.createElement('div'); d.style.cssText='border:1px solid var(--bd);border-radius:8px;padding:8px;margin-bottom:8px;';
-  d.innerHTML=`<div class="form-row" style="margin:0 0 6px;"><label>投保級距</label><input type="text" id="sg-ins-grade-${i}" placeholder="如 29500"></div>
-    <div class="form-2col"><div class="form-row" style="margin:0;"><label>勞保·員工</label><input type="number" id="sg-ins-le-${i}" value="0"></div>
-    <div class="form-row" style="margin:0;"><label>健保·員工</label><input type="number" id="sg-ins-he-${i}" value="0"></div></div>
-    <div class="form-row" style="margin:6px 0 0;"><label>公司負擔（三合一）</label><input type="number" id="sg-ins-co-${i}" value="0"></div>`;
-  document.getElementById('sg-ins').appendChild(d);
+  document.getElementById('sg-ins').insertAdjacentHTML('beforeend', sgInsRowHtml(i,{grade:'',le:0,he:0,co:0}));
 }
 async function saveSalaryGlobal(){
   try{
@@ -54656,9 +54735,10 @@ async function staffHubSalaryCond(id){
   const etTx=(HR_ET_LIST.find(x=>x[0]===et)||[0,'—'])[1];
   const inp=(idv,val)=>`<input class="ui-input" id="${idv}" inputmode="numeric" value="${escH(val)}" oninput="staffHubCondPreview()">`;
   const fld=(label,html,extra)=>`<div class="ui-field"${extra||''}><label class="ui-label">${label}</label>${html}</div>`;
-  showModal(`<div class="ui-modal"></div><div class="ui-modal-title">薪資條件 · ${escH(c0.name||'')}</div>
-    <div class="ui-modal-body">
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="ui-badge">${escH(etTx)}</span><span class="ui-badge${own?'':' ui-badge--muted'}">${own?month.replace('-','/')+' 專屬':(hit?'沿用 '+Number(hit.ym.slice(5))+' 月':'尚未設定')}</span><span class="ui-badge ui-badge--muted">只調整本月起</span></div>
+  showModal(`<div class="ui-modal"></div><div class="ui-modal-title ui-wraptitle">薪資條件</div>
+    <div class="ui-modal-body ui-salbody">
+      <div class="ui-target"><span class="ui-target__k">正在編輯</span><span class="ui-target__v">${escH(c0.name||'')}</span><span class="ui-badge">${escH(etTx)}</span><span class="ui-help">生效月份：${month.replace('-','/')} 起（過去月份不受影響）</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="ui-badge${own?'':' ui-badge--muted'}">${own?month.replace('-','/')+' 專屬':(hit?'沿用 '+Number(hit.ym.slice(5))+' 月':'尚未設定')}</span><span class="ui-badge ui-badge--muted">只調整本月起</span></div>
       ${gap.length?`<div class="ui-note ui-note--warn"><b>缺歷史依據：</b>${gap[0]}${gap.length>1?'～'+gap[gap.length-1]:''} 沒有薪資快照。<label class="ui-check" style="margin-top:8px;align-items:flex-start;font-size:13px"><input type="checkbox" id="shc-gapok" onchange="staffHubCondPreview()"> 我確認這些月份的條件與目前相同，系統可以補齊後再套用新設定</label></div>`:''}
       <div class="ui-card"><div class="ui-card__title">固定薪資</div>
         ${et==='full_time'?fld('底薪（月）',inp('shc-base',cfg.base_salary||0)):'<div class="ui-note" style="margin-bottom:12px">此身分沒有底薪。</div>'}
@@ -55374,26 +55454,36 @@ async function openInsuranceEdit(id){
   const sel=(cur)=>INS_STATUS_OPTS.map(o=>`<option value="${o[0]}" ${cur===o[0]?'selected':''}>${o[1]}</option>`).join('');
   const idn=(c.insurance_identity)||'employee';
   const idnSel=INS_IDENTITY_OPTS.map(o=>`<option value="${o[0]}" ${idn===o[0]?'selected':''}>${o[1]}</option>`).join('');
-  showModal(`<div class="ui-modal"></div><div class="ui-modal-title">勞健保 · ${c.name||''}</div>
-    <div class="ui-note" style="margin-bottom:12px;">類型：<b>${rule.label}</b>　·　制度：${rule.insurance.join('、')}</div>
-    <div class="ui-field"><label class="ui-label">投保身分</label><select class="ui-select" id="ins-identity" onchange="insPreview('${id}')">${idnSel}</select>
-      <div style="font-size:11px;color:var(--t3);margin-top:4px;line-height:1.6;">「負責人」健保由本人全額自付（投保金額 × ${(NHI_RATE_OWNER*100).toFixed(2)}%）；一般受僱者依級距表員工負擔計算。</div>
+  /* 2026-11-28 版面整理（只改呈現）：內容放進可捲動的 ui-modal-body（原本整個視窗一起捲，手機上取消／儲存會掉到畫面外），
+     分成投保資料／保險狀態／即時試算／退保與投保單位四張卡，頂部標明正在編輯誰。欄位 id、onchange、saveInsurance 都沒動。 */
+  showModal(`<div class="ui-modal"></div><div class="ui-modal-title ui-wraptitle">勞健保</div>
+    <div class="ui-modal-body ui-salbody">
+      <div class="ui-target"><span class="ui-target__k">正在編輯</span><span class="ui-target__v">${escH(c.name||'')}</span><span class="ui-badge">${escH(rule.label)}</span><span class="ui-help">制度：${escH(rule.insurance.join('、'))}</span></div>
+      <div class="ui-card"><div class="ui-card__title">投保資料</div>
+        <div class="ui-field"><label class="ui-label" for="ins-identity">投保身分</label><select class="ui-select" id="ins-identity" onchange="insPreview('${id}')">${idnSel}</select>
+          <div class="ui-help">「負責人」健保由本人全額自付（投保金額 × ${(NHI_RATE_OWNER*100).toFixed(2)}%）；一般受僱者依級距表員工負擔計算。</div>
+        </div>
+        ${/* 2026-08-05 使用者指示：級距與加保日是「要設定的那兩個」→ 提到最上面、即時試算 */''}
+        <div class="ui-field-row">
+          <div class="ui-field"><label class="ui-label" for="ins-grade">投保級距（金額）*</label><input class="ui-input" type="number" id="ins-grade" value="${c.insured_grade||''}" placeholder="例：30300" oninput="insPreview('${id}')"></div>
+          <div class="ui-field"><label class="ui-label" for="ins-enroll">加保日期</label><input class="ui-input" type="date" id="ins-enroll" value="${c.insured_enroll_date||''}"></div>
+        </div>
+      </div>
+      <div class="ui-card"><div class="ui-card__title">保險狀態</div>
+        <div class="ui-field-row">
+          <div class="ui-field"><label class="ui-label" for="ins-labor">勞保狀態</label><select class="ui-select" id="ins-labor" onchange="insPreview('${id}')">${sel(c.labor_insurance_status)}</select></div>
+          <div class="ui-field"><label class="ui-label" for="ins-health">健保狀態</label><select class="ui-select" id="ins-health" onchange="insPreview('${id}')">${sel(c.health_insurance_status)}</select></div>
+        </div>
+        <div class="ui-field" style="margin-bottom:0;"><label class="ui-label" for="ins-pension">勞退狀態</label><select class="ui-select" id="ins-pension" onchange="insPreview('${id}')">${sel(c.pension_status)}</select></div>
+      </div>
+      <div class="ui-card"><div class="ui-card__title">即時試算（每月金額）</div>
+        <div id="ins-preview" class="ui-note"></div>
+      </div>
+      <div class="ui-card"><div class="ui-card__title">退保與投保單位</div>
+        <div class="ui-field"><label class="ui-label" for="ins-withdraw">退保日期</label><input class="ui-input" type="date" id="ins-withdraw" value="${c.insured_withdraw_date||''}"></div>
+        <div class="ui-field" style="margin-bottom:0;"><label class="ui-label" for="ins-unit">投保單位</label><input class="ui-input" id="ins-unit" value="${escH(c.insured_unit||'')}" placeholder="公司投保單位名稱"></div>
+      </div>
     </div>
-    <div class="ui-field-row">
-      <div class="ui-field"><label class="ui-label">勞保狀態</label><select class="ui-select" id="ins-labor" onchange="insPreview('${id}')">${sel(c.labor_insurance_status)}</select></div>
-      <div class="ui-field"><label class="ui-label">健保狀態</label><select class="ui-select" id="ins-health" onchange="insPreview('${id}')">${sel(c.health_insurance_status)}</select></div>
-    </div>
-    ${/* 2026-08-05 使用者指示：級距與加保日是「要設定的那兩個」→ 提到最上面、即時試算 */''}
-    <div class="ui-field-row">
-      <div class="ui-field"><label class="ui-label">投保級距（金額）*</label><input class="ui-input" type="number" id="ins-grade" value="${c.insured_grade||''}" placeholder="例：30300" oninput="insPreview('${id}')"></div>
-      <div class="ui-field"><label class="ui-label">加保日期</label><input class="ui-input" type="date" id="ins-enroll" value="${c.insured_enroll_date||''}"></div>
-    </div>
-    <div id="ins-preview" style="font-size:12px;color:var(--t2);background:var(--card2);border:1px solid var(--bd);border-radius:9px;padding:10px 12px;margin-bottom:12px;line-height:1.9;"></div>
-    <div class="ui-field-row">
-      <div class="ui-field"><label class="ui-label">勞退狀態</label><select class="ui-select" id="ins-pension" onchange="insPreview('${id}')">${sel(c.pension_status)}</select></div>
-      <div class="ui-field"><label class="ui-label">退保日期</label><input class="ui-input" type="date" id="ins-withdraw" value="${c.insured_withdraw_date||''}"></div>
-    </div>
-    <div class="ui-field"><label class="ui-label">投保單位</label><input class="ui-input" id="ins-unit" value="${c.insured_unit||''}" placeholder="公司投保單位名稱"></div>
     <div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">取消</button><button class="ui-btn ui-btn--primary" onclick="saveInsurance('${id}')">儲存</button></div>`);
   insPreview(id);
 }
@@ -56123,17 +56213,17 @@ function hrTierRow(t,i){
   /* ⚠ 最後一欄固定 34px（原本 auto）—— 欄頭與資料列的 grid 必須一樣寬，
      對不齊比沒有欄頭更糟。增刪一列之後要重算底下那句摘要（hrTierSumSync）。 */
   return `<div class="hr-tier-row ui-gridrow ui-gridrow--tier">
-    <input type="number" class="ui-input ht-min" inputmode="numeric" placeholder="起" value="${t.min??0}" oninput="hrTierSumSync()">
-    <input type="number" class="ui-input ht-max" inputmode="numeric" placeholder="不限" value="${t.max==null?'':t.max}" oninput="hrTierSumSync()">
-    <input type="number" class="ui-input ht-rate" inputmode="numeric" placeholder="每堂金額" value="${t.rate??0}" oninput="hrTierSumSync()">
-    <button class="ui-btn ui-btn--sm ui-btn--icon" onclick="this.parentElement.remove();hrTierSumSync();" title="刪除">✕</button>
+    <input type="number" class="ui-input ht-min" inputmode="numeric" aria-label="第幾堂起" placeholder="起" value="${t.min??0}" oninput="hrTierSumSync()">
+    <input type="number" class="ui-input ht-max" inputmode="numeric" aria-label="到第幾堂（空白＝不限）" placeholder="不限" value="${t.max==null?'':t.max}" oninput="hrTierSumSync()">
+    <input type="number" class="ui-input ht-rate" inputmode="numeric" aria-label="每堂金額" placeholder="每堂金額" value="${t.rate??0}" oninput="hrTierSumSync()">
+    <button class="ui-btn ui-btn--sm ui-btn--icon" onclick="this.parentElement.remove();hrTierSumSync();" title="刪除" aria-label="刪除這一階">✕</button>
   </div>`;
 }
 function hrBonusRow(b,i){
   return `<div class="hr-bonus-row ui-gridrow ui-gridrow--bonus">
-    <input type="number" class="ui-input hb-th" inputmode="numeric" placeholder="達標堂數" value="${b.threshold??0}">
-    <input type="number" class="ui-input hb-amt" inputmode="numeric" placeholder="獎金金額" value="${b.amount??0}">
-    <button class="ui-btn ui-btn--sm ui-btn--icon" onclick="this.parentElement.remove()" title="刪除">✕</button>
+    <input type="number" class="ui-input hb-th" inputmode="numeric" aria-label="達到幾堂" placeholder="達標堂數" value="${b.threshold??0}">
+    <input type="number" class="ui-input hb-amt" inputmode="numeric" aria-label="獎金金額" placeholder="獎金金額" value="${b.amount??0}">
+    <button class="ui-btn ui-btn--sm ui-btn--icon" onclick="this.parentElement.remove()" title="刪除" aria-label="刪除這一筆">✕</button>
   </div>`;
 }
 function hrAddTier(){ document.getElementById('hr-tier-list').insertAdjacentHTML('beforeend', hrTierRow({min:0,max:null,rate:0})); hrTierSumSync(); }
@@ -59761,8 +59851,9 @@ async function openHrSalary(id, ym){
          : `<span class="ui-badge ui-badge--warn">${_hit?`沿用 ${String(Number(_hit.ym.slice(5,7)))} 月`:'尚未設定'}</span>`
          + `<span class="ui-help">按儲存才會建立 <b>${_mLb}</b>的版本</span>`
   }</div>`;
-  showModal(`<div class="ui-modal ui-modal--wide"></div><div class="ui-modal-title">薪資規則 · ${c.name||''}</div>
-    <div class="ui-modal-body">
+  showModal(`<div class="ui-modal ui-modal--wide"></div><div class="ui-modal-title ui-wraptitle">薪資規則</div>
+    <div class="ui-modal-body ui-salbody">
+      <div class="ui-target"><span class="ui-target__k">正在編輯</span><span class="ui-target__v">${escH(c.name||'')}</span><span class="ui-badge${_past?' ui-badge--danger':''}">${_ymLb}${_past?' 歷史月份':' 薪資規則'}</span>${c.name_en||c.emp_no?`<span class="ui-help">${escH(c.name_en||c.emp_no||'')}</span>`:''}</div>
       ${/* 2026-08-24 使用者：「這邊還是舊風格」——每一區收進白底卡（與票券夾、
            會員資料、今日營收那幾頁同一套語彙），區標退場改成卡上方的小標。
            原本是米底上一條細分隔線＋整排白色輸入框，米底與白框糊成一片。 */''}
@@ -59987,9 +60078,9 @@ function hrSalaryBodyHtml(c,et){
      本來就是「所有教練每一位達到 80 堂」，全體才是他要的預設，不是猜的。 */
 function hrTeamTierRow(t){
   return '<div class="hr-tt-row ui-gridrow ui-gridrow--team">'
-    +'<input type="number" class="ui-input htt-c" inputmode="numeric" placeholder="課堂（每位）" value="'+(t&&t.classes!=null?t.classes:0)+'">'
-    +'<input type="number" class="ui-input htt-a" inputmode="numeric" placeholder="獎金" value="'+(t&&t.amount!=null?t.amount:0)+'">'
-    +'<button class="ui-btn ui-btn--sm ui-btn--icon" onclick="this.parentElement.remove()" title="刪除這一階">✕</button>'
+    +'<input type="number" class="ui-input htt-c" inputmode="numeric" aria-label="課堂（每位）" placeholder="課堂（每位）" value="'+(t&&t.classes!=null?t.classes:0)+'">'
+    +'<input type="number" class="ui-input htt-a" inputmode="numeric" aria-label="獎金" placeholder="獎金" value="'+(t&&t.amount!=null?t.amount:0)+'">'
+    +'<button class="ui-btn ui-btn--sm ui-btn--icon" onclick="this.parentElement.remove()" title="刪除這一階" aria-label="刪除這一階">✕</button>'
     +'</div>';
 }
 function hrAddTeamTier(){
@@ -60044,7 +60135,7 @@ function hrTeamBoxHtml(){
     +'<div class="ui-label" style="margin:0 0 6px;">主管津貼</div>'
     +'<div class="ui-gridhead ui-gridrow--team"><span>每位每月（元）</span><span></span><span></span></div>'
     +'<div class="hr-tt-row ui-gridrow ui-gridrow--team" style="margin-bottom:4px;">'
-    +'<input class="ui-input" type="number" id="hr-supbonus" value="'+(Number(G.supervisor_bonus)||0)+'" min="0" step="500">'
+    +'<input class="ui-input" type="number" id="hr-supbonus" aria-label="主管津貼（每位每月，元）" value="'+(Number(G.supervisor_bonus)||0)+'" min="0" step="500">'
     +'<span style="font-size:11.5px;color:var(--t3);align-self:center;">固定發給每一位主管</span>'
     +'<span></span></div>'
     +'<div class="ui-help" style="margin:0 0 12px;">改這裡等於改全店設定；已經結算過的月份不受影響。</div>'
@@ -70036,6 +70127,7 @@ PAGES.coach_calendar=async function(){
     renderPunchPanel();
     initCalDrag();
     initCalSwipe(document.querySelector('.cal-body'));
+    calFitVenueNoSoon();   // 窄卡右下角「跑1／跑2」放不下編號就退回「跑」
     return;
   }
 

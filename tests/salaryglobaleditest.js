@@ -7,7 +7,8 @@ function fn(name){const i=src.indexOf('function '+name+'(');assert(i>=0,name);le
 let html='';
 const c={window:{SALARY_GLOBAL:{leader_per_classes:80,leader_per_amount:4000,insurance_levels:[{grade:29500,labor_emp:1,health_emp:2,labor_co:3,health_co:4}]}},showModal:h=>{html=h;},document:{},console};
 vm.createContext(c);
-vm.runInContext(fn('openSalaryGlobalEdit')+'\nthis.F=openSalaryGlobalEdit;',c);
+c.escH=x=>String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');   // 2026-11-28：級距列抽成 sgInsRowHtml（用 escH），測試一併載入
+vm.runInContext(fn('sgInsRowHtml')+'\n'+fn('openSalaryGlobalEdit')+'\nthis.F=openSalaryGlobalEdit;',c);
 let n=0;const test=(l,f)=>{f();n++;console.log('✓ '+l);};
 test('openSalaryGlobalEdit 可執行、不丟 ReferenceError',()=>{c.F();assert(html.includes('全域薪資制度'));});
 test('舊制主管獎金說明帶出金額（每滿 80 堂 $4,000）',()=>assert(html.includes('每滿 80 堂 $4,000')));

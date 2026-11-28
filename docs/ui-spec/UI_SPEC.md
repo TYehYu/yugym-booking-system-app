@@ -34,6 +34,8 @@
 - **選項卡** `.ui-opt`：整張可點的單選項（內含 `<input type=radio>`，選中時品牌綠底）。
 - **名單：桌機表格＋手機卡片** 同一份資料各產一份：表格加 `.ui-desk-only`、卡片容器加 `.ui-mob-only`（≤720px 只顯示卡片）；卡片 `.ui-card.ui-lvcard`，姓名 `.ui-lvcard__name` 單行不拆行（過長以刪節號，全名放 `title`）。表格較窄用 `.ui-table--compact`，長姓名欄用 `.ui-name`（最寬 190px 截斷）。
 - **視窗內容區** 長內容放 `.ui-modal-body`（可捲動），加 `.ui-lvbody` 讓欄位間距一致、右側留出捲軸空間；底部按鈕列永遠在內容區之外，不遮住欄位。
+- **「正在編輯」橫幅** `.ui-target`（`__k` 小標、`__v` 對象名稱可換行、其後可放 `.ui-badge`／`.ui-help`；`--shop` 金色＝全店共用設定）。編輯單一員工或全店設定的視窗，內容區最上方放一條，避免改錯對象；視窗標題只寫動作，對象一律 `escH`。（2026-11-28，薪資與勞健保四個視窗）
+- **長表單內容區** `.ui-modal-body.ui-salbody`：欄位照業務分成 `.ui-card`＋`.ui-card__title`；數字輸入靠右＋等寬數字；長字串可斷行；每個欄位要有 `<label for>`，表格式輸入列用 `aria-label`（不能只靠 placeholder）。標題加 `.ui-wraptitle` 讓長姓名換行。
 
 ## 遷移原則（第 2 批起）
 1. 一頁一個 commit，可單獨退回。
