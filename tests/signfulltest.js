@@ -18,9 +18,8 @@ console.log('① 會員簽約的簽名欄＝點一下放大');
      /id="ct-sign-hint"/.test(F) && /onclick="memSignClear\(\)"/.test(F));
   ok('★ 全系統只剩會員端這一顆手寫板（平板簽名 2026-07-28 已廢除），不會誤傷別的流程',
      (src.match(/<canvas class="ct-sign" id="ct-sign"/g)||[]).length===1
-     /* 2026-09-04：ctSetType 精簡（建約不選簽署方式），但那一行「把平板簽名板藏起來」
-        仍然要在 —— ct-sign-box 的 DOM 還在頁面上，不藏就會露出來。 */
-     && /const s2=document\.getElementById\('ct-sign-box'\); if\(s2\) s2\.style\.display='none';/.test(src));
+     /* 現場平板電子簽已正式移除（2026-11-30 使用者確認）：不再有「把平板簽名板藏起來」那一行，也不再有 _ctSignature／電子分支 */
+     && !/ct-sign-box/.test(src) && !/window\._ctSignature/.test(src) && !/type==='electronic'\)\?\(document/.test(src));
 }
 
 console.log('\n② 全螢幕橫向簽名板');

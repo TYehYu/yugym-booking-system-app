@@ -16071,8 +16071,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261129.1214';
-const APP_VERSION_LABEL = 'v261129.0400';
+const APP_VERSION = '261130.0300';
+const APP_VERSION_LABEL = 'v261130.0300';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -62958,6 +62958,9 @@ async function memSignContract(id, n){
   if(_n){ const _s=instSignFind(c,_n);
     if(!_s || _s.signature){ showToast('這一期不需要簽名'); navTo(CUR_PAGE); return; } }
   else if(c.signed_at){ showToast('找不到待簽合約'); navTo(CUR_PAGE); return; }
+  /* 20261202：記下畫面上這一版合約的 content_rev，簽名時一併送出；資料庫發現合約已被更新（版本不同）會拒絕，不會簽到沒看過的那一版。
+     欄位還不存在（資料庫尚未更新）時為 null，照舊二參數呼叫。 */
+  window._memSignRev={id:c.id, rev:(typeof c.content_rev==='number'?c.content_rev:null)};
   /* 簽署改滿版（2026-08-03 使用者回報：「簽名的時候會一直拖拉到畫面」「從票券查看
      合約也會超出畫面，幫我調整合約介面」）—— 原本是彈窗裡 38vh 的小框＋簽名板，
      手機上整個彈窗比螢幕高、簽名時又容易把彈窗底下的頁面拖著跑。改用滿版閱讀器殼：
@@ -63001,7 +63004,10 @@ async function memSignContractDo(id, n, requestId){
     // 新確認以 requestId 綁定畫面內容；舊待簽只可簽舊紀錄，不能簽新版請求。
     const {data,error}= _n
       ? (requestId ? await sb.rpc('fn_member_sign_installment_v2',{p_contract_id:id,p_request_id:requestId,p_signature:sig}) : await sb.rpc('fn_member_sign_installment',{p_contract_id:id,p_n:_n,p_signature:sig}))
-      : await sb.rpc('fn_member_sign_contract',{p_contract_id:id,p_signature:sig});
+      : await sb.rpc('fn_member_sign_contract',(window._memSignRev&&window._memSignRev.id===id&&window._memSignRev.rev!=null)?{p_contract_id:id,p_signature:sig,p_rev:window._memSignRev.rev}:{p_contract_id:id,p_signature:sig});
+    if(data&&data.error_code==='CONTRACT.STALE'){ dbCacheClear(['contracts']); closeContractReader(); closeModal(); showToast('合約內容剛剛被櫃台更新了，請重新開啟合約確認內容後再簽名',7000); navTo(CUR_PAGE); return; }
+    if(data&&data.error_code==='CONTRACT.REV_REQUIRED'){ dbCacheClear(['contracts']); closeContractReader(); closeModal(); showToast('這個頁面的版本過舊，無法確認合約版本。請重新整理頁面後再簽名',7000); navTo(CUR_PAGE); return; }
+    if(data&&data.error_code==='CONTRACT.NOT_REMOTE'){ dbCacheClear(['contracts']); closeContractReader(); closeModal(); showToast('這份合約目前不需要在手機簽名（櫃台尚未送出，或已改為紙本），請洽櫃台',7000); navTo(CUR_PAGE); return; }
     if(error||!(data&&data.ok)){ showToast('簽署失敗：'+((data&&data.error_code)||error&&error.message||'請稍後再試')); return; }
     dbCacheClear(['contracts']);
     if(_n){ closeContractReader(); closeModal();
@@ -63041,7 +63047,6 @@ function memCtDemoObj(){
      「進佇列、不發票券」那條路，殘留成 'paper' 會當場把票券發出去。 */
 function ctSetType(v){
   window._ctSignType='undecided';
-  const s2=document.getElementById('ct-sign-box'); if(s2) s2.style.display='none';
   const sb2=document.getElementById('ct-submit');
   if(sb2) sb2.textContent='建立合約';
 }
@@ -63155,12 +63160,10 @@ async function renderContractStep(){
 }
 // 簽約完成 → 送出（發票券＋收款＋合約）
 async function ctSubmit(){
-  const type=window._ctSignType||'paper';
   if(window._salesSubmitting) return;
   window._salesSubmitting=true;
   try{
-    window._ctSignature=(type==='electronic')?(document.getElementById('ct-sign')||{toDataURL:()=>null}).toDataURL('image/png'):null;
-    await submitGrant();
+    await submitGrant();   // 現場平板電子簽已廢除（建立合約一律「未選簽署方式」，簽署只走待審核發放裡的簽署 RPC）
   }finally{ window._salesSubmitting=false; }
 }
 /* ══ 舊系統票券轉入（2026-07-24）══════════════════════════════════
@@ -64778,7 +64781,7 @@ async function submitGrant(){
     /* 2026-09-04：建約當下不通知會員 —— 簽署方式還沒定，通知了他也不知道要幹嘛。
        改成櫃檯在「待審核發放」按「用電子簽」時才推播（見 grantReqSetSign）。 */
     dbCacheClear(['contracts','ticket_grant_requests','notifications']);
-    window._ctBody=null; window._ctSignature=null;
+    window._ctBody=null;
     closeModal();
     showToast(`已建立合約：${plan.name}　·　客人到場後在「待審核發放」選簽署方式並收款（應收 $${_amt.toLocaleString()}）`, 7000);
     if(_grantFromDetail){_grantFromDetail=false;openMemberDetail(member_id);}
@@ -64797,7 +64800,7 @@ async function submitGrant(){
        註解，以及一組會寫 signed_at 的邏輯；留著只會誤導下一個人
        （今天 signed_at 被誤寫成「已簽」就是同一類問題）。
      現在走到這一行代表「後台直接發放票券」，那條路本來就不簽約。 */
-  window._ctBody=null; window._ctSignature=null;   // 一次性，避免下一筆沿用
+  window._ctBody=null;   // 一次性，避免下一筆沿用
   // 新朋友購買「私人教練」課程 → 自動升級為「會員」
   closeModal();showToast('票券已發放：'+plan.name+(voucherN?`（折抵券×${voucherN}，實收 $${paidAmount.toLocaleString()}）`:'')+(t._invoicePending?'；發票待確認，請至發票頁核對，勿另開新單':''),t._invoicePending?8000:3500);
   /* 會員明細開著時就地重畫（2026-08-03 使用者回報：「按了＋儲值加了票券，
@@ -65371,6 +65374,13 @@ async function refreshMemReqPill(){
      這正是我們要的：櫃檯還沒決定之前不要去打擾客人。
    ⚠ 合約與佇列兩邊的 sign_type 都要改：只改一邊，清單標籤與合約頁會對不起來。
    ⚠ 一定留痕：日後對帳一定會有人問「這份為什麼是紙本／誰決定的」。 */
+/* 已選定簽署方式的合約要改簽署方式或內容 → 一律先取消簽署（使用者 2026-11-30 確認；規則在資料庫，這裡只負責講清楚）。
+   用系統既有的 showModal（會取代目前視窗），所以「我知道了」關掉後回到同一筆的簽署視窗，不自動取消簽署。 */
+function grUnsignFirstModal(id){
+  showModal(`<div class="modal-title">請先取消簽署</div>
+    <div style="font-size:13.5px;color:var(--t2);line-height:1.8;">此合約已選定簽署方式，若要變更簽署方式或修改合約內容，請先取消簽署後再重新操作。</div>
+    <div class="modal-foot"><button class="btn btn-green" onclick="closeModal();openGrantApprove('${id}')">我知道了</button></div>`);
+}
 async function grantReqSetSign(id, kind){ return onceAct('grsign:'+id, ()=>_grantReqSetSign(id, kind)); }
 async function _grantReqSetSign(id, kind){
   try{
@@ -65381,7 +65391,10 @@ async function _grantReqSetSign(id, kind){
     if(!r.contract_id){ showToast('這筆沒有合約，無法設定簽署方式'); return; }
     const c=await dbGet('contracts',r.contract_id).catch(()=>null);
     if(!c){ showToast('找不到合約'); return; }
-    if(c.signed_at){ showToast('這份合約已經簽回了，不能再改簽署方式'); return; }
+    /* 已選定簽署方式（電子未簽回／紙本）：要變更簽署方式或修改內容，一律先取消簽署（資料庫 fn_grant_request_sign_set 同一條規則：GRANT.UNSIGN_FIRST）。
+       ⚠ 會員已經簽名的（signature）不一樣：連取消都不行，維持原本「已簽回」的提示，不要誤導成可以取消。 */
+    if(c.signature || (c.signed_at && c.sign_type!=='paper' && c.sign_type!=='remote')){ showToast('這份合約已經簽回了，不能再改簽署方式'); return; }
+    if((c.sign_type==='remote'||c.sign_type==='paper') && c.sign_type!==kind){ grUnsignFirstModal(id); return; }
     /* 2026-09-04：按鈕現在在「未簽回」期間一直看得到（才改得回來），所以會有
        重按同一顆的機會 —— 電子重按會再推播一次給會員，紙本重按沒意義。 */
     if(c.sign_type===kind){ showToast(kind==='remote'?'已經是電子簽了，會員手機上看得到待簽卡':'已經是紙本了'); return; }
@@ -65394,11 +65407,13 @@ async function _grantReqSetSign(id, kind){
          那種情況就照教練預填的內容送簽。
        ⚠ payment_status 保留原值 —— grFillApply 會把它設成 'paid'，但這一步
          只是選簽署方式，錢還沒收到。 */
+    let _payloadChanged=false;
     try{
       if(document.getElementById('gr-amt') && typeof grFillApply==='function'){
         const _pack=grFillApply(r.payload, true);
         if(_pack){
           _pack.payment_status=(r.payload&&r.payload.payment_status)||_pack.payment_status;
+          _payloadChanged=(JSON.stringify(_pack)!==JSON.stringify(r.payload));
           r.payload=_pack;
           r.amount=Number(_pack.isInstall?Math.max(0,_pack.firstAmount-_pack.voucherAmt):_pack.paidAmount)||0;
         }
@@ -65439,12 +65454,29 @@ async function _grantReqSetSign(id, kind){
       +`數字對了嗎？確定現在通知他？`)) return;
     const _who=(SESSION&&SESSION.name)||'櫃檯';
     const _lb=_isPaper?'紙本':'電子';
-    c.sign_type=kind;
-    if(_isPaper) c.signed_at=new Date().toISOString();
-    c.note=(c.note?c.note+'｜':'')+`簽署方式設為${_lb}（${_who}・${nowHM()}）`;
+    /* ⚠ 簽署條件快照由資料庫「依已保存的單據內容」鎖定（fn_grant_request_set_sign），所以畫面上剛改的收款欄位必須先存進單據，
+         否則合約印的是新數字、快照鎖的卻是舊數字，之後結帳會 CONTRACT_DRIFT。與 grantReqSaveFill 相同走 fn_grant_request_put
+         （單據＋折抵券預留同一交易；失敗就整個停止，什麼都還沒簽）。 */
+    if(_payloadChanged){
+      if((Number(r.payload.voucherN)||0)>0 && !window._grVoucherTt){ showToast('讀不到折抵券種類，請重新開啟這個視窗'); return; }
+      r.filled_by=SESSION.id; r.filled_at=new Date().toISOString();
+      try{ await grpc('fn_grant_request_put',{p_op:gopNewOp(),p_request:grReqRow(r),p_qty:Number(r.payload.voucherN)||0,p_type:window._grVoucherTt||null}); }
+      catch(e){ showToast('收款資訊尚未存起來，還沒設定簽署方式：'+((e&&e.message)||e), 7000); return; }
+    }
+    /* 單據的簽署狀態＋簽署快照＋合約內容（本文／填寫快照／金額／堂數）＋合約簽署狀態＋備註，全在資料庫「同一個交易」寫入
+       （fn_grant_request_sign_set，20261202）：失敗就整筆沒有發生，不會有「簽了但合約還是舊的」的半套狀態，也不再整列回寫合約
+       （整列 dbPut 會把會員剛完成的電子簽名蓋掉）。金額須等於單據 paidAmount、堂數須等於 total，不符由資料庫拒絕。 */
+    const _cnote=`簽署方式設為${_lb}（${_who}・${nowHM()}）`;
     r.note=(r.note?r.note+'｜':'')+`簽署方式：${_lb}（${_who}・${nowHM()}）`;
-    await grpc('fn_grant_request_set_sign',{p_request:r.id,p_kind:kind,p_note:r.note});   // 先過資料庫（須仍是待結帳）再改合約
-    await dbPut('contracts',c);
+    try{
+      await grpc('fn_grant_request_sign_set',{p_request:r.id,p_kind:kind,p_note:r.note,p_contract_note:_cnote,
+        p_body:c.body_snapshot||null,p_fill:c.fill_snapshot||null,p_amount:Number(c.amount)||0,p_sessions:Number(c.sessions)||0});
+    }catch(e){
+      dbCacheClear(['contracts','ticket_grant_requests']);
+      if(e&&e.code==='GRANT.UNSIGN_FIRST'){ grUnsignFirstModal(id); return; }   // 非 UI 路徑／別台剛送簽造成：同一個視窗，不只吐司
+      showToast('簽署方式沒有設定成功，單據與合約都沒有更動（'+((e&&e.message)||e)+'）。請重新整理頁面後再試一次。', 9000);
+      openGrantApprove(id); return;
+    }
     /* 選電子才通知 —— 建約當下不通知（那時候還沒決定，通知了他也不知道要幹嘛）。 */
     if(!_isPaper){ try{ await pushNotification(r.member_id,'announce','合約待簽名',
       `您購買的「${r.plan_name||'課程'}」有一份合約待簽名，請登入後到「我的票券」完成簽署。`); }catch(_){} }
@@ -65488,11 +65520,10 @@ async function _grantReqUnsign(id){
       +`・會員手機上的待簽提醒會消失\n\n`
       +`改回之後可以重新選一次電子或紙本。`)) return;
     const _who=(SESSION&&SESSION.name)||'櫃檯';
-    c.sign_type='undecided'; c.signed_at=null;
-    c.note=(c.note?c.note+'｜':'')+`取消${_lb}、改回未選（${_who}・${nowHM()}）`;
+    const _cnote=`取消${_lb}、改回未選（${_who}・${nowHM()}）`;
     r.note=(r.note?r.note+'｜':'')+`取消${_lb}（${_who}・${nowHM()}）`;
-    await grpc('fn_grant_request_set_sign',{p_request:r.id,p_kind:'undecided',p_note:r.note});
-    await dbPut('contracts',c);
+    await grpc('fn_grant_request_sign_set',{p_request:r.id,p_kind:'undecided',p_note:r.note,p_contract_note:_cnote,
+      p_body:null,p_fill:null,p_amount:null,p_sessions:null});   // 單據與合約的簽署狀態、備註同一個交易改回；已有簽名由資料庫拒絕（GRANT.SIGNED_LOCKED）
     dbCacheClear(['contracts','ticket_grant_requests']);
     showToast('已改回「還沒選簽署方式」，可以重新選一次');
     openGrantApprove(id);
@@ -66190,7 +66221,10 @@ async function _grantReqSaveFill(id){
     closeModal();
     showToast(`收款資訊已存起來（應收 $${r.amount.toLocaleString()}）　·　合約簽回後回這裡發放`, 6000);
     if(!(await ppRefreshIfOpen(r.member_id))) navTo(CUR_PAGE);
-  }catch(e){ showToast('儲存失敗：'+((e&&e.message)||e)); }
+  }catch(e){
+    if(e&&e.code==='GRANT.SIGNED_LOCKED'){ grUnsignFirstModal(id); return; }   // 已送簽的內容（金額／堂數／分期／折抵券張數）不能直接改：先取消簽署
+    showToast('儲存失敗：'+((e&&e.message)||e));
+  }
 }
 async function grantReqApprove(id){ return onceAct('grapp:'+id, ()=>_grantReqApprove(id)); }
 async function _grantReqApprove(id){
@@ -81218,7 +81252,7 @@ async function ctPrintForSign(reqId){
     if(!r||!r.contract_id) return;
     cid=r.contract_id;
     const c=await dbGet('contracts',cid).catch(()=>null);
-    if(!c || c.signed_at) return ctViewPrint(cid);
+    if(!c || c.signed_at || c.sign_type==='remote' || c.sign_type==='paper') return ctViewPrint(cid);   // 已送簽的合約內容已封存（資料庫拒絕直接改寫），只印現有版本
     /* 畫面上的收款欄位先收進來（與 grantReqSetSign 同一套）——
        櫃檯剛改過金額或分期，客人要簽的就該是改過的那份。
        ⚠ 只在記憶體裡改 r.payload，不寫回申請單：真正定案是按〔用紙本〕那一刻。 */

@@ -19,7 +19,7 @@ ok('★★ 舊的直接列印已經沒有殘留在那顆上',
 
 console.log('\n② 已簽的不能重生');
 ok('★★★ signed_at 有值就原樣印（那是客人簽過名的那一份）',
-   /if\(!c \|\| c\.signed_at\) return ctViewPrint\(cid\);/.test(F));
+   /if\(!c \|\| c\.signed_at \|\| c\.sign_type==='remote' \|\| c\.sign_type==='paper'\) return ctViewPrint\(cid\);/.test(F));   // 20261202：已送簽（含電子未簽回）也只印封存版本
 
 console.log('\n③ 沒簽的照現在的樣板與現在的數字重生');
 ok('★★ 用 ctRebuildSnapshot（它自己會去讀現在的樣板 loadContractTpl）',

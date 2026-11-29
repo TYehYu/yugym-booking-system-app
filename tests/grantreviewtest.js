@@ -278,7 +278,8 @@ console.log('\n③e 兩顆都要二次確認（2026-09-04：「按了就直接�
      && /放在重算之後：這樣視窗裡的數字就是真的會寫進合約的那一份/.test(src));
   ok('★★ 取消就是單純 return，前面都只改記憶體、沒有 dbPut',
      /取消只是 return，前面那些都只改了記憶體裡的物件，沒有任何 dbPut/.test(src)
-     && G.indexOf("if(!_isPaper && !confirm(") < G.indexOf("await dbPut('contracts',c)"));
+     && G.indexOf("if(!_isPaper && !confirm(") < G.indexOf("await grpc('fn_grant_request_sign_set'")
+     && !/dbPut\(\s*['"]contracts['"]/.test(G));   // 20261202：簽署只剩單一 RPC，整個函式不再 dbPut 合約
   /* 離線實跑（2026-09-04，真實函式＋假資料庫）：
      按取消 → 合約與待審核單一個位元組都沒變、sign_type 還是 undecided、沒有推播；
      再按一次並確認 → sign_type=remote、推播 1 則；
@@ -342,7 +343,7 @@ console.log('\n③f 拆帳兩欄＋簽署方式的反悔機制（2026-09-04）')
      於是按錯的當下那一段就消失了，畫面上再也沒有任何路。 */
   ok('★★★ 有一支可以把簽署方式改回「還沒選」',
      /async function _grantReqUnsign\(id\)\{/.test(src)
-     && /c\.sign_type='undecided'; c\.signed_at=null;/.test(U));
+     && /fn_grant_request_sign_set',\{p_request:r\.id,p_kind:'undecided'/.test(U));   // 20261202：改回未選也是同一支 sign_set
   ok('★★★ 紅線是簽名圖：會員真的簽過就不能一鍵抹掉',
      /if\(c\.signature\)\{ showToast\('會員已經簽名回傳了，不能取消/.test(U)
      && /要重簽就取消整筆發放、重開一份新合約給他簽/.test(src));
@@ -395,8 +396,9 @@ console.log('\n③b 送簽之前把數字定案，合約內文跟著重生（202
   ok('★★★ payment_status 保留原值（這一步只是選簽署方式，錢還沒收到）',
      /_pack\.payment_status=\(r\.payload&&r\.payload\.payment_status\)\|\|_pack\.payment_status;/.test(G));
   ok('★★★ 只有未簽回才走到這裡（已簽的內文不能動）',
-     /if\(c\.signed_at\)\{ showToast\('這份合約已經簽回了，不能再改簽署方式'\); return; \}/.test(G)
-     && G.indexOf("if(c.signed_at)") < G.indexOf("ctRebuildSnapshot"));
+     /if\(c\.signature \|\| \(c\.signed_at && c\.sign_type!=='paper' && c\.sign_type!=='remote'\)\)\{ showToast\('這份合約已經簽回了，不能再改簽署方式'\); return; \}/.test(G)
+     && G.indexOf("if(c.signature ||") < G.indexOf("ctRebuildSnapshot")
+     && /grUnsignFirstModal\(id\); return; \}/.test(G) && G.indexOf("grUnsignFirstModal(id)") < G.indexOf("ctRebuildSnapshot"));   // 20261130：已選定簽署方式者先彈「請先取消簽署」再說
 }
 
 console.log('\n③c 簽回之後才改數字 → 發放前問一次');
@@ -801,13 +803,14 @@ ok('★★★ 兩顆簽署鈕在收款審核視窗裡',
    /onclick="grantReqSetSign\('\$\{r\.id\}','remote'\)"/.test(src)
    && /onclick="grantReqSetSign\('\$\{r\.id\}','paper'\)"/.test(src));
 ok('★★★ 已簽回的不給改（會把會員的簽名紀錄抹掉）',
-   /if\(c\.signed_at\)\{ showToast\('這份合約已經簽回了，不能再改簽署方式'\); return; \}/.test(src)
+   /if\(c\.signature \|\| \(c\.signed_at && c\.sign_type!=='paper' && c\.sign_type!=='remote'\)\)\{ showToast\('這份合約已經簽回了，不能再改簽署方式'\); return; \}/.test(src)
    && /只讓「未簽回」的改：已經簽回代表會員真的在手機上簽過名/.test(src));
 ok('★★★ 合約與佇列兩邊的 sign_type 都要改',
-     /c\.sign_type=kind;/.test(src) && /fn_grant_request_set_sign',\{p_request:r\.id,p_kind:kind,p_note:r\.note\}/.test(src) && /只改一邊，清單標籤與合約頁會對不起來/.test(src));
+     /fn_grant_request_sign_set',\{p_request:r\.id,p_kind:kind,p_note:r\.note,p_contract_note:_cnote/.test(src) && /（fn_grant_request_sign_set，20261202）：失敗就整筆沒有發生/.test(src));   // 20261202：單據與合約同一交易、由資料庫寫
 /* 紙本＝按下就算已簽（列印給客人簽）；電子＝維持未簽，等會員自己簽。 */
 ok('★★★ 只有紙本會把 signed_at 蓋上去',
-   /if\(_isPaper\) c\.signed_at=new Date\(\)\.toISOString\(\);/.test(src));
+   !/c\.signed_at=new Date\(\)/.test(src)   // 20261202：前端不再自己蓋 signed_at，由資料庫 sign_set 決定
+   && /signed_at = case when p_kind = 'paper' then coalesce\(signed_at, now\(\)\) else signed_at end/.test(require('fs').readFileSync((process.env.INDEX_PATH?require('path').dirname(process.env.INDEX_PATH):process.env.HOME+'/Projects/yugym-booking-system-app')+'/docs/migrations/20261202_voucher_contract_seal.sql','utf8')));
 /* 建約當下不通知（那時還沒決定，通知了他也不知道要幹嘛）；選電子才推播。 */
 ok('★★★ 通知搬到「選電子簽」那一刻，建約時不通知',
    /if\(!_isPaper\)\{ try\{ await pushNotification\(r\.member_id,'announce','合約待簽名',/.test(src)
@@ -859,7 +862,7 @@ ok('★★ 兩個入口都吃得到（清單與會員資料那張卡）',
 ok('★★★ 紙本下方有可按的副標「點選下載紙本合約」',
    /onclick="ctPrintForSign\('\$\{r\.id\}'\)"[\s\S]{0,300}?點選下載紙本合約<\/button>/.test(src));
 ok('★★★ 已簽的仍然原樣印，不會被重生蓋掉',
-   /if\(!c \|\| c\.signed_at\) return ctViewPrint\(cid\);/.test(src));
+   /if\(!c \|\| c\.signed_at \|\| c\.sign_type==='remote' \|\| c\.sign_type==='paper'\) return ctViewPrint\(cid\);/.test(src));   // 20261202：已送簽（含電子未簽回）只印封存版本
 /* ctViewPrint 對「還沒簽」的合約會走 ctSignBlock({paperNote:true})，
    印出來就是空白簽名欄 —— 正是要給客人簽的那一張。 */
 ok('★★★ 未簽的合約列印出來是空白簽名欄（給客人簽的那張）',
