@@ -16071,8 +16071,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261128.2305';
-const APP_VERSION_LABEL = 'v261128.2305';
+const APP_VERSION = '261129.1214';
+const APP_VERSION_LABEL = 'v261129.0400';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -47801,44 +47801,13 @@ async function _doSwapTicket(id){
       plan=await dbGet('course_plans',planId);
       if(!plan){ done(); showToast('找不到方案'); return; }
     }
-    const total=(Number(plan.sessions_base)||0)+(Number(plan.sessions_bonus)||0);
-    const oldAmt=Number(tk.amount_paid)||0;
-    const _note=`更換方案：${tk.plan_name||'原方案'} → ${plan.name||'新方案'}${why?`（${why}）`:''}`;
-    /* ① 新票：沿用這一筆交易的所有身分（購買日、業績歸屬、約別、金額）——
-       它就是同一筆買賣，只是方案挑錯了。購買日不能改成今天，不然營收會跳到今天。 */
-    const nt={id:uid('TK'), member_id:tk.member_id, ticket_type_id:plan.ticket_type_id,
-      source_plan_id:plan.id, plan_name:plan.name, format:plan.format||null, source:'purchase',
-      unit_price:Number(plan.unit_price)||0, amount_paid:oldAmt,
-      purchase_date:tk.purchase_date, start_date:null, expire_date:null,
-      valid_days:plan.valid_days||null,
-      sessions_total:total, sessions_remaining:total, unlocked_sessions:total, installment:null,
-      sale_kind:tk.sale_kind||null, sold_by:tk.sold_by||null,
-      shared_with:tk.shared_with||null, family_user:tk.family_user||null,
-      status:'usable', payment_status:tk.payment_status||'paid', invoice_status:'none',
-      note:_note, created_at:new Date().toISOString()};
-    await dbPut('member_tickets',nt);
-    await logTicket(nt.id,'grant',total,null,SESSION.id,_note+'（承接原票券的收款，未另行收費）');
-    /* ② 舊票：註銷並歸零 —— 金額必須搬走，不能留在 refunded 的票上（今日營收會漏算） */
-    tk.status='refunded'; tk.sessions_remaining=0; tk.amount_paid=0;
-    tk.note=String(tk.note||'').trim() ? String(tk.note).trim()+'\n'+_note : _note;
-    await dbPut('member_tickets',tk);
-    await logTicket(id,'adjust',-(Number(tk.sessions_total)||0),null,SESSION.id,_note+'（本票券註銷，不退費）');
-    /* ③ 收款紀錄：金額一毛不動，只改指向新票並註記 ——
-       發票是掛在收款紀錄上的，這樣它完全不用處理。 */
-    let moved=0;
-    try{
-      const purs=(await dbGetAll('purchases').catch(()=>[])).filter(pc=>pc&&pc.ticket_id===id);
-      for(const pc of purs){
-        pc.ticket_id=nt.id; pc.plan_id=plan.id; pc.plan_name=plan.name;
-        pc.note=((pc.note||'')+`【${_note}｜金額與發票不變】`).trim();
-        await dbPut('purchases',pc); moved++;
-      }
-    }catch(e){ console.error('收款紀錄改指向失敗',e); showToast('收款紀錄沒有跟著換，請手動確認'); }
-    /* ④ 合約若掛在舊票上，一併指向新票（會員票券卡的「合約」按鈕靠它） */
-    try{
-      const cs=(await dbGetAll('contracts').catch(()=>[])).filter(c=>c&&c.ticket_id===id);
-      for(const c of cs){ const full=await dbGet('contracts',c.id); if(full){ full.ticket_id=nt.id; await dbPut('contracts',full); } }
-    }catch(_){}
+    /* 2026-11-28：換票改走 fn_ticket_swap——新票內容由資料庫依「舊票＋方案」推導（不收整份票券），
+       新票、帳本、舊票註銷、收款紀錄與合約改指向同一個交易；舊頁面直接建購買型票券會被資料庫守門擋下。 */
+    const _custom=(planId==='__custom__')?{ticket_type_id:plan.ticket_type_id,sessions:(Number(plan.sessions_base)||0),valid_days:Number(plan.valid_days)||365}:null;
+    const _sw=await grpc('fn_ticket_swap',{p_op:gopId('swap:'+id),p_old_ticket:id,p_plan_id:planId,p_custom:_custom,p_why:why||null});
+    gopClear('swap:'+id);
+    const nt={id:_sw.ticket_id};
+    const moved=1;
     dbCacheClear(['member_tickets','ticket_logs','purchases','contracts']);
     closeModal();
     showToast(`已換成「${plan.name}」${moved?'，收款與發票不變':''}`);
@@ -51422,20 +51391,28 @@ async function _doSaleUndo(kind,id){
       const tk=await dbGet('member_tickets',id);
       if(!tk){ done(); showToast('找不到這張票券'); return; }
       if(!saleUndoOk(tk.created_at)){ done(); showToast('這筆不是今天建立的'); return; }
-      // ① 折抵券還回去（照當初扣的那幾筆帳本回沖）
-      try{
-        const logs=(await dbGetAll('ticket_logs').catch(()=>[]))||[];
-        const back={};
-        logs.forEach(l=>{ if(l && l.action==='deduct' && String(l.note||'').indexOf('折抵 $300')===0
-          && String(l.created_at||'')>=String(tk.created_at||'')) back[l.ticket_id]=(back[l.ticket_id]||0)+1; });
-        for(const vid of Object.keys(back)){
-          const v=await dbGet('member_tickets',vid); if(!v) continue;
-          v.sessions_remaining=(Number(v.sessions_remaining)||0)+back[vid];
-          if(v.status==='used_up') v.status='usable';
-          await dbPut('member_tickets',v);
-          await logTicket(vid,'refund',back[vid],null,SESSION.id,'售票整筆退回，折抵券還回');
+      /* ⚠ 2026-11-28 新結帳的票（id＝TK-OP…，資料庫有 grant_ops 紀錄）一律走 fn_grant_undo：依本次交易**精確記錄**的
+         券與張數、儲值金退回，保留原交易與退回紀錄，重送不重退。舊的「依備註搜尋帳本還券」不再用——它沒有限定同一會員，
+         可能把別人用掉的券一併還回。 */
+      if(/^TK-OP[0-9a-z]{8,}$/i.test(String(id))){
+        let _r=null;
+        try{ _r=await grpc('fn_grant_undo',{p_undo_op:gopId('undo:'+id),p_op:String(id).slice(3)}); }
+        catch(e){ if(!(e&&e.code==='GRANT.NO_OP')) throw e; _r=null; }   // 換票／App 核發／匯入的票沒有結帳紀錄：走下面的舊流程
+        if(_r){
+          gopClear('undo:'+id);
+          dbCacheClear(['member_tickets','ticket_logs','purchases','contracts','ticket_grant_requests','members','member_credits']);
+          if(_r.invoice_void_needed){ showToast('已退回；這筆已開發票，請到發票頁作廢（折讓／作廢須人工核對）', 9000); }
+          done(); closeModal(); showToast(_r.replayed?'這筆之前已經退回過了（沒有重複退）':'已整筆退回');
+          if(!(await ppRefreshIfOpen(tk.member_id))) navTo(CUR_PAGE);
+          return;
         }
-      }catch(e){ console.error('折抵券回沖失敗',e); showToast('折抵券沒有還回來，請手動確認'); }
+      }
+      /* 舊票（部署前建立、沒有結帳紀錄）：用過折抵券的不自動還券（沒有精確紀錄，備註搜尋會錯退他人），請人工調整 */
+      try{
+        const _pu=((await dbGetAll('purchases').catch(()=>[]))||[]).filter(pp=>pp&&pp.ticket_id===id);
+        if(_pu.some(pp=>/折抵券×\d+/.test(String(pp.note||'')))){
+          done(); showToast('這張票用過折抵券，沒有精確的扣券紀錄，系統不自動還券。請先到會員票券以〔調整折抵券〕處理，再回來退回。', 9000); return; }
+      }catch(_){}
       // ② 購買紀錄刪掉（誤植不該留在營收裡）
       try{
         const purs=(await dbGetAll('purchases').catch(()=>[]))||[];
@@ -63132,8 +63109,9 @@ async function renderContractStep(){
   const total=(Number(plan.sessions_base)||0)+(Number(plan.sessions_bonus)||0);
   const deal=Number((document.getElementById('gt-amount')||{}).value)||0;
   const isInstall=!!plan.installment && (Number((document.getElementById('gt-install')||{}).value)||1)>1;
-  const voucherN=Math.max(0,Math.min(Math.floor(Number((document.getElementById('gt-voucher')||{}).value)||0),
-    Number(window._gtVoucherMax)||0, isInstall?1:Infinity));   // 分期每期限 1 張（2026-07-29）
+  /* 與送出路徑同一支解析（每期開通堂數＋這一期金額上限），不再寫死「分期一律 1 張」 */
+  const voucherN=gtVoucherResolve(window._gtVoucherTt, total, deal, isInstall?(Number((document.getElementById('gt-install')||{}).value)||1):1,
+    (document.getElementById('gt-voucher')||{}).value, window._gtVoucherMax).voucherN;
   const paid=Math.max(0,deal-voucherN*300);
   /* 建約時已經不選付款方式了（2026-09-07）——草稿不要謊稱「現金」。
      真正印出來／簽名的那一份，會在櫃檯按〔用電子簽〕／〔用紙本〕時
@@ -63368,12 +63346,12 @@ async function submitLegacyImport(){
     invoice_status:'none',                          // 舊系統已開過發票，這裡不再記
     created_at:new Date().toISOString()};
   try{
-    await dbPut('member_tickets',t);
-    const note='舊系統轉入（'+plan_name+'）'
-      +(isInstall?`，共${count}期・目前第${current}期`:'')
-      +`，總${total}堂・剩餘${remain}堂・開通${unlocked}堂`
-      +(((g('li-note')||{}).value||'').trim()?'；'+g('li-note').value.trim():'');
-    await logTicket(t.id,'grant',remain,null,SESSION.id,note);
+    /* 2026-11-28：改走 fn_ticket_legacy_import（僅管理員）——只送明確參數，票券內容由資料庫組出並驗上下限與分期加總 */
+    await grpc('fn_ticket_legacy_import',{p_op:gopId('legacy:'+member_id+':'+plan_name+':'+pdate),p_member:member_id,p_type:ticket_type_id,
+      p_plan_name:plan_name,p_total:total,p_remaining:remain,p_unlocked:unlocked,p_amount:amount,p_pay:(g('li-pay')||{}).value||'paid',
+      p_installment:installment,p_purchase_date:pdate,p_start_date:sdate,p_expire_date:expire,
+      p_note:((g('li-note')||{}).value||'').trim()||null});
+    gopClear('legacy:'+member_id+':'+plan_name+':'+pdate);
     dbCacheClear(['member_tickets','ticket_logs']);
     closeModal();
     showToast('已轉入票券：'+plan_name);
@@ -64396,6 +64374,21 @@ function voucherCapOf(vt, sessions){
   if(vt!=='tt-discount-pt300') return Infinity;
   return Math.max(0, Math.floor((Number(sessions)||0)/VOUCHER_SESSIONS_PER));
 }
+/* 折抵券張數解析——合約預覽／簽署內容（renderContractStep）用這一支；與送出路徑（ctSubmit 之後那段 _vCap／_vByAmt）及後端 fn_grant_check_payload 同一套規則（不另立規則，tests 逐案核對一致）：
+   ・上限① 持有量（maxHeld＝refreshGrantVoucher 已扣掉他單預留的可用張數）
+   ・上限② voucherCapOf：教練課每 4 堂 1 張，看「這一次付錢換到幾堂」＝一次付清看總堂數、分期看第 1 期開通的堂數
+   ・上限③ 這一期的錢吸收得了幾張（每張 $300；分期看第 1 期金額，不是總額）
+   2026-11-29：renderContractStep 原本寫死「分期一律最多 1 張」且沒夾金額，與送出路徑（②③）不一致。 */
+function gtVoucherResolve(vt, total, deal, instN, want, maxHeld){
+  const n=Math.max(1, Math.floor(Number(instN)||1)), isInst=n>1;
+  const segs=isInst?splitSessions(Number(total)||0,n):[Number(total)||0];
+  const amts=isInst?splitAmount(Number(deal)||0,n):[Number(deal)||0];
+  const cap=voucherCapOf(vt, Number(segs[0])||0);
+  const base=Number(amts[0])||0;
+  const byAmt=Math.max(0, Math.floor(base/300));
+  const wanted=Math.max(0, Math.min(Math.floor(Number(want)||0), Number(maxHeld)||0, cap));
+  return { voucherN:Math.min(wanted, byAmt), wanted, cap, base, byAmt };
+}
 async function refreshGrantVoucher(){
   const wrap=document.getElementById('gt-voucher-wrap'); if(!wrap) return;
   const plan=window._grantPlanCache;
@@ -64415,8 +64408,26 @@ async function refreshGrantVoucher(){
       &&(!t.status||t.status==='usable')&&(Number(t.sessions_remaining)||0)>0
       &&(!t.expire_date||String(t.expire_date).slice(0,10)>=ymd(TODAY)));
   }catch(_){}
-  const held=tks.reduce((s,t)=>s+(Number(t.sessions_remaining)||0),0);
-  if(!held){ wrap.style.display='none'; return; }
+  /* 可用張數＝合格券 − 其他待結帳合約的預留（統一由 fn_voucher_free 計算；失敗時不顯示折抵，避免超額使用） */
+  let _av=null, _avErr=false; try{ _av=await grpc('fn_voucher_available',{p_member:mid,p_type:vt,p_exclude_request:null}); }catch(_){ _av=null; _avErr=true; }
+  window._gtVoucherInfo=_av;
+  const held=Math.max(0,Number(_av&&_av.free)||0);
+  /* 讀不到可用張數：明講，不可當成「沒有券」（會讓櫃檯以為會員沒券而漏掉折抵）；本次不提供折抵（不能超額） */
+  if(_avErr||!_av){
+    wrap.style.display='';
+    document.getElementById('gt-voucher-box').innerHTML=`<div class="gt-vh-top"><span class="gt-vh-ic">${LNI.gift||'🎟'}</span>
+      <span class="gt-vh-t">讀不到這位會員的折抵券資料（網路或權限問題）<small style="display:block;color:#8a5e28;">無法確認可用張數，本次先不提供折抵；請重新整理或稍後再試，不代表會員沒有券。</small></span></div>`;
+    return;
+  }
+  if(!held){
+    /* 可用 0 但有人預留：寫出「可用 0 張、已占用 N 張」與占用的單號／方案（不提供選取，不能超額） */
+    if(Number(_av.held_other)>0){
+      wrap.style.display='';
+      document.getElementById('gt-voucher-box').innerHTML=`<div class="gt-vh-top"><span class="gt-vh-ic">${LNI.gift||'🎟'}</span>
+        <span class="gt-vh-t">此會員可用 <b>0</b> 張折抵券（已占用 <b>${Number(_av.held_other)}</b> 張）${grVoucherHeldNote(_av)}</span></div>`;
+    } else wrap.style.display='none';
+    return;
+  }
   /* 每 4 堂 1 張（2026-10-12 定版，見 voucherCapOf 的說明）——
      看的是「這一次付錢換到幾堂」：一次付清＝總堂數，分期＝這一期開通的堂數。 */
   const isInst=inst>1;
@@ -64441,7 +64452,7 @@ async function refreshGrantVoucher(){
            （呼應「不能用就寫原因，別藏按鈕」） */''}
       ${/* 2026-10-12 使用者：「這邊也不用寫的那麼詳細」——籤上只留結論「最多 N 張」，
            「為什麼是 N」收進滑鼠提示。規則本身寫在票券卡上（tkVoucherRule）。 */''}
-      <span class="gt-vh-t">此會員有 <b>${held}</b> 張折抵券（每張折 $300）${
+      <span class="gt-vh-t">此會員可用 <b>${held}</b> 張折抵券（每張折 $300）${grVoucherHeldNote(window._gtVoucherInfo)}${
         held>cap?`<span class="gt-vh-lim" title="${isInst?`本期開通 ${_segN} 堂`:`${_segN} 堂`}・每 ${VOUCHER_SESSIONS_PER} 堂可折抵 1 張">最多 ${cap} 張</span>`:''}</span>
     </div>
     <div class="gt-vh-row">
@@ -64753,13 +64764,17 @@ async function submitGrant(){
         created_at:new Date().toISOString()});
     }catch(e){ showToast('合約建立失敗，未送出審核：'+dbFriendlyError(e)); return; }
     try{
-      await dbPut('ticket_grant_requests',{id:(window._adoptGrId=uid('GR')),member_id,
-        member_name:(_mem&&_mem.name)||null, plan_name:plan.name, sessions:total,
-        amount:_amt, payload:P, contract_id:_ctId,
-        sign_type:'undecided', status:'pending',
-        requested_by:SESSION.id, requested_at:new Date().toISOString(),
-        note:note||null, created_at:new Date().toISOString()});
-    }catch(e){ showToast('送審失敗：'+dbFriendlyError(e)); return; }
+      /* 預留＋建單同一個交易（fn_grant_request_put）：折抵券不足（含被其他待結帳合約預留）整筆拒絕，不留半套。 */
+      const _grId=(window._adoptGrId=uid('GR'));
+      await grpc('fn_grant_request_put',{p_op:gopNewOp(),
+        p_request:grReqRow({id:_grId,member_id,member_name:(_mem&&_mem.name)||null,plan_name:plan.name,sessions:total,
+          amount:_amt,payload:P,contract_id:_ctId,sign_type:'undecided',requested_by:SESSION.id,
+          requested_at:new Date().toISOString(),note:note||null,created_at:new Date().toISOString()}),
+        p_qty:Number(P.voucherN)||0,p_type:window._gtVoucherTt||null});
+    }catch(e){
+      window._adoptGrId=null;
+      try{ await dbDel('contracts',_ctId); }catch(_){}   // 單沒建成，剛建的合約不留孤兒
+      showToast('送審失敗：'+((e&&e.message)||e), 7000); return; }
     /* 2026-09-04：建約當下不通知會員 —— 簽署方式還沒定，通知了他也不知道要幹嘛。
        改成櫃檯在「待審核發放」按「用電子簽」時才推播（見 grantReqSetSign）。 */
     dbCacheClear(['contracts','ticket_grant_requests','notifications']);
@@ -64802,139 +64817,160 @@ async function submitGrant(){
      ① 紙本合約／後台直接發放 —— submitGrant 算完就叫它
      ② 電子合約 —— 賣票當下只把 P 存起來，等合約簽回、櫃檯確認收款，審核通過時才叫它
    P 是賣票當下算好的一整包（見 submitGrant），這裡不再重算任何金額。 */
-async function _grantIssue(P){
-  const plan=P.plan||{};
-  const isInstall=!!P.isInstall;
-  /* 儲值金扣抵（2026-08-30）——跟折抵券一樣在發放當下重讀餘額：
-     電子合約那條路可能隔了幾天才審核，中間餘額有機會被別筆用掉。 */
-  let _crUse=Math.max(0, Math.round(Number(P.creditUse)||0));
-  if(_crUse>0){
-    const _bal=creditOf(await dbGet('members',P.member_id).catch(()=>null));
-    if(_crUse>_bal){ showToast(`儲值金只剩 $${_bal.toLocaleString()}，本次折抵改為 $${_bal.toLocaleString()}`); _crUse=_bal; }
-  }
-  const t={id:uid('TK'),member_id:P.member_id,ticket_type_id:plan.ticket_type_id,
-    source_plan_id:P.plan_id,plan_name:plan.name,format:plan.format||null,source:'purchase',
-    unit_price:P.unitPrice,
-    /* 待付款＝錢還沒到，發放當下不記營收（2026-08-31 陳瀚竣案例）——
-       補收款那一支的檔頭本來就寫著「建約那天那一筆的 deal_amount 是 0」，
-       但這裡一直照記，於是同一筆錢被算兩次：
-         03:42 發放（未付款）→ amount_paid 5,200、purchases 也記 5,200
-         03:48 按〔收款〕$5,200 → amount_paid 變 10,400，又多一筆收款紀錄
-       錢什麼時候到、帳就記在哪一天（0828 定案），所以未付款一律先記 0。 */
-    amount_paid:(P.payment_status==='unpaid') ? 0
-      : Math.max(0,(isInstall?Math.max(0,P.firstAmount-P.voucherAmt):P.paidAmount)-_crUse),   // 營收：分期只記第1期實收（扣折抵）；一次付清記折抵後實收；儲值金折抵那段不算營收
-    /* 效期自「第一堂預約」起算（2026-07-24 使用者定案）：售票當下不寫 expire_date，
-       改把方案效期天數記在 valid_days，等 deductTicket 首次扣課時才算到期日。
-       start_date / expire_date / activated_at 皆留空＝尚未開通。 */
-    purchase_date:ymd(TODAY),start_date:null,expire_date:null,
-    valid_days:plan.valid_days||null,
-    sessions_total:P.total,sessions_remaining:P.total,
-    unlocked_sessions:P.unlocked, installment:P.installment,   // 分期分段解鎖
-    sale_kind:P.sale_kind||null,           // 新約/續約（2026-07-27）
-    /* 業績歸屬教練（2026-07-29 使用者指示）：續約/新約獎金依此計算。
-       原本只寫在 purchases.coach_id，票券本身沒有歸屬 → 續約獎金查不到人。 */
-    sold_by:P.sold_by||null,
-    status:'usable',
-    payment_status:P.payment_status||'paid',
-    invoice_status:'none',   // 發票區已移除（2026-08-02，還沒串聯）；欄位保留，接上金流時再填
-    created_at:new Date().toISOString()};
-  /* 防護寫入（2026-07-22）：invoice_status 欄是 enum，資料庫未套 20260722_01 前沒有
-     cloud/paper 值 → 整筆售票會失敗。失敗時退回既有值 'issued'（仍算有發票）重寫。 */
-  try{ await dbPut('member_tickets',t); }
-  catch(e){
-    if(t.invoice_status==='cloud'||t.invoice_status==='paper'){
-      t.invoice_status='issued';
-      await dbPut('member_tickets',t);
-    }else{ throw e; }
-  }
-  await logTicket(t.id,'grant',P.total,null,SESSION.id,'發放（'+plan.name+'）'+(isInstall?`，分${P.installCount}期・首期開通${P.unlocked}堂`:''));
-  /* 折抵券扣點（最快到期優先；帳本逐張記 deduct）——
-     只存了 id，這裡逐張重讀：審核可能隔了幾天，餘額有機會已經被別筆用掉（2026-08-08）。 */
-  const _usedVouchers=[];
-  if(P.voucherN>0){
-    try{
-      let left=P.voucherN;
-      for(const vid of (P.voucherTkIds||[])){
-        if(left<=0) break;
-        const fresh=await dbGet('member_tickets',vid); if(!fresh) continue;
-        const take=Math.min(left,Number(fresh.sessions_remaining)||0);
-        if(take<=0) continue;
-        fresh.sessions_remaining=(Number(fresh.sessions_remaining)||0)-take;
-        if(fresh.sessions_remaining<=0) fresh.status='used_up';   // enum: usable/used_up/expired/refunded
-        await dbPut('member_tickets',fresh);
-        for(let k=0;k<take;k++) await logTicket(fresh.id,'deduct',1,null,SESSION.id,`折抵 $300（購買 ${plan.name}）`);
-        _usedVouchers.push({id:vid,n:take});
-        left-=take;
-      }
-      if(left>0) showToast(`折抵券只扣到 ${P.voucherN-left}/${P.voucherN} 張（餘額不足），請至會員票券確認`);
-    }catch(e){ console.error('折抵券扣點失敗',e); showToast('折抵券扣點失敗，請至會員票券手動處理'); }
-  }
-  /* 儲值金真的扣下去（票券已經建好，扣失敗就會有一張沒付到錢的票 →
-     所以失敗要講清楚，不能靜靜吞掉） */
-  if(_crUse>0){
-    try{ await creditMove(P.member_id, -_crUse, 'spend', t.id, `購買折抵：${plan.name||'方案'}`); }
-    catch(e){ console.error('儲值金扣抵失敗',e); _crUse=0;
-      showToast('儲值金扣抵失敗，這筆先當成全額收現，請至會員票券確認：'+((e&&e.message)||e));
-      try{ t.amount_paid=(isInstall?Math.max(0,P.firstAmount-P.voucherAmt):P.paidAmount);
-           await dbPut('member_tickets',t); }catch(_){}
-    }
-  }
-  // 建立購買紀錄（分期只記第1期實收金額；未收期款不列入營收）
+/* ══ 折抵券預留與原子結帳（2026-11-28；設計見 docs/handoff/voucher-hold-design/DESIGN_FOR_REVIEW.md）══════
+   結帳＝資料庫函式 fn_grant_checkout 的**單一交易**：新票、帳本、折抵券扣用、儲值金、購買紀錄、單據完成、合約關聯
+   同成同敗；折抵券不足整筆停止，不改已簽金額。前端不再逐步寫入這些表（舊頁面的逐步寫入由資料庫守門擋下）。
+   ⚠ 操作識別 op：按下結帳前產生並存在 sessionStorage，**收到結果才清除**——回應遺失後重試帶同一個 op，
+     資料庫回傳同一張票與原結果（replayed），不會重複發放。失敗（交易已回滾）可安心沿用同一個 op。
+   ⚠ 外部發票不隨資料庫回滾：交易內只登記「待開立」工作（grant_jobs），commit 之後才認領並開立；
+     結果不明時一律轉人工核對（發票頁既有的核對／重試以綠界查詢為準），**不自動再開**。
+   ⚠ 通知至多一次；發票偏好寫回、補扣提示是冪等的，replay 時也會再做；快取每次回應都刷新。 */
+function gopNewOp(){ return 'OP'+Date.now().toString(36)+Math.random().toString(36).slice(2,10); }
+/* 結帳意圖要能撐過重新整理／關分頁，而且**未確認的意圖不會因為時間到就自動換新**：
+   回應遺失（提交可能已成功）時，逾時或重載後重試仍帶同一個 op，資料庫回傳同一張票與原結果（不新增任何帳務）。
+   只有「收到結果」或「明確另建一筆新銷售」才會清掉意圖產生新 op（見 _grantIssue）。
+   存 localStorage：不同分頁的同一意圖共用同一個 op。
+   ⚠ 儲存被封鎖（私密視窗等）時只能退回記憶體，重載就遺失——這種環境無法保證，見交接包 README。 */
+function gopPeek(key){
+  const k='gop:'+key;
+  try{ const raw=localStorage.getItem(k); if(raw){ const o=JSON.parse(raw); if(o&&o.op) return o; } }catch(_){}
+  try{ const m=(window._gopMem||{})[k]; if(m&&m.op) return m; }catch(_){}
+  return null;
+}
+function gopId(key){
+  const hit=gopPeek(key); if(hit) return hit.op;
+  const k='gop:'+key, op=gopNewOp(), rec={op:op,ts:Date.now()};
+  try{ localStorage.setItem(k,JSON.stringify(rec)); }
+  catch(_){ window._gopMem=window._gopMem||{}; window._gopMem[k]=rec; }
+  return op;
+}
+function gopClear(key){
+  const k='gop:'+key;
+  try{ localStorage.removeItem(k); }catch(_){}
+  try{ if(window._gopMem) delete window._gopMem[k]; }catch(_){}
+}
+/* 有「同內容、未確認」的直接發放意圖時：先查原交易。原交易已成功 → 問使用者要「查看原交易」（預設，回放同一張票）
+   還是「明確另建一筆新銷售」（才會換新 op）。原交易不存在（從未成功）→ 沿用同一個 op，等於執行原本的意圖。 */
+async function gopResolveDirect(key){
+  const stored=gopPeek(key); if(!stored) return;
+  let st=null; try{ st=await grpc('fn_grant_op_status',{p_op:stored.op}); }catch(_){ return; }   // 查不到狀態：保守沿用原 op（重放安全）
+  if(!(st&&st.exists)) return;
+  const when=String(st.created_at||'').slice(0,16).replace('T',' ');
+  const again=await bkAskOverlay(`<div class="modal-title">這份內容先前已經結帳過</div>
+    <div style="font-size:13px;line-height:1.9;">系統找到一筆<b>相同內容</b>的結帳（${escH(when)}，票券 ${escH(st.ticket_id||'')}${st.undone?'，已退回':''}）。<br>
+    可能是上次送出後畫面沒有收到回應。<br><b>預設是查看原交易（不會新增任何帳務）</b>；若你是要<b>另外再賣一筆相同內容</b>，才選「另建一筆新銷售」。</div>`,
+    '另建一筆新銷售', '查看原交易');
+  if(again) gopClear(key);   // 明確另建新銷售：清掉舊意圖，下面會產生新 op
+}
+/* 直接發放（沒有單）的指紋：同一份內容（扣掉發票欄位）才會沿用同一個 op */
+function gopFingerprint(P){
+  const o=Object.assign({},P); delete o.inv;
+  const str=JSON.stringify(o); let h=5381;
+  for(let i=0;i<str.length;i++){ h=((h<<5)+h+str.charCodeAt(i))>>>0; }
+  return String(P.member_id||'')+':'+h.toString(36);
+}
+function grantRpcError(e){
+  const raw=String((e&&(e.message||e.msg))||e||'');
+  const m=raw.match(/(GRANT|VOUCHER|CREDIT)\.[A-Z_]+/);
+  const msg=m?raw.slice(raw.indexOf(m[0])+m[0].length).trim():raw;
+  const er=new Error(msg||raw); er.code=m?m[0]:''; return er;
+}
+async function grpc(name,args){
+  const res=await sb.rpc(name,args);
+  if(res&&res.error) throw grantRpcError(res.error);
+  return res?res.data:null;
+}
+/* 待結帳單的整列內容（只放資料庫認得的欄位；單據的受保護欄位只能由函式寫） */
+function grReqRow(r){
+  return {id:r.id,member_id:r.member_id,member_name:r.member_name||null,plan_name:r.plan_name||null,sessions:r.sessions||null,
+    amount:r.amount==null?null:r.amount,payload:r.payload||null,contract_id:r.contract_id||null,sign_type:r.sign_type||'undecided',
+    note:r.note||null,requested_by:r.requested_by||null,requested_at:r.requested_at||null,filled_by:r.filled_by||null,
+    filled_at:r.filled_at||null,created_at:r.created_at||null};
+}
+/* 其他待結帳合約占用的折抵券：明確顯示是誰占用（取消或結帳後釋放／消耗） */
+function grVoucherHeldNote(av){
+  if(!av||!(Number(av.held_other)>0)) return '';
+  const who=(av.holders||[]).map(h=>`${escH(h.member_name||'')}／${escH(h.plan_name||'')}${h.request_id?`（單號 ${escH(h.request_id)}）`:''} ${Number(h.qty)||0} 張`).join('、');
+  return `<small style="display:block;color:#8a5e28;">另有 ${Number(av.held_other)} 張已被其他待結帳合約占用：${who}</small>`;
+}
+/* 發票偏好寫回會員（冪等：不覆蓋既有值；與開立與否無關）——replay 時也可安全重做。
+   ⚠ 輸入一律用資料庫保存的那份（結帳當下的 grant_invoice_inputs），不用重送當下表單的內容。 */
+async function grantWriteInvPref(memberId, inv){
+  if(!(memberId&&inv)) return;
   try{
-    /* 待付款：收款紀錄先記 0（原價仍寫在 list_price，資料不會不見）——
-       等櫃檯按〔收款〕時才補一筆真正的金額，記在收到錢的那一天。 */
-    const _dealRec=(P.payment_status==='unpaid') ? 0
-      : Math.max(0,(isInstall?Math.max(0,P.firstAmount-P.voucherAmt):P.paidAmount)-_crUse);
-    /* 拆帳（2026-08-12）：現金以填的為準（夾在 0～實收），匯款＝實收−現金 */
-    const _paySplit=(P.method==='split')?{cash:Math.max(0,Math.min(Number(P.splitCash)||0,_dealRec)),
-      transfer:_dealRec-Math.max(0,Math.min(Number(P.splitCash)||0,_dealRec))}:null;
-    const _purRow={id:uid('PUR'),member_id:P.member_id,plan_id:P.plan_id,ticket_id:t.id,plan_name:plan.name,
-      list_price:P.listPrice,deal_amount:_dealRec,credit_used:(_crUse||null),
-      payment_method:P.method,pay_split:_paySplit,installment_count:P.installCount,   /* 2026-08-05：分期第 1 期記折抵後實收，與 amount_paid 同口徑 */
-      invoice_type:'none',
-      coach_id:P.sold_by||null,   // 業績歸屬（2026-07-21 銷售彈窗）
-      note:(P.note||'')+(isInstall?`（分期第1期／總額 $${(P.dealAmount||0).toLocaleString()}）`:'')+(P.voucherN?`（折抵券×${P.voucherN} −$${(P.voucherAmt||0).toLocaleString()}）`:'')+(_crUse?`（儲值金折抵 −$${_crUse.toLocaleString()}）`:''),
-      operator:SESSION.id,source:'backoffice',created_at:new Date().toISOString()};
-    await dbPutPurchaseSafe(_purRow);
-    /* 發票偏好寫回會員（2026-09-14 二修）——
-       使用者：「明天早上開始請櫃檯要收費的時候通知客人填寫資料或者櫃檯幫忙填寫」。
-       ⚠⚠ 這段原本在 invIssueForPurchase 裡、**只有開立成功才寫**。
-          但發票暫停（stage）時一張都不會開，櫃檯當場問到的 Email／載具／統編就全丟了 ——
-          那正是現在要收的東西。所以搬到這裡，**與開立與否完全無關**。
-       ⚠ 不覆蓋既有值：客人可能自己在個人資料改過，那一份比櫃檯當場聽寫的可信。
-       ⚠ 寫完清 members 快取，否則同一個分頁再收一筆時帶入的還是舊值。 */
-    if(P.member_id && P.inv){
-      try{
-        const _me=await dbGet('members',P.member_id);
-        if(_me){
-          const _u={};
-          if(P.inv.email      && !((_me.email||'').trim()))           _u.email          =P.inv.email;
-          if(P.inv.carrierNum && !((_me.invoice_carrier||'').trim())) _u.invoice_carrier=P.inv.carrierNum;
-          /* ⚠ 2026-09-15：統編／抬頭不寫回會員（使用者：「每次手動輸入」）。 */
-          if(Object.keys(_u).length){
-            await dbPut('members', Object.assign({}, _me, _u));
-            dbCacheClear(['members']);
-          }
-        }
-      }catch(e){ console.error('發票偏好寫回失敗', e); }
+    const _me=await dbGet('members',memberId);
+    if(_me){
+      const _u={};
+      if(inv.email      && !((_me.email||'').trim()))           _u.email          =inv.email;
+      if(inv.carrierNum && !((_me.invoice_carrier||'').trim())) _u.invoice_carrier=inv.carrierNum;
+      /* ⚠ 2026-09-15：統編／抬頭不寫回會員（使用者：「每次手動輸入」）。 */
+      if(Object.keys(_u).length){ await dbPut('members', Object.assign({}, _me, _u)); dbCacheClear(['members']); }
     }
-    /* 電子發票（2026-09-02）：開不成不阻斷 —— 票券已經發出去了，發票後補。
-       ⚠⚠ 2026-09-15 修重大事故：P.inv 是 null 時**不開立**。
-         null 代表「櫃檯根本沒看到發票區」（invReadFields 在發票區沒顯示時回 null），
-         而 invIssueForPurchase 只擋 f.mode==='none'、對 null 是放行的 →
-         invPayload 落到最後的 else（CarrierType=1 綠界載具）→ 自己開了一張真發票。
-         0915 魚先森那筆 $10,400 就是這樣開出去的：他的載具／email／統編全是空的，
-         等於開給空氣，而櫃檯完全沒被問過。
-       ⚠ null 的「照常開」語意只留給退款手續費那條內部補開（invVoidForPurchase 之後），
-         櫃檯流程一律要有明確的 f。 */
-    if(P.inv){
-      try{ const _invoice=await invIssueForPurchase(_purRow, await dbGet('members',P.member_id).catch(()=>null), P.inv,
-        [{name:plan.name||'健身課程', amt:_dealRec}]);t._invoicePending=!!(_invoice&&_invoice.status!=='issued'); }catch(e){console.error('invoice fail',e);t._invoicePending=true;}
-    }else{
-      console.warn('發票區未顯示（P.inv 為 null），這筆不開立發票：', _purRow.id);
-    }
-  }catch(e){ /* 購買紀錄失敗不阻斷發票券，僅記錄 */ console.error('purchase log fail',e); showToast('付款紀錄寫入失敗：'+(e.message||e)); }
-  t._usedVouchers=_usedVouchers;   // 30 分鐘退回時要把折抵券還回去
+  }catch(e){ console.error('發票偏好寫回失敗', e); }
+}
+/* 發票工作（grant_jobs.kind='invoice'）：原子認領 → 本地已有追蹤列就不再向外開 → 才呼叫外部 → 回報結果。
+   輸入（發票欄位、購買紀錄、方案名）來自伺服器保存的結帳資料（inp＝fn_grant_op_input），回應遺失後重送也換不掉。
+   結果不明（逾時、非 issued、寫入失敗）一律回報 unknown，轉人工核對；資料庫唯一訂單號只防本地重複，不當作外部去重證明。
+   回傳 true＝發票已確定處理完（開立成功或本來不需要）；false＝待確認／待人工。 */
+async function grantInvoiceJob(op, inp){
+  const cl=await grpc('fn_grant_job_claim',{p_op:op,p_kind:'invoice'});
+  if(!cl||!cl.claimed) return !!(cl&&(cl.reason==='DONE'||cl.reason==='CANCELLED'));   // BUSY／UNKNOWN／FAILED：不重做
+  const fin=(state,result)=>grpc('fn_grant_job_finish',{p_op:op,p_kind:'invoice',p_token:cl.token,p_state:state,p_definitive:false,p_result:result||null});
+  try{
+    if(!(inp&&inp.inv)){ await fin('unknown',{err:'no_stored_input'}); return false; }
+    const invs=(await dbGetAll('invoices').catch(()=>[]))||[];
+    const mine=invs.filter(x=>x&&x.purchase_id===inp.purchase_id);
+    if(mine.some(x=>x.status==='issued')){ await fin('done',{src:'existing'}); return true; }
+    if(mine.length){ await fin('unknown',{src:'existing_not_issued'}); return false; }
+    const pur=await dbGet('purchases',inp.purchase_id);
+    const mem=await dbGet('members',inp.member_id).catch(()=>null);
+    const dealRec=Number(pur&&pur.deal_amount)||0;
+    const row=await invIssueForPurchase(pur, mem, inp.inv, [{name:inp.plan_name||'健身課程', amt:dealRec}]);
+    if(row==null){ await fin('done',{skipped:true}); return true; }   // 發票功能暫停或金額為 0：本來就不開（沿用既有行為）
+    if(row.status==='issued'){ await fin('done',{invoice_no:row.invoice_number||null}); return true; }
+    await fin('unknown',{status:row.status||null}); return false;
+  }catch(e){
+    console.error('發票工作失敗',e);
+    try{ await fin('unknown',{err:String((e&&e.message)||e).slice(0,200)}); }catch(_){}
+    return false;
+  }
+}
+async function grantNotifyJob(op, memberId, planName){
+  try{
+    const cl=await grpc('fn_grant_job_claim',{p_op:op,p_kind:'notify'});
+    if(!cl||!cl.claimed) return;
+    let ok=true;
+    try{ await pushNotification(memberId,'payment','票券已啟用',`您購買的「${planName||'課程'}」已完成，票券已發放，可以開始預約囉。`); }catch(_){ ok=false; }
+    await grpc('fn_grant_job_finish',{p_op:op,p_kind:'notify',p_token:cl.token,p_state:ok?'done':'failed',p_definitive:false,p_result:null});
+  }catch(e){ console.error('通知工作失敗',e); }
+}
+async function _grantIssue(P, reqId){
+  const plan=P.plan||{};
+  const key=reqId?('co:'+reqId):('direct:'+gopFingerprint(P));
+  if(!reqId) await gopResolveDirect(key);
+  const op=gopId(key);
+  const res=await grpc('fn_grant_checkout',{p_op:op,p_request:reqId||null,p_payload:P});
+  /* 收到結果（含 replay）才清 op；RPC 繞過 dbPut，相關快取一律丟掉 */
+  gopClear(key);
+  dbCacheClear(['member_tickets','ticket_logs','purchases','contracts','ticket_grant_requests','members','member_credits','notifications','invoices']);
+  const opId=res.op_id||op;
+  /* 後續工作的輸入一律取自資料庫保存的結帳資料，不用這次呼叫帶的 P.inv（回應遺失後重送也換不掉載具／抬頭） */
+  let inp=null; try{ inp=await grpc('fn_grant_op_input',{p_op:opId}); }catch(e){ console.error('讀取結帳輸入失敗',e); }
+  const jobs=res.jobs||{};
+  let invoicePending=false;
+  if(res.invoice_needed || jobs.invoice){
+    if(jobs.invoice==='done'||jobs.invoice==='cancelled') invoicePending=false;
+    else invoicePending=!(await grantInvoiceJob(opId, inp));
+  }
+  if(!(inp&&inp.inv)) console.warn('發票區未顯示（P.inv 為 null），這筆不開立發票：', res.purchase_id);
+  await grantWriteInvPref(P.member_id, inp&&inp.inv);                // 冪等
+  if(reqId) await grantNotifyJob(opId, P.member_id, plan.name);      // 至多一次
+  const t=await dbGet('member_tickets',res.ticket_id);
+  if(!t) throw new Error('結帳已完成，但讀不到新票券（請重新整理後到會員票券確認）：'+res.ticket_id);
+  t._invoicePending=invoicePending;
+  t._usedVouchers=res.vouchers||[];   // 精確記錄的扣券（退回走 fn_grant_undo）
+  t._replayed=!!res.replayed;
+  if(res.replayed){ try{ showToast('這筆先前已成功（回應當時沒收到），已回復原交易與後續處理，沒有新增任何帳務',7000); }catch(_){} }
   return t;
 }
 /* ══ 櫃檯審核（2026-08-08 使用者定案）══════════════════════════════════════
@@ -65406,10 +65442,9 @@ async function _grantReqSetSign(id, kind){
     c.sign_type=kind;
     if(_isPaper) c.signed_at=new Date().toISOString();
     c.note=(c.note?c.note+'｜':'')+`簽署方式設為${_lb}（${_who}・${nowHM()}）`;
-    await dbPut('contracts',c);
-    r.sign_type=kind;
     r.note=(r.note?r.note+'｜':'')+`簽署方式：${_lb}（${_who}・${nowHM()}）`;
-    await dbPut('ticket_grant_requests',r);
+    await grpc('fn_grant_request_set_sign',{p_request:r.id,p_kind:kind,p_note:r.note});   // 先過資料庫（須仍是待結帳）再改合約
+    await dbPut('contracts',c);
     /* 選電子才通知 —— 建約當下不通知（那時候還沒決定，通知了他也不知道要幹嘛）。 */
     if(!_isPaper){ try{ await pushNotification(r.member_id,'announce','合約待簽名',
       `您購買的「${r.plan_name||'課程'}」有一份合約待簽名，請登入後到「我的票券」完成簽署。`); }catch(_){} }
@@ -65455,10 +65490,9 @@ async function _grantReqUnsign(id){
     const _who=(SESSION&&SESSION.name)||'櫃檯';
     c.sign_type='undecided'; c.signed_at=null;
     c.note=(c.note?c.note+'｜':'')+`取消${_lb}、改回未選（${_who}・${nowHM()}）`;
-    await dbPut('contracts',c);
-    r.sign_type='undecided';
     r.note=(r.note?r.note+'｜':'')+`取消${_lb}（${_who}・${nowHM()}）`;
-    await dbPut('ticket_grant_requests',r);
+    await grpc('fn_grant_request_set_sign',{p_request:r.id,p_kind:'undecided',p_note:r.note});
+    await dbPut('contracts',c);
     dbCacheClear(['contracts','ticket_grant_requests']);
     showToast('已改回「還沒選簽署方式」，可以重新選一次');
     openGrantApprove(id);
@@ -65639,8 +65673,11 @@ async function openGrantApprove(id){
         &&(!t.status||t.status==='usable')&&(Number(t.sessions_remaining)||0)>0
         &&(!t.expire_date||String(t.expire_date).slice(0,10)>=ymd(TODAY)))
         .sort((a,b)=>String(a.expire_date||'9999').localeCompare(String(b.expire_date||'9999')));
+      /* 可用張數＝合格券 − 其他待結帳合約的預留（排除本單自身一次；統一由 fn_voucher_free 計算） */
+      const _av=await grpc('fn_voucher_available',{p_member:r.member_id,p_type:_vt,p_exclude_request:id});
       window._grVouchers=_tks;
-      window._grVoucherMax=_tks.reduce((n,t)=>n+(Number(t.sessions_remaining)||0),0);
+      window._grVoucherInfo=_av||null;
+      window._grVoucherMax=Math.max(0,Number(_av&&_av.free)||0);
       window._grVoucherTt=_vt;   /* 張數上限要看券的種類（教練課才有「每 4 堂 1 張」） */
     }
   }catch(_){}
@@ -65780,10 +65817,10 @@ async function openGrantApprove(id){
         <div class="gr-vpick">
           <input type="number" id="gr-voucher" min="0" max="${_vHeld}" oninput="grFillPreview()"
             value="${Math.min(_vHeld, Math.max(0, Number(P.voucherN)||0))}">
-          <span>／ 這位會員手上有 <b>${_vHeld}</b> 張</span>
+          <span>／ 這位會員可用 <b>${_vHeld}</b> 張${grVoucherHeldNote(window._grVoucherInfo)}</span>
         </div>
         <div style="font-size:11px;color:var(--t3);margin-top:5px;line-height:1.7;">
-          分期時每期只能用 1 張（0729 定案）；填了幾張就扣幾張，發放時才真的扣。</div></div>`:''}
+          折抵張數依「這一次付錢換到幾堂」每 4 堂折 1 張（一次付清看總堂數，分期看這一期開通的堂數）；填了幾張就扣幾張，發放時才真的扣。</div></div>`:''}
       </div>
     </section>
     ${/* 應收金額緊接在「收款資訊」之後（2026-09-04）：它是那些欄位算出來的
@@ -66146,14 +66183,9 @@ async function _grantReqSaveFill(id){
     r.payload=_p;
     r.amount=Number(_p.isInstall?Math.max(0,_p.firstAmount-_p.voucherAmt):_p.paidAmount)||0;
     r.filled_by=SESSION.id; r.filled_at=new Date().toISOString();
-    try{ await dbPut('ticket_grant_requests',r); }
-    catch(e1){
-      /* 同上：欄位不存在就整筆寫不進去。這一支沒有發票券，退而求其次先把
-         收款資訊存起來（少留一筆「誰填的」總比整個存不了好）。 */
-      console.error('grant request save fail (1st)', e1);
-      const r2=Object.assign({},r); delete r2.filled_by; delete r2.filled_at;
-      await dbPut('ticket_grant_requests',r2);
-    }
+    /* 改走 fn_grant_request_put：單據與折抵券預留同一個交易（張數改了就重新預留；不足整筆拒絕，原預留不變） */
+    if((Number(_p.voucherN)||0)>0 && !window._grVoucherTt){ showToast('讀不到折抵券種類，請重新開啟這個視窗'); return; }
+    await grpc('fn_grant_request_put',{p_op:gopNewOp(),p_request:grReqRow(r),p_qty:Number(_p.voucherN)||0,p_type:window._grVoucherTt||null});
     dbCacheClear(['ticket_grant_requests']);
     closeModal();
     showToast(`收款資訊已存起來（應收 $${r.amount.toLocaleString()}）　·　合約簽回後回這裡發放`, 6000);
@@ -66219,59 +66251,15 @@ async function _grantReqApprove(id){
       r.amount=Number(_p.isInstall?Math.max(0,_p.firstAmount-_p.voucherAmt):_p.paidAmount)||0;
       r.filled_by=SESSION.id; r.filled_at=new Date().toISOString();
     }
-    const t=await _grantIssue(r.payload);
-    r.status='issued'; r.ticket_id=t.id;
-    r.reviewed_by=SESSION.id; r.reviewed_at=new Date().toISOString();
-    r.issued_at=new Date().toISOString();          // 當天退回以這一刻的日期為準
-    /* ⚠ 票券已經發出去了，這一筆狀態非改到不可（2026-08-28）——
-       改不成的話它會留在 pending，下一個人再按一次就發第二張票。
-       今天真的踩到：filled_by／filled_at 這兩欄當時資料庫裡沒有，dbPut 是 upsert，
-       PostgREST 找不到欄位就整筆失敗（欄位已補，但這道保險留著）。
-       所以：失敗先把「可有可無的欄位」拿掉重試一次；再失敗就大聲講，
-       不能靜靜吞掉 —— 櫃檯要知道「票發了但單沒收掉，先別再按」。 */
-    try{
-      await dbPut('ticket_grant_requests',r);
-    }catch(e1){
-      console.error('grant request update fail (1st)', e1);
-      try{
-        const r2=Object.assign({},r); delete r2.filled_by; delete r2.filled_at;
-        await dbPut('ticket_grant_requests',r2);
-      }catch(e2){
-        console.error('grant request update fail (2nd)', e2);
-        showToast('⚠ 票券已發放，但待審核單沒有更新成功 —— 請勿再按一次發放，'
-          +'並把這個訊息告知管理員：'+dbFriendlyError(e2), 15000);
-      }
-    }
-    // 合約補上票券關聯（會員票券卡的「📄 合約」按鈕靠它）
-    /* ⚠ 2026-09-04 補：金額也要跟著更新。收款這一步永遠可編輯（0828），櫃檯改了
-       總金額或分期之後，contracts.amount 還停在建約當下那個數字 —— 合約清單、
-       會員端合約列表、會員資料的合約卡四處都讀它，於是顯示的金額與實際收的對不上。
-       ⚠ 口徑不變（分期記第 1 期實收、一次付清記折抵後實收），與建約當下同一條算式；
-         這裡只是把數字換成最後真的成立的那一份。
-       ⚠ 合約**內文**（body_snapshot／fill_snapshot）不動：那是會員簽名時看到的那一份，
-         事後改掉等於竄改。內文與實收不一致時，用 note 留痕讓對帳的人看得到。 */
-    if(r.contract_id){ try{ const c=await dbGet('contracts',r.contract_id);
-      if(c){
-        c.ticket_id=t.id; c.expire_date=t.expire_date||null;
-        const _p=r.payload||{};
-        const _final=grCtAmount(_p);            // 合約記總價（見 grCtAmount）
-        const _was=Number(c.amount)||0;
-        const _who=(SESSION&&SESSION.name)||'櫃檯';
-        if(_drift){
-          /* 已簽回卻改了內容：把合約寫什麼、實際發什麼都寫下來（見上面的確認視窗） */
-          c.amount=_final;
-          c.note=(c.note?c.note+'｜':'')+`⚠ 簽回後調整：${_drift}（${_who}・${nowHM()}）`;
-        }else if(_final!==_was){
-          c.amount=_final;
-          c.note=(c.note?c.note+'｜':'')
-            +`收款時調整金額 $${_was.toLocaleString()}→$${_final.toLocaleString()}`
-            +(_p.isInstall?`（分 ${_p.installCount} 期）`:'')
-            +`（${_who}・${nowHM()}）`;
-        }
-        await dbPut('contracts',c);
-      } }catch(_){} }
-    try{ await pushNotification(r.member_id,'payment','票券已啟用',
-      `您購買的「${r.plan_name||'課程'}」已完成，票券已發放，可以開始預約囉。`); }catch(_){}
+    /* 結帳＝fn_grant_checkout 的單一交易（單據改 issued、合約關聯、帳本、扣券、購買紀錄全在裡面）。
+       ⚠ 這裡不再由前端寫 ticket_grant_requests／contracts／推播：舊的「票發了單沒收掉、勿再按」缺口就是這樣來的。
+       通知與發票由 _grantIssue 內的工作表處理（至多一次／可恢復）。 */
+    /* 先把「櫃檯畫面上的這一份」存成待結帳單的內容（單據與預留同一個交易），結帳函式只認資料庫已保存的那份：
+       呼叫者帶的內容（扣掉發票）必須與已保存的一致，已送簽的條件不得更動（見 fn_grant_checkout／fn_grant_request_put）。 */
+    if((Number(r.payload.voucherN)||0)>0 && !window._grVoucherTt){ done(); showToast('讀不到折抵券種類，請重新開啟這個視窗'); return; }
+    await grpc('fn_grant_request_put',{p_op:gopNewOp(),p_request:grReqRow(r),p_qty:Number(r.payload.voucherN)||0,p_type:window._grVoucherTt||null});
+    const t=await _grantIssue(r.payload, id);
+    r.status='issued'; r.ticket_id=t.id;   // 只用於下方畫面訊息
     dbCacheClear(['member_tickets','ticket_logs','purchases','contracts','ticket_grant_requests','notifications']);
     closeModal();
     showToast(`已發放：${r.plan_name||'票券'}　·　${t._invoicePending?'發票待確認，請至發票頁核對，勿另開新單':'30 分鐘內可在首頁今日營收整筆退回'}`,t._invoicePending?8000:3500);
@@ -66294,12 +66282,11 @@ async function doGrantReqCancel(id){
     if(!isDeskLike()){ showToast('僅管理員／櫃台可取消'); return; }
     const r=await dbGet('ticket_grant_requests',id);
     if(!r||r.status!=='pending'){ showToast('這筆已處理過'); return; }
-    r.status='cancelled';
-    r.cancel_reason=((document.getElementById('gr-cx-why')||{}).value||'').trim()||null;
-    r.reviewed_by=SESSION.id; r.reviewed_at=new Date().toISOString();
-    await dbPut('ticket_grant_requests',r);
-    if(r.contract_id){ try{ await dbDel('contracts',r.contract_id); }catch(_){} }
-    dbCacheClear(['ticket_grant_requests','contracts']);
+    const _why=((document.getElementById('gr-cx-why')||{}).value||'').trim()||null;
+    /* 取消＝fn_grant_request_cancel：釋放預留、改 cancelled、刪合約同一個交易；只有取消會釋放預留 */
+    await grpc('fn_grant_request_cancel',{p_op:gopId('cx:'+id),p_request:id,p_reason:_why});
+    gopClear('cx:'+id);
+    dbCacheClear(['ticket_grant_requests','contracts','member_tickets']);
     closeModal(); showToast('已取消這筆發放');
     /* 會員資料開著時就地重讀（2026-08-09）：票券頁的「待審核」卡要當場消失 */
     if(!(await ppRefreshIfOpen(r.member_id))) navTo(CUR_PAGE);
@@ -80712,32 +80699,13 @@ function viewContract(id){const a=window._appCache[id];
    invoiceStatus：'none' | 'issued'（已開立）；invoiceNumber：發票號（可空）
    回傳建立的 ticket，失敗丟例外。 */
 async function _issueTicketsFromApp(a, invoiceStatus, invoiceNumber){
-  const plan=await dbGet('course_plans',a.plan_id);
-  if(!plan) throw new Error('找不到對應方案，無法發放');
-  const appType=await dbGet('ticket_types',plan.ticket_type_id);
-  if(!appType)throw new Error('讀不到方案票種，暫不發券，請重新讀取');
-  if((appType?.category==='私人教練'&&Number(plan.sessions_base)+Number(plan.sessions_bonus)>1)||Number(a.installment_count)>1)
-    throw new Error('此方案需完成合約與分期核對，請由標準銷售／收款審核流程辦理；本申請未發券');
-  const total=plan.sessions_base+plan.sessions_bonus;
-  const unitPrice=plan.unit_price||0;
-  const dealAmount=a.list_price||(unitPrice*plan.sessions_base);
-  const t={id:uid('TK'),member_id:a.member_id,ticket_type_id:plan.ticket_type_id,source_plan_id:plan.id,plan_name:plan.name,format:plan.format||null,source:'purchase',
-    unit_price:unitPrice,amount_paid:dealAmount,
-    /* 效期自「第一堂預約」起算（2026-07-24 使用者定案）：售票當下不寫 expire_date，
-       改把方案效期天數記在 valid_days，等 deductTicket 首次扣課時才算到期日。
-       start_date / expire_date / activated_at 皆留空＝尚未開通。 */
-    purchase_date:ymd(TODAY),start_date:null,expire_date:null,
-    valid_days:plan.valid_days||null,
-    sessions_total:total,sessions_remaining:total,status:'usable',
-    payment_status:'paid',invoice_status:invoiceStatus||'none',invoice_number:invoiceNumber||null,
-    created_at:new Date().toISOString()};
-  await dbPut('member_tickets',t);
-  await logTicket(t.id,'grant',total,null,SESSION.id,'購買申請通過發放（'+plan.name+'）');
-  // 購買紀錄
-  try{ await dbPut('purchases',{id:uid('PUR'),member_id:a.member_id,plan_id:plan.id,ticket_id:t.id,plan_name:plan.name,
-    list_price:unitPrice*plan.sessions_base,deal_amount:dealAmount,
-    payment_method:a.payment_method||null,installment_count:a.installment_count||1,
-    note:'購買申請',operator:SESSION.id,source:'purchase_application',created_at:new Date().toISOString()}); }catch(e){ console.error('purchase log fail',e); showToast('付款紀錄寫入失敗：'+(e.message||e)); }
+  /* 2026-11-28：改走 fn_ticket_issue_from_app——票券內容由資料庫依「購買申請＋方案」推導，驗申請狀態與方案規則
+     （私人教練多堂或分期一律拒絕）；票券、帳本、購買紀錄、申請單完成同一個交易。 */
+  const res=await grpc('fn_ticket_issue_from_app',{p_op:gopId('app:'+a.id+':'+(invoiceStatus||'none')),p_application:a.id,
+    p_invoice_status:invoiceStatus||'none',p_invoice_number:invoiceNumber||null});
+  gopClear('app:'+a.id+':'+(invoiceStatus||'none'));
+  dbCacheClear(['member_tickets','ticket_logs','purchases','purchase_applications']);
+  const t=await dbGet('member_tickets',res.ticket_id);
   // 通知會員
   try{ await pushNotification(a.member_id,'payment','票券已啟用','您的票券已完成購買並啟用。'); }catch(_){}
   return t;

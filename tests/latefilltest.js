@@ -155,7 +155,7 @@ console.log('\n②-d 收款審核要提醒折價券（有才出現）');
      /\$\{_vHeld\?`<div class="form-row gr-vrow">/.test(A)
      && /一張沒有就整塊不畫（使用者：「如果有再出現」）/.test(src));
   ok('★★ 講出手上有幾張，而且改了會即時重算金額',
-     /這位會員手上有 <b>\$\{_vHeld\}<\/b> 張/.test(A)
+     /這位會員可用 <b>\$\{_vHeld\}<\/b> 張/.test(A)
      && /id="gr-voucher" min="0" max="\$\{_vHeld\}" oninput="grFillPreview\(\)"/.test(A));
   ok('★ 效期近的先用（與訂位挑票同一個順序）',
      /\.sort\(\(a,b\)=>String\(a\.expire_date\|\|'9999'\)\.localeCompare\(String\(b\.expire_date\|\|'9999'\)\)\)/.test(A));

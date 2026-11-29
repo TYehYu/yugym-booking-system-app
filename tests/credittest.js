@@ -12,6 +12,7 @@
      ・用儲值金買方案：折抵那一段不記營收，餘額同步扣掉 */
 const fs=require('fs');
 const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
+const MIG=require('fs').readFileSync((process.env.INDEX_PATH?require('path').dirname(process.env.INDEX_PATH):process.env.HOME+'/Projects/yugym-booking-system-app')+'/docs/migrations/20261128_voucher_hold_checkout.sql','utf8');   // 2026-11-28：結帳規則搬進資料庫函式，這支改為檢查該 SQL
 let pass=0,fail=0;
 const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
 const eq=(n,a,e)=>ok(n,JSON.stringify(a)===JSON.stringify(e),`得到 ${JSON.stringify(a)}，預期 ${JSON.stringify(e)}`);
@@ -163,18 +164,17 @@ async function runVoid(mode, amt, opts){
     /* _grantIssue 太長且相依太多，這裡只驗金額公式那三行的算法 */
     /* 2026-08-31：前面多了一層「未付款先記 0」（陳瀚竣案例），扣抵的算式本身沒變 */
     ok('★★★ 票券的 amount_paid 扣掉儲值金折抵',
-       /: Math\.max\(0,\(isInstall\?Math\.max\(0,P\.firstAmount-P\.voucherAmt\):P\.paidAmount\)-_crUse\),/.test(src));
+     /v_amt_paid := case when v_unpaid then 0\s+else greatest\(0, \(case when v_inst then greatest\(0, v_first - v_vamt\) else v_paid end\) - v_cr\) end;/.test(MIG));
     ok('★★★ 收款紀錄的 deal_amount 也扣掉（否則首頁營收與票券兩邊會打架）',
-       /const _dealRec=\(P\.payment_status==='unpaid'\) \? 0\s*\n\s*: Math\.max\(0,\(isInstall\?Math\.max\(0,P\.firstAmount-P\.voucherAmt\):P\.paidAmount\)-_crUse\);/.test(src));
+     /v_dealrec := case when v_unpaid then 0\s+else greatest\(0, \(case when v_inst then greatest\(0, v_first - v_vamt\) else v_paid end\) - v_cr\) end;/.test(MIG));
     ok('★★ 待付款不記錢那一層在扣抵之外（兩件事不要糾纏）',
-       /amount_paid:\(P\.payment_status==='unpaid'\) \? 0/.test(src));
+     /v_amt_paid := case when v_unpaid then 0/.test(MIG));
     ok('★★ 折抵金額另外存一欄（報表要分得出「收現多少、折抵多少」）',
-       /credit_used:\(_crUse\|\|null\)/.test(src));
+     /'credit_used', nullif\(v_cr, 0\)/.test(MIG));
     ok('★★★ 發放當下重讀餘額 —— 電子合約可能隔幾天才審核，中間可能被別筆用掉',
-       /if\(_crUse>_bal\)\{ showToast\(`儲值金只剩/.test(src));
-    ok('★★★ 扣抵失敗要把票券金額改回全額收現，不能留下一張沒付到錢的票',
-       /儲值金扣抵失敗，這筆先當成全額收現/.test(src)
-       && /t\.amount_paid=\(isInstall\?Math\.max\(0,P\.firstAmount-P\.voucherAmt\):P\.paidAmount\);/.test(src));
+     /select coalesce\(credit_balance,0\) into v_cbal from members where id = v_mem;/.test(MIG) && /CREDIT\.INSUFFICIENT/.test(MIG)   /* 2026-11-28：不足改為整筆停止（原本靜靜改小；設計 D1） */);
+    ok('★★★ 儲值金扣抵失敗整筆中止，不能留下未完成收款的票',
+     (function(){ const B=MIG.slice(MIG.indexOf('function public.fn_grant_checkout('), MIG.indexOf('function public.fn_grant_undo(')); return /perform public\.fn_grant_insert_row\('member_tickets', v_tk\)/.test(B) && /update members set credit_balance = credit_balance - v_cr/.test(B) && !/exception when others/i.test(B); })()   /* 同一個交易：扣不成就連票都不會建（不會有沒付到錢的票） */);
     ok('★★ 折抵欄夾在「餘額」與「總金額」之間（不會做出負數收款）',
        /const use=Math\.max\(0,Math\.min\(raw,bal,amt\)\);/.test(src));
     ok('★★ 「確認已經收到錢了嗎？」的應收也扣掉折抵（不然櫃檯會多收）',

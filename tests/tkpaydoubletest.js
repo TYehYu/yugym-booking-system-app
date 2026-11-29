@@ -18,6 +18,7 @@
      蔡佳音 TK-msmvv10rgdpo：8/10 建約當天已記 $10,400，按下去不該再記一次。 */
 const fs=require('fs');
 const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
+const MIG=require('fs').readFileSync((process.env.INDEX_PATH?require('path').dirname(process.env.INDEX_PATH):process.env.HOME+'/Projects/yugym-booking-system-app')+'/docs/migrations/20261128_voucher_hold_checkout.sql','utf8');   // 2026-11-28：結帳規則搬進資料庫函式，這支改為檢查該 SQL
 let pass=0,fail=0;
 const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
 const eq=(n,a,e)=>ok(n,JSON.stringify(a)===JSON.stringify(e),`得到 ${JSON.stringify(a)}，預期 ${JSON.stringify(e)}`);
@@ -25,14 +26,13 @@ const eq=(n,a,e)=>ok(n,JSON.stringify(a)===JSON.stringify(e),`得到 ${JSON.stri
 console.log('① 待付款發放時不記錢');
 {
   ok('★★★ amount_paid：未付款 → 0',
-     /amount_paid:\(P\.payment_status==='unpaid'\) \? 0\s*\n\s*: Math\.max\(0,\(isInstall\?/.test(src));
+     /v_amt_paid := case when v_unpaid then 0\s+else greatest\(0, \(case when v_inst then greatest\(0, v_first - v_vamt\) else v_paid end\) - v_cr\) end;/.test(MIG));
   ok('★★★ 收款紀錄：未付款 → deal_amount 0（原價仍寫在 list_price，資料不會不見）',
-     /const _dealRec=\(P\.payment_status==='unpaid'\) \? 0\s*\n\s*: Math\.max\(0,\(isInstall\?/.test(src));
+     /v_dealrec := case when v_unpaid then 0\s+else greatest\(0, \(case when v_inst then greatest\(0, v_first - v_vamt\) else v_paid end\) - v_cr\) end;/.test(MIG) && /'list_price'/.test(MIG));
   ok('★★ 「錢什麼時候到、帳就記在哪一天」是 0828 定案，這裡只是把它做到',
-     /錢什麼時候到、帳就記在哪一天（0828 定案），所以未付款一律先記 0/.test(src));
+     /03:42 發放（未付款）→ amount_paid 5,200、purchases 也記 5,200/.test(MIG) && /03:48 按〔收款〕\$5,200 → amount_paid 變 10,400，又多一筆收款紀錄/.test(MIG));
   ok('★★★ 陳瀚竣那條時間軸寫在原地',
-     /03:42 發放（未付款）→ amount_paid 5,200、purchases 也記 5,200/.test(src)
-     && /03:48 按〔收款〕\$5,200 → amount_paid 變 10,400，又多一筆收款紀錄/.test(src));
+     /03:42 發放（未付款）→ amount_paid 5,200、purchases 也記 5,200/.test(MIG) && /03:48 按〔收款〕\$5,200 → amount_paid 變 10,400，又多一筆收款紀錄/.test(MIG));
 }
 
 console.log('\n② 補收款改成「填上去」');

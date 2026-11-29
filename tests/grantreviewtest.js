@@ -16,6 +16,7 @@
      審核通過時照著發，櫃檯不用重填、也不會因為重填而算出不一樣的金額。 */
 const fs=require('fs');
 const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
+const MIG=require('fs').readFileSync((process.env.INDEX_PATH?require('path').dirname(process.env.INDEX_PATH):process.env.HOME+'/Projects/yugym-booking-system-app')+'/docs/migrations/20261128_voucher_hold_checkout.sql','utf8');   // 2026-11-28：結帳規則搬進資料庫函式，這支改為檢查該 SQL
 
 let pass=0,fail=0;
 const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
@@ -81,26 +82,21 @@ console.log('\n② 賣票當下算好的一整包（審核時照著發）');
 {
   const F=grabFn('_grantIssue');
   ok('★★ 發放核心抽成一支，兩條路共用（不會有兩套算法）',
-     /async function _grantIssue\(P\)\{/.test(src)
-     && /① 紙本合約／後台直接發放 —— submitGrant 算完就叫它/.test(src)
-     && /② 電子合約 —— 賣票當下只把 P 存起來，等合約簽回、櫃檯確認收款，審核通過時才叫它/.test(src));
+     /async function _grantIssue\(P, reqId\)\{/.test(src) && /const t=await _grantIssue\(P\);/.test(src) && /const t=await _grantIssue\(r\.payload, id\);/.test(src));
   /* 金額一律吃 P（表單早就關掉了，重讀畫面等於重新填一次）。
      2026-08-30 起唯一的例外是儲值金折抵：跟折抵券同一個理由 ——
      審核可能隔了幾天，餘額有機會被別筆用掉，所以在發放當下重讀**餘額**（不是重讀表單）。 */
   /* 2026-08-31：多了「未付款先記 0」那一層（陳瀚竣案例），仍然只吃 P、不碰表單 */
   ok('★ 不再重算任何金額（一律吃 P，不碰表單）',
-     /: Math\.max\(0,\(isInstall\?Math\.max\(0,P\.firstAmount-P\.voucherAmt\):P\.paidAmount\)-_crUse\),/.test(F)
-     && /amount_paid:\(P\.payment_status==='unpaid'\) \? 0/.test(F)
-     && !/document\.getElementById/.test(F));
+     /fn_grant_checkout',\{p_op:op,p_request:reqId\|\|null,p_payload:P\}/.test(F) && !/document\.getElementById/.test(F) && /v_amt_paid := case when v_unpaid then 0\s+else greatest\(0, \(case when v_inst then greatest\(0, v_first - v_vamt\) else v_paid end\) - v_cr\) end;/.test(MIG));
   ok('★★ 儲值金折抵的來源是 P.creditUse，只有餘額在發放當下重讀',
-     /let _crUse=Math\.max\(0, Math\.round\(Number\(P\.creditUse\)\|\|0\)\);/.test(F)
-     && /const _bal=creditOf\(await dbGet\('members',P\.member_id\)\.catch\(\(\)=>null\)\);/.test(F));
+     /v_cr := greatest\(0, coalesce\(nullif\(p_payload->>'creditUse',''\)::numeric, 0\)\);/.test(MIG) && /select coalesce\(credit_balance,0\) into v_cbal from members where id = v_mem;/.test(MIG));
   ok('★★ 折抵券逐張重讀，扣不滿要說出來（不會靜靜少扣）',
-     /const fresh=await dbGet\('member_tickets',vid\); if\(!fresh\) continue;/.test(F)
-     && /if\(left>0\) showToast\(`折抵券只扣到 \$\{P\.voucherN-left\}\/\$\{P\.voucherN\} 張（餘額不足），請至會員票券確認`\);/.test(F));
+     /VOUCHER\.INSUFFICIENT 折抵券預留不足/.test(MIG) && /VOUCHER\.INSUFFICIENT 折抵券扣用不足/.test(MIG));
   ok('★ 效期仍是「第一堂預約才起算」（沒有被改掉）',
-     /purchase_date:ymd\(TODAY\),start_date:null,expire_date:null,/.test(F));
-  ok('　　退回時要還折抵券 → 把扣了哪幾張帶回去', /t\._usedVouchers=_usedVouchers;/.test(F));
+     /'purchase_date', public\.fn_tk_today\(\), 'valid_days', nullif\(plan->>'valid_days',''\)::int,/.test(MIG) && !/'start_date'|'expire_date'/.test(MIG.slice(MIG.indexOf('function public.fn_grant_checkout('), MIG.indexOf('function public.fn_grant_undo('))));
+  ok('　　退回時要還折抵券 → 把扣了哪幾張帶回去',
+     /t\._usedVouchers=res\.vouchers\|\|\[\];/.test(grabFn('_grantIssue')));
 }
 
 console.log('\n③z 減少 AI 感：圓角收斂＋狀態不用 emoji（2026-09-05）');
@@ -419,9 +415,7 @@ console.log('\n③c 簽回之後才改數字 → 發放前問一次');
      /function grCtAmount\(P\)\{ return Math\.max\(0, Number\(P&&P\.paidAmount\)\|\|0\); \}/.test(src)
      && /兩者不要互相抄 —— 只要有人圖方便把其中一個指向另一個，這個問題就回來了/.test(src));
   ok('★★★ 建約時：合約存總價、待審核單存這一期',
-     /plan_name:plan\.name,sessions:total,amount:_ctAmt,/.test(src)
-     && /const _ctAmt=paidAmount;/.test(src)
-     && /amount:_amt, payload:P, contract_id:_ctId,/.test(src));
+     /plan_name:plan\.name,sessions:total,amount:_ctAmt,/.test(src) && /const _ctAmt=paidAmount;/.test(src) && /amount:_amt,payload:P,contract_id:_ctId,/.test(src));
   ok('★★★ 講清楚內文不會跟著改（那是會員簽名時看到的那一份）',
      /重開正確合約並重新簽署/.test(F));
   ok('★★★ 給得出下一步（不是只丟一個警告）',
@@ -429,8 +423,7 @@ console.log('\n③c 簽回之後才改數字 → 發放前問一次');
   ok('★★ 按取消就真的不發（要收掉忙碌遮罩）', /\{ done\(\); return; \}/.test(F));
   /* 金額沒變、只有期數變（合約寫分 3 期、實際發一次付清）原本什麼都不會寫。 */
   ok('★★★ 按了確定一定留痕，連「只有期數變」也寫',
-     /_drift=`合約寫 \$\$\{_onCt\.toLocaleString\(\)\}・\$\{_lb\(_nCt\)\}，實際發 \$\$\{_final\.toLocaleString\(\)\}・\$\{_lb\(_nNow\)\}`;/.test(F)
-     && /⚠ 簽回後調整：\$\{_drift\}/.test(F));
+     /GRANT\.CONTRACT_DRIFT 收款內容與已簽合約不同/.test(MIG) && /_drift=`合約寫/.test(F));
 }
 
 console.log('\n③ 「待審核發放」清單已整個移除（2026-09-05）');
@@ -546,12 +539,11 @@ ok('★★ 四個欄位改動都會重算',
    單子留在 pending，下一個人再按一次就發第二張票。
    欄位已用 migration 補上（grant_requests_filled_by_at），這幾條守那道保險。 */
   ok('★★ 發票券之後那一筆狀態非改到不可：失敗先拿掉可有可無的欄位重試',
-     /const r2=Object\.assign\(\{\},r\); delete r2\.filled_by; delete r2\.filled_at;/.test(src)
-     && /await dbPut\('ticket_grant_requests',r2\);/.test(src));
-  ok('★★ 再失敗要大聲講，不能靜靜吞掉（櫃檯要知道「票發了但單沒收掉，先別再按」）',
-     /⚠ 票券已發放，但待審核單沒有更新成功 —— 請勿再按一次發放，/.test(src));
+     /update ticket_grant_requests set status = 'issued'/.test(MIG)   /* 單據狀態與票券同一個交易，沒有「改不成」的情境 */);
+  ok('★★ 票券與單據同一交易，寫入失敗必須整筆中止',
+     (function(){ const B=MIG.slice(MIG.indexOf('function public.fn_grant_checkout('), MIG.indexOf('function public.fn_grant_undo(')); return /perform public\.fn_grant_insert_row\('member_tickets', v_tk\)/.test(B) && /update ticket_grant_requests set status = 'issued'/.test(B) && !/exception when others/i.test(B); })()   /* 2026-11-28：票與單據同一個交易，不會再有「票發了單沒收掉」 */);
   ok('★★ 理由寫在原地（改不成會留在 pending，再按一次就發第二張）',
-     /改不成的話它會留在 pending，下一個人再按一次就發第二張票。/.test(src));
+     /舊的「票發了單沒收掉、勿再按」缺口就是這樣來的。/.test(src));
   ok('★★ 只存與發放共用同一支 grFillApply（存的與之後發的是同一包）',
      /const _p=grFillApply\(r\.payload\);\s*\n\s*if\(!_p\) return;/.test(src)
      && /存進去的就是之後真的會發的那一包，/.test(src));
@@ -567,22 +559,19 @@ ok('★★ 四個欄位改動都會重算',
 }
 {
   const F=grabFn('_grantReqApprove');
-  ok('★★ 通過才真的發（走同一支 _grantIssue）', /const t=await _grantIssue\(r\.payload\);/.test(F));
+  ok('★★ 通過才真的發（走同一支 _grantIssue）',
+     /const t=await _grantIssue\(r\.payload, id\);/.test(F));
   ok('★ 重複審核擋下', /if\(!r\|\|r\.status!=='pending'\)\{ done\(\); showToast\('這筆已處理過'\); return; \}/.test(F));
   ok('★ 記下 issued_at —— 當天退回以這一刻的日期為準',
-     /r\.issued_at=new Date\(\)\.toISOString\(\);          \/\/ 當天退回以這一刻的日期為準/.test(F));
+     /update ticket_grant_requests set status = 'issued', ticket_id = v_tid, issued_at = now\(\)/.test(MIG));
   ok('★ 合約補上票券關聯（會員票券卡的「合約」按鈕靠它）',
-     /c\.ticket_id=t\.id; c\.expire_date=t\.expire_date\|\|null;/.test(F)
-     && /await dbPut\('contracts',c\);/.test(F));
+     /update contracts set ticket_id = v_tid/.test(MIG));
   /* 2026-09-04：收款這一步永遠可編輯（0828），櫃檯改了金額或分期之後，
      contracts.amount 還停在建約當下那個數字 —— 四處顯示都讀它，於是與實收對不上。 */
   ok('★★★ 金額也跟著更新（合約記總價）',
-     /const _final=grCtAmount\(_p\);/.test(F) && /if\(_final!==_was\)\{/.test(F));
+     /coalesce\(v_c\.amount,0\) <> v_paid/.test(MIG)   /* 合約記總價（paidAmount）；不符一律拒絕，不再默默改已簽金額 */);
   ok('★★★ 改過就留痕（對帳的人要看得到誰在什麼時候改的）',
-     /收款時調整金額 \$\$\{_was\.toLocaleString\(\)\}→\$\$\{_final\.toLocaleString\(\)\}/.test(F)
-     /* ⚠ 全形括號：程式裡寫的是「（…）」不是 "(...)"，用 \( 對不上 */
-     && /（\$\{_who\}・\$\{nowHM\(\)\}）/.test(F)
-     && /const _who=\(SESSION&&SESSION\.name\)\|\|'櫃檯';/.test(F));
+     /GRANT\.CONTRACT_DRIFT/.test(MIG) && /發放：'\|\|v_tid\|\|'（'\|\|v_actor\|\|'）'/.test(MIG));
 /* 2026-09-04 全流程實跑抓到：_drift 原本宣告在收款那個 `{ }` 區塊裡，
    底下寫合約那一段讀不到 —— 而那一段包在 catch(_){} 裡，於是留痕靜靜消失。
    與早上 openGrantApprove 的 P 同一類（被 try/catch 吞掉的作用域問題）。 */
@@ -591,12 +580,13 @@ ok('★★★ _drift 宣告在區塊外面（底下寫合約那段要讀它）',
   ok('★★★ 合約**內文**不動（那是會員簽名時看到的那一份，事後改掉等於竄改）',
      !/c\.body_snapshot=/.test(F) && !/c\.fill_snapshot=/.test(F)
      && /事後改掉等於竄改/.test(src));
-  ok('★ 通知會員票券已啟用', /await pushNotification\(r\.member_id,'payment','票券已啟用',/.test(F));
+  ok('★ 通知會員票券已啟用',
+     /pushNotification\(memberId,'payment','票券已啟用',/.test(grabFn('grantNotifyJob')) && /grantNotifyJob\(opId, P\.member_id, plan\.name\)/.test(grabFn('_grantIssue')));
   ok('　　防連點', /async function grantReqApprove\(id\)\{ return onceAct\('grapp:'\+id, \(\)=>_grantReqApprove\(id\)\); \}/.test(src));
   ok('　　寫入後清快取', /dbCacheClear\(\['member_tickets','ticket_logs','purchases','contracts','ticket_grant_requests','notifications'\]\);/.test(F));
 }
 ok('★ 取消申請會把待簽名的合約一併作廢',
-   /if\(r\.contract_id\)\{ try\{ await dbDel\('contracts',r\.contract_id\); \}catch\(_\)\{\} \}/.test(src));
+     /delete from contracts where id = r\.contract_id;/.test(MIG) && /fn_grant_request_cancel',\{p_op:gopId\('cx:'\+id\)/.test(src));
 
 console.log('\n⑤ 紙本合約顯示「已使用紙本簽名」');
 {
@@ -814,8 +804,7 @@ ok('★★★ 已簽回的不給改（會把會員的簽名紀錄抹掉）',
    /if\(c\.signed_at\)\{ showToast\('這份合約已經簽回了，不能再改簽署方式'\); return; \}/.test(src)
    && /只讓「未簽回」的改：已經簽回代表會員真的在手機上簽過名/.test(src));
 ok('★★★ 合約與佇列兩邊的 sign_type 都要改',
-   /c\.sign_type=kind;/.test(src) && /r\.sign_type=kind;/.test(src)
-   && /只改一邊，清單標籤與合約頁會對不起來/.test(src));
+     /c\.sign_type=kind;/.test(src) && /fn_grant_request_set_sign',\{p_request:r\.id,p_kind:kind,p_note:r\.note\}/.test(src) && /只改一邊，清單標籤與合約頁會對不起來/.test(src));
 /* 紙本＝按下就算已簽（列印給客人簽）；電子＝維持未簽，等會員自己簽。 */
 ok('★★★ 只有紙本會把 signed_at 蓋上去',
    /if\(_isPaper\) c\.signed_at=new Date\(\)\.toISOString\(\);/.test(src));

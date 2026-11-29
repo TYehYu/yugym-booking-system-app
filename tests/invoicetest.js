@@ -11,6 +11,7 @@
      組合表在 docs/edge/README-ecpay.md，這裡把四條路各釘一次。 */
 const fs=require('fs');
 const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
+const MIG=require('fs').readFileSync((process.env.INDEX_PATH?require('path').dirname(process.env.INDEX_PATH):process.env.HOME+'/Projects/yugym-booking-system-app')+'/docs/migrations/20261128_voucher_hold_checkout.sql','utf8');   // 2026-11-28：結帳規則搬進資料庫函式，這支改為檢查該 SQL
 
 let pass=0,fail=0;
 const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
@@ -183,7 +184,7 @@ console.log('\n④ 開不成不能擋住銷售（票券已經發出去了）');
   ok('★★ 成功才把發票號碼寫回 purchases', /invoice_type:'ecpay', invoice_number:rd\.InvoiceNo/.test(G));
   ok('★ 供應商拒絕告知失敗；追蹤儲存失敗必須阻擋', /showToast\('⚠ 發票開立失敗：'/.test(G) && /await dbPut\('invoices',row\)/.test(G) && /throw new Error\('發票結果尚未存妥/.test(G));
   ok('★★ 呼叫端也包 try（發票爆掉不能讓票券發放整條中斷）',
-     /const _invoice=await invIssueForPurchase\(_purRow/.test(src)&&/t\._invoicePending=true/.test(src)&&/發票待確認，請至發票頁核對，勿另開新單/.test(src));
+     /const row=await invIssueForPurchase\(pur, mem, inp\.inv/.test(src) && /console\.error\('發票工作失敗',e\);/.test(src) && /await fin\('unknown'/.test(src) && /發票待確認，請至發票頁核對，勿另開新單/.test(src));
   /* 2026-09-14 使用者定案：「櫃檯收款的時候要有開發票或不開發票的選項」。
      ⚠⚠ 表示「不開」一定要用 {mode:'none'}，**不能用 f==null** ——
        null 的既有語意是「走預設載具照常開」，退款手續費那條路（39399）就是傳 null。
@@ -346,8 +347,7 @@ console.log('\n④-3 流程自我檢查抓到的三個洞（2026-09-15）');
      && /id="inx-amt" min="0" value="\$\{amt\}" oninput="inxInvSync\(\);inxVoucherCalc\(\)" data-vch="0"/.test(src)
      && /inxInvSync\(\); if\(typeof inxVoucherSync==='function'\) inxVoucherSync\(true\); instCollectSync\(\); \}/.test(src));
   ok('★★ 未付款發放不會誤開（_dealRec 為 0 → invIssueForPurchase 的 amt<=0 擋掉）',
-     /const _dealRec=\(P\.payment_status==='unpaid'\) \? 0/.test(src)
-     && /if\(amt<=0\) return null;/.test(src));
+     /v_dealrec := case when v_unpaid then 0\s+else greatest\(0, \(case when v_inst then greatest\(0, v_first - v_vamt\) else v_paid end\) - v_cr\) end;/.test(MIG) && /v_need_inv := v_inv is not null[^;]*v_dealrec > 0;/.test(MIG) && /if\(amt<=0\) return null;/.test(src));
 }
 
 console.log('\n④-4 ⚠ 事故：系統自己開了一張沒人選過的發票（2026-09-15）');
@@ -375,7 +375,7 @@ console.log('\n④-4 ⚠ 事故：系統自己開了一張沒人選過的發票�
      && !/if\(n===2\)\{ refreshGrantInfo\(\); try\{ gtSaleKindSync/.test(src));
   const cnt=re=>(src.match(re)||[]).length;
   ok('★★★ 五個入口都擋掉「_inv 為 null 就開立」',
-     /if\(P\.inv\)\{/.test(src)          /* 發放票券 */
+     /v_need_inv := v_inv is not null and jsonb_typeof\(v_inv\) = 'object'/.test(MIG)          /* 發放票券（2026-11-28：由資料庫依 payload 判斷要不要登記發票工作） */
      && /if\(_fOk && _inv\)\{/.test(src) /* 場租 */
      && cnt(/⚠ 2026-09-15：_inv 為 null＝櫃檯沒看到發票區，一律不開（見場租那段的說明）。/g)===2 && src.includes("if(!invoice)throw new Error('讀不到發票選項"));
   ok('★★ 擋下來時要留痕跡（不是靜靜跳過，否則沒人知道那筆為何沒發票）',

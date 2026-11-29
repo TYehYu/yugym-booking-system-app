@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
 const src=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+const MIG=require('fs').readFileSync((process.env.INDEX_PATH?require('path').dirname(process.env.INDEX_PATH):process.env.HOME+'/Projects/yugym-booking-system-app')+'/docs/migrations/20261128_voucher_hold_checkout.sql','utf8');   // 2026-11-28：結帳規則搬進資料庫函式，這支改為檢查該 SQL
 const fn=name=>{const a=src.search(new RegExp('(?:async )?function '+name+'\\('));assert(a>=0,name);return src.slice(a,src.indexOf('\n}',a)+2)};
 const tk=()=>({id:'T',member_id:'M',sessions_total:12,unlocked_sessions:4,amount_paid:4000,installment:{count:3,current:1,segments:[4,4,4],amounts:[4000,4000,4000]}});
 let passed=0;const ok=(label,condition)=>{assert(condition,label);passed++;};
@@ -48,7 +49,7 @@ function context(ct={id:'C',ticket_id:'T',member_id:'M',sign_type:'remote',signe
  for(const changed of ['amount','period']){
   let issued=0,writes=0,ended=0;const x={isDeskLike:()=>true,cxBusy:()=>()=>ended++,dbGet:async(table)=>table==='ticket_grant_requests'?{id:'R',status:'pending',contract_id:'C',payload:{paidAmount:100,installCount:2}}:{id:'C',signed_at:'yes',amount:100,fill_snapshot:'old'},grFillApply:()=>({paidAmount:changed==='amount'?200:100,installCount:changed==='period'?3:2}),grCtAmount:p=>p.paidAmount,ctSnapInstall:()=>2,showToast(){},_grantIssue:async()=>issued++,dbPut:async()=>writes++,console:{error(){}}};vm.createContext(x);vm.runInContext(fn('_grantReqApprove'),x);await x._grantReqApprove('R');ok('changed first-contract '+changed+' cannot issue',issued===0&&writes===0&&ended===1);
  }
- {let writes=0;const x={dbGet:async(table)=>table==='course_plans'?{sessions_base:12,sessions_bonus:0,ticket_type_id:'TT'}:{category:'私人教練'},dbPut:async()=>writes++};vm.createContext(x);vm.runInContext(fn('_issueTicketsFromApp'),x);let rejected=false;try{await x._issueTicketsFromApp({plan_id:'P'},'none',null)}catch(e){rejected=e.message.includes('標準銷售')}ok('legacy application cannot bypass contract',rejected&&writes===0);}
+ {const A=MIG.slice(MIG.indexOf('function public.fn_ticket_issue_from_app('), MIG.indexOf('function public.fn_ticket_legacy_import('));ok('legacy application cannot bypass contract',/GRANT\.NEED_CONTRACT/.test(A)&&/v_cat = '私人教練' and v_total > 1/.test(A)&&/installment_count'\)::int,1\) > 1/.test(A)&&A.indexOf("perform public.fn_grant_insert_row('member_tickets',")>=0&&A.indexOf('GRANT.NEED_CONTRACT')<A.indexOf("perform public.fn_grant_insert_row('member_tickets',"));}   /* 2026-11-28：規則在資料庫函式，且在任何寫入之前就拒絕 */
 
  ({c,e}=context(signed));const q=c.instCollectTerms(tk(),8,8000,'transfer',0);const draft={...signed,installment_signs:[{n:2,terms:q,signature:'png',signed_at:'now'}]};let html='';
  c.dbGet=async(table)=>table==='member_tickets'?tk():table==='contracts'?draft:{name:'test'};c.dbGetAll=async()=>[draft];c.showModal=h=>html=h;c.invFieldsHTML=()=>'';c.inxInvSync=()=>{};c.inxVoucherInit=async()=>{};c.instCollectSync=()=>{};vm.runInContext(fn('openInstallNext'),c);await c.openInstallNext('T');

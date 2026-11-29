@@ -10,6 +10,7 @@
    ⚠ 只在「還沒被用過」時給按 —— 已經拿去排課、或堂數被動過，就不再是乾淨的撤銷。 */
 const fs=require('fs');
 const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
+const MIG=require('fs').readFileSync((process.env.INDEX_PATH?require('path').dirname(process.env.INDEX_PATH):process.env.HOME+'/Projects/yugym-booking-system-app')+'/docs/migrations/20261128_voucher_hold_checkout.sql','utf8');   // 2026-11-28：結帳規則搬進資料庫函式，這支改為檢查該 SQL
 
 let pass=0,fail=0;
 const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
@@ -95,8 +96,7 @@ console.log('\n④ 真的退回時做了哪些事');
 {
   const F=grabFn('_doSaleUndo');
   ok('★★ 折抵券照當初扣的那幾筆回沖',
-     /String\(l\.note\|\|''\)\.indexOf\('折抵 \$300'\)===0/.test(F)
-     && /await logTicket\(vid,'refund',back\[vid\],null,SESSION\.id,'售票整筆退回，折抵券還回'\);/.test(F));
+     /fn_grant_undo/.test(F) && /不自動還券/.test(F) && /o\.result->'vouchers'/.test(MIG.slice(MIG.indexOf('function public.fn_grant_undo('), MIG.indexOf('function public.fn_grant_job_claim('))) && /'refund'/.test(MIG.slice(MIG.indexOf('function public.fn_grant_undo('), MIG.indexOf('function public.fn_grant_job_claim(')))   /* 2026-11-28：新結帳依 grant_ops 精確記錄退券；舊票不再用備註搜尋 */);
   /* 2026-08-11 發票串接：刪掉的 purchase id 先收進 _undoPurIds，有開發票的話退回時要跟著作廢 */
   ok('★★ 購買紀錄刪掉（誤植不該留在營收裡；id 收進 _undoPurIds 供發票作廢）',
      /for\(const pp of purs\) if\(pp && pp\.ticket_id===id\)\{ _undoPurIds\.push\(pp\.id\); await dbDel\('purchases',pp\.id\); \}/.test(F));

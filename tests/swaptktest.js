@@ -17,6 +17,7 @@
      金額若留在註銷的舊票上，當天營收就會平白少一筆。 */
 const fs=require('fs');
 const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
+const MIG=require('fs').readFileSync((process.env.INDEX_PATH?require('path').dirname(process.env.INDEX_PATH):process.env.HOME+'/Projects/yugym-booking-system-app')+'/docs/migrations/20261128_voucher_hold_checkout.sql','utf8');   // 2026-11-28：結帳規則搬進資料庫函式，這支改為檢查該 SQL
 
 let pass=0,fail=0;
 const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
@@ -63,32 +64,25 @@ console.log('\n③ 換的時候錢怎麼走');
 {
   const F=grabFn('_doSwapTicket');
   ok('★★ 金額整筆搬到新票（不能留在註銷的舊票上）',
-     /const oldAmt=Number\(tk\.amount_paid\)\|\|0;/.test(F)
-     && /unit_price:Number\(plan\.unit_price\)\|\|0, amount_paid:oldAmt,/.test(F)
-     && /tk\.status='refunded'; tk\.sessions_remaining=0; tk\.amount_paid=0;/.test(F));
+     /'amount_paid', coalesce\(o\.amount_paid,0\)/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))) && /status = 'refunded', sessions_remaining = 0, amount_paid = 0/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))));
   ok('★★ 為什麼不能留在舊票上，寫在原地',
      /今日營收的票券口徑會排除 status='refunded' 的票（見 _dayTk），\s*\n\s*金額留在舊票上，當天營收就會平白少一筆。/.test(src));
   ok('★★ 收款紀錄金額一毛不動，只改指向新票（發票就掛在它上面）',
-     /pc\.ticket_id=nt\.id; pc\.plan_id=plan\.id; pc\.plan_name=plan\.name;/.test(F)
-     && /【\$\{_note\}｜金額與發票不變】/.test(F)
-     && !/pc\.deal_amount=0/.test(F));
+     /update purchases set ticket_id = v_new/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))) && /金額與發票不變/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))) && !/deal_amount/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))));
   ok('★★ 購買日沿用原本的（不然營收會跳到今天）',
-     /purchase_date:tk\.purchase_date, start_date:null, expire_date:null,/.test(F)
-     && /購買日不能改成今天，不然營收會跳到今天。/.test(F));
+     /'purchase_date', o\.purchase_date/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))));
   ok('★ 業績歸屬與約別沿用（同一筆買賣，不是新的一筆續約）',
-     /sale_kind:tk\.sale_kind\|\|null, sold_by:tk\.sold_by\|\|null,/.test(F));
-  ok('★ 共享設定與指定使用人也跟著走', /shared_with:tk\.shared_with\|\|null, family_user:tk\.family_user\|\|null,/.test(F));
+     /'sale_kind', to_jsonb\(o\)->>'sale_kind', 'sold_by', to_jsonb\(o\)->>'sold_by'/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))));
+  ok('★ 共享設定與指定使用人也跟著走',
+     /'shared_with', to_jsonb\(o\)->'shared_with'/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))) && /'family_user', to_jsonb\(o\)->>'family_user'/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))));
   ok('★★ 新票的效期規則吃新方案（valid_days），且仍是「首堂課才起算」',
-     /valid_days:plan\.valid_days\|\|null,/.test(F)
-     && /purchase_date:tk\.purchase_date, start_date:null, expire_date:null,/.test(F));
+     /'valid_days', v_valid/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))) && !/'expire_date'/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))));
   ok('★ 兩張票的帳本都留痕，寫得出來龍去脈',
-     /await logTicket\(nt\.id,'grant',total,null,SESSION\.id,_note\+'（承接原票券的收款，未另行收費）'\);/.test(F)
-     && /await logTicket\(id,'adjust',-\(Number\(tk\.sessions_total\)\|\|0\),null,SESSION\.id,_note\+'（本票券註銷，不退費）'\);/.test(F));
+     /v_new, 'grant', v_total, v_actor, v_note\|\|'（承接原票券的收款，未另行收費）'/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))) && /p_old_ticket, 'adjust'[^;]*v_note\|\|'（本票券註銷，不退費）'/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))));
   ok('★ 合約掛在舊票上時一併改指向新票',
-     /const cs=\(await dbGetAll\('contracts'\)\.catch\(\(\)=>\[\]\)\)\.filter\(c=>c&&c\.ticket_id===id\);/.test(F)
-     && /full\.ticket_id=nt\.id; await dbPut\('contracts',full\);/.test(F));
+     /update contracts set ticket_id = v_new where ticket_id = p_old_ticket/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))));
   ok('　　收款紀錄改指向失敗要出聲（不能靜靜留在舊票上）',
-     /showToast\('收款紀錄沒有跟著換，請手動確認'\);/.test(F));
+     !/exception when others/i.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app('))) && /update purchases set ticket_id = v_new/.test(MIG.slice(MIG.indexOf('function public.fn_ticket_swap('), MIG.indexOf('function public.fn_ticket_issue_from_app(')))   /* 同一個交易：改不成就整筆回滾，不會靜靜留在舊票上 */);
   ok('　　防連點', /async function doSwapTicket\(id\)\{ return onceAct\('swaptk:'\+id, \(\)=>_doSwapTicket\(id\)\); \}/.test(src));
   ok('　　寫入後清快取', /dbCacheClear\(\['member_tickets','ticket_logs','purchases','contracts'\]\);/.test(F));
 }
