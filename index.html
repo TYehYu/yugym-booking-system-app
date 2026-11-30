@@ -15601,7 +15601,13 @@ body.ink .tcard-row .tcard-co:not(.tcard-leavetag){display:none;}
 .cal-ev.cal-ev-std:not(.cag-std) .evc-br .v-n{display:inline;}
 .cal-ev.cal-ev-std:not(.cag-std) .evc-br .br-v.use-ab .v-fl{display:none;}
 .cal-ev.cal-ev-std:not(.cag-std) .evc-br .br-v.use-ab .v-ab{display:block;}
-.cal-ev.cal-ev-std:not(.cag-std) .evc-br .br-v.no-n .v-n{display:none;}
+/* 窄卡仍保留人數；不足時縮小整個標籤，不再只刪數字。 */
+.cal-ev.cal-ev-std:not(.cag-std) .evc-br .br-v.no-n{font-size:8px;letter-spacing:-.3px;overflow:visible;}
+.cal-ev.cal-ev-std:not(.cag-std) .evc-br .br-v.no-n .v-n{display:inline;}
+.cal-ev.cal-ev-std:not(.cag-std):not(:has(.evc-bl)) .evc-br:has(.v-n){max-width:calc(100% - 8px);}
+@container (max-width:44px){
+  .cal-ev.cal-ev-std:not(.cag-std):not(:has(.evc-bl)) .evc-br:has(.v-n){max-width:calc(100% - 4px);}
+}
 /* 44–59px 的卡右下角原本預留 38px 給左下徽章（分期／續約），沒有徽章時那段是空的；
    帶編號的縮寫只在「沒有左下徽章」時放寬到卡寬−8px，才放得下「跑1」。有徽章時維持原本的 −22px。
    ⚠ 只限 >44px～59px：≤44px 原本就是卡寬−4px（比 −8px 寬），不能再收緊；用 44.01 而不是 45，
@@ -16071,8 +16077,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261130.0300';
-const APP_VERSION_LABEL = 'v261130.0300';
+const APP_VERSION = '261130.1336';
+const APP_VERSION_LABEL = 'v261130.1336';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -31117,14 +31123,8 @@ async function renderCalendar(opts){
          ⚠ 左下空間不足時改顯示白色「！」，底色沿用同一個狀態色。
          ⚠ 請假卡維持原本的紅色「請假」標籤；遮蔽卡不畫。 */
       const _brVn = _vnShort.trim().replace(/^訓練架$/, '');
-      /* 窄卡的跑步機縮寫帶編號（2026-11-28 使用者：「空間不足時改成『跑1』『跑2』」）——
-         編號只認這一筆預約實際存的 venue_unit（treadmill_1／treadmill_2），
-         不看欄位順序、不看畫面位置、也不從備註猜（舊系統匯入的「教室:跑步機2」不算）。
-         ⚠ 併成一張的雙台卡（_units>1）佔兩台，單一編號不成立 → 不給；
-           venue_unit 不是 treadmill_數字（缺、只有 treadmill、其他場地）也不給，維持原本單字「跑」。
-         ⚠ 只加在縮寫那一版（.v-ab）；完整名稱「跑步機」放得下時照舊，不加編號。 */
-      const _brNo = (selfVenueLabel(b)==='跑步機' && !(Number(b._units)>1))
-        ? ((String(b.venue_unit||'').match(/^treadmill_(\d{1,2})$/)||[])[1]||'') : '';
+      /* 跑1／跑2表示預約人數，與機台編號無關；沿用同行合併後的_units及提示人數。 */
+      const _brNo = selfVenueLabel(b)==='跑步機' ? String(Math.max(1,Number(b._units)||1)) : '';
       const _brCo = (!hideMember && _coachObj && !bkIsCoachLeave(b)) ? {f:_coFull, a:_coAbbr, o:String(_coFull||_coAbbr||'').charAt(0)} : null;
       const _brSub = (_brCo && b.substitute_coach_id) ? true : false;
       const _brOut = (hideMember || bkIsCoachLeave(b) || (!_brVn && !_brCo)) ? '' :
