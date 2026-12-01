@@ -16077,8 +16077,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261130.1336';
-const APP_VERSION_LABEL = 'v261130.1336';
+const APP_VERSION = '261130.2342';
+const APP_VERSION_LABEL = 'v261130.2342';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -16930,7 +16930,13 @@ function dbFriendlyError(e, store, op){
   const label = DB_LABEL[store] || DB_LABEL[tbl(store)] || '';
   const where = label ? `（${label}）` : '';
   let msg, _hmCode='';
-  if(/HOLD\.MONTH_LIMIT/.test(raw)){
+  if(/\bLEAVE\.YEAR_CLOSED\b/.test(raw)){
+    msg = '這個年度的特休已結算封存，不能新增、修改或刪除該年度的特休排班';
+    _hmCode='LEAVE.YEAR_CLOSED';
+  }else if(/\bLEAVE\.EVIDENCE_PROTECTED\b/.test(raw)){
+    msg = '這位員工已有受保護的特休結算紀錄，不能永久刪除；請保留員工資料並改用停用';
+    _hmCode='LEAVE.EVIDENCE_PROTECTED';
+  }else if(/HOLD\.MONTH_LIMIT/.test(raw)){
     /* 無票券卡位月份限制（2026-11-11，資料庫 trigger fn_hold_month_guard）：這是規則拒絕，不是系統錯誤——
        講清楚可預約到哪一天；呼叫端只會看到這個錯誤，沒有任何「改走其他寫入路徑」的退路。 */
     const _m=raw.match(/HOLD\.MONTH_LIMIT:(\d{4})-(\d{2})-(\d{2})/);
@@ -17107,6 +17113,15 @@ async function dbPut(store,obj){
   const _lean=obj&&obj.id?LEAN_DROP[tbl(store)]:null;
   if(_lean && _lean.some(c=>!(c in obj))){
     try{ const full=await dbGet(store,obj.id); if(full) obj=Object.assign({},full,obj); }catch(_){}
+  }
+  /* 特休帳戶欄位只能由 fn_leave_settle／fn_leave_adjust 變更（資料庫守衛 LEAVE.USE_RPC）。
+     全檔約 25 處 dbPut('coaches', 整列) 的整列可能來自舊快取，帶著舊的 al_*：
+     不剔除的話，結算後遇到舊快取整列回寫會被守衛擋下（連帶讓與特休無關的員工修改失敗），
+     若守衛放行則會把新帳戶覆蓋回舊值。這裡統一剔除這四欄（upsert 沒帶的欄位不會被改），
+     資料庫端的守衛完全不放寬；寫入後快取用資料庫回傳的真值（data）更新。 */
+  if(tbl(store)==='employees' && obj && typeof obj==='object' && !Array.isArray(obj)){
+    const _al=['al_carry_hours','al_earned_hours','al_settled_year','al_account_year'].filter(k=>k in obj);
+    if(_al.length){ obj=Object.assign({},obj); _al.forEach(k=>delete obj[k]); }
   }
   const{data,error}=await sb.from(tbl(store)).upsert(obj).select().maybeSingle();
   if(error) throw dbFriendlyError(error, store, '儲存');
@@ -32242,7 +32257,7 @@ function calFitVenueNo(root){
       i.classList.add('use-ab');                      // 放不下：改縮寫「跑N」
     }
     const ab=i.querySelector('.v-ab'); if(!ab||!ab.getClientRects().length) return;
-    if(over(i)) i.classList.add('no-n');              // 「跑N」也放不下：退回單字「跑」
+    if(over(i)) i.classList.add('no-n');              // 「跑N」也放不下：縮小標籤並保留人數
   });
 }
 let _calFitVnTimer=null, _calFitVnRO=null;
@@ -34519,7 +34534,7 @@ PAGES.calendar=async function(){
   initCalSwipe(document.querySelector('.cal-body')); // 左右滑換週（含手機）
   initCalHoverPreview(); // Phase 3：日檢視 Hover 新增預覽卡
   fitCalWrapHeight(); // 填滿視窗剩餘高度（須在內容進 DOM 後量測）
-  calFitVenueNoSoon();   // 窄卡右下角「跑1／跑2」放不下編號就退回「跑」
+  calFitVenueNoSoon();   // 窄卡右下角「跑1／跑2」空間不足時縮小標籤並保留人數
   // 還原捲動位置（拖曳移動/操作後不跳回 08:00）
   if(window._calScrollTop!=null){
     const _sb=document.querySelector('.cal-body');
@@ -54827,9 +54842,11 @@ async function staffHubProfile(id,tab){
       const rule=EMP_RULES[normEmp(e.employment_type||e.pay_type)]||{};
       if(rule.leaveApplicable===false) leave=field('特休','不適用');
       else{
-        const shifts=await dbGetAll('shifts').catch(()=>[]),yr=(window._leaveYear||TODAY.getFullYear());
-        const a=annualLeaveAccount(e,shifts,yr);
-        leave=field('特休 '+yr+' 年度','應給 '+a.grant+'・已用 '+a.used+'・剩餘 '+a.remain+' 小時')+`<button class="ui-btn" onclick="closeModal();openLeaveEdit(${attr})">特休明細／編輯</button>`;
+        const shifts=await dbGetAll('shifts'),yr=leaveDetailYear(e),settledRows=await dbGetAll('leave_settlements');
+        const lv=leaveAccountView(e,shifts,yr,settledRows);
+        leave=(lv.mode==='live'?field('特休 '+yr+' 年度','應給 '+lv.acct.grant+'・已用 '+lv.acct.used+'・剩餘 '+lv.acct.remain+' 小時')
+          :lv.mode==='snapshot'?field('特休 '+yr+' 年度（'+(lv.legacy?'歷史資料':'已結算')+'）','應給 '+lv.grant+'・已用 '+lv.used+'・剩餘 '+(lv.remain==null?'—':lv.remain)+' 小時')
+          :field('特休 '+yr+' 年度',lv.reason))+`<button class="ui-btn" onclick="closeModal();openLeaveEdit(${attr})">特休明細／編輯</button>`;
       }
     }catch(err){ console.error('特休帳戶讀取失敗',err); }
     content=field('待審補卡',STAFF_HUB.requests.filter(r=>r.emp_id===e.id&&r.status==='pending').length+' 筆')+leave+`<button class="ui-btn ui-btn--primary" onclick="closeModal();stGoEmp(${attr},'punch')">查看打卡紀錄</button><p class="sh-note">休假申請與核准流程尚未開放。</p>`;
@@ -55613,17 +55630,253 @@ function earnedLeaveForYear(emp, year){
   const prorated=Math.round(fullHours*ratio*2)/2; // 取到 0.5 小時
   return { hours: prorated, prorated:true, ratio, inService, daysInYear, fullHours, resignDate:rd };
 }
+/* ══ 特休年度結算：寫入一律走資料庫 RPC（2026-11-29）══════════════════════════════════════════
+   fn_leave_settle＝唯一結算入口（結算紀錄＋員工帳戶＋稽核在同一個交易，後端在鎖內重算並驗權限）；
+   fn_leave_adjust＝手動調整 al_carry_hours／al_earned_hours 的唯一入口（精確兩欄、帶期望版本）。
+   前端只負責顯示、預覽與蒐集選擇；不再 dbPut('leave_settlements') 或整列回寫員工。
+   ⚠ 現有帳戶一律屬 2026 年度（業主定案，由 migration 明確寫入 al_account_year）；新帳戶尚未初始化＝不能結算，須在特休明細明確選定年度。
+     帳戶年度不再由可變的到職日推定。LEAVE_BASE_YEAR 只是可初始化的最早年度。
+   ⚠ 折薪預覽沿用現行規則：結轉折薪與新增折薪「各自 round 再相加」（settlePreview），後端同規則重算。 */
+const LEAVE_BASE_YEAR=2026;
+function leaveNewOp(){ return uid('lvop')+'-'+Math.random().toString(36).slice(2,10); }
+// 帳戶目前所屬（開放）年度：有結算標記＝標記＋1；否則＝明確初始化的 al_account_year；兩者皆無＝null（未初始化）。與後端 fn_leave_open_year 相同。
+function leaveOpenYear(c){
+  const sy=c&&c.al_settled_year, ay=c&&c.al_account_year;
+  if(sy!==null&&sy!==undefined&&sy!=='') return Number(sy)+1;
+  if(ay!==null&&ay!==undefined&&ay!=='') return Number(ay);
+  return null;   // 尚未初始化
+}
+// 明細沿用所選歷史年度，但不能把其他員工的未來瀏覽年度當成此帳戶年度。
+// 離職年度已結算者預設查看封存；不改後端既有 settled_year + 1 的開放年度規則。
+function leaveDetailYear(c){
+  const selected=Number(window._leaveYear||TODAY.getFullYear());
+  const sy=c&&c.al_settled_year;
+  if(sy!==null&&sy!==undefined&&sy!==''&&resignedInYear(c,Number(sy))) return Math.min(selected,Number(sy));
+  const open=leaveOpenYear(c);
+  return open===null?selected:Math.min(selected,open);
+}
+// 開窗時看到的「完整計算依據」；後端在鎖內重算同一組值，任一不符＝STALE（不寫入）。calc_date＝計算基準日（現行年資算法用今天）
+function leaveBasisOf(c, shifts, year){
+  const earnedInfo=earnedLeaveForYear(c, year);
+  const a=annualLeaveAccount(Object.assign({}, c, { al_earned_hours: earnedInfo.hours }), shifts, year);
+  const et=normEmp(c.employment_type||c.pay_type);
+  const sy=c.al_settled_year;
+  return { year:Number(year), carry:Number(c.al_carry_hours)||0, earned_stored:Number(c.al_earned_hours)||0,
+    earned_effective:earnedInfo.hours, used:a.used, settled_year:(sy===null||sy===undefined||sy==='')?null:Number(sy),
+    account_year:(c.al_account_year===null||c.al_account_year===undefined||c.al_account_year==='')?null:Number(c.al_account_year),
+    hire_date:c.hire_date||null, resign_date:c.resign_date||null, emp_type:et,
+    applicable:(EMP_RULES[et]||{}).leaveApplicable!==false, calc_date:ymd(TODAY) };
+}
+// 是否已到可結算的日期（台北日期；後端為準）：正常＝年度結束後；離職年度＝離職日已到。不得提前結算預定離職日。
+function leaveSettleEligible(c, year){
+  const today=ymd(TODAY), rd=c&&c.resign_date?String(c.resign_date).slice(0,10):null;
+  const resignYear=rd&&Number(rd.slice(0,4))===Number(year);
+  if(resignYear && rd<=today) return {ok:true};
+  if(today>=(Number(year)+1)+'-01-01') return {ok:true};
+  return {ok:false, why: resignYear?'離職日尚未到':'年度尚未結束'};
+}
+/* 顯示規則（歷史年度用保存的結算快照，不拿現在的帳戶回推）：
+   ① 該年度有結算紀錄 → snapshot；② 沒紀錄且正是帳戶所屬年度 → live（即時算）；③ 其餘 → none（不顯示推算數字）。 */
+/* 只有管理員（後端 is_admin）能看特休帳戶與結算狀態。其他身分讀的是去敏檢視 employees_public／其他檢視，
+   員工列沒有 al_* 欄位：欄位缺席不等於「尚未結算」，所以一律不顯示結算狀態（也不推算）。 */
+function leaveCanViewAccount(){ return !!(typeof SESSION!=='undefined' && SESSION && SESSION.role==='admin'); }
+const LEAVE_AL_COLS=['al_carry_hours','al_earned_hours','al_settled_year','al_account_year'];
+function leaveAccountView(c, shifts, year, settledRows){
+  const _admin=leaveCanViewAccount();
+  if(!c || LEAVE_AL_COLS.some(k=>!(k in c))) return { mode:'none', hidden:true, missing:true, restricted:!_admin,
+    reason:_admin?'無法取得特休帳戶資料（欄位未提供），不顯示結算狀態':'僅管理員可查看特休帳戶與結算狀態' };
+  if(!_admin){
+    /* 非管理員（例如本人檢視自己、已合併完整本人列）：原有的「目前年度特休餘額」唯讀查詢照舊；
+       不顯示任何結算狀態（已結算／待結算／尚未初始化／歷史年度），也不讀結算快照。 */
+    const _open=leaveOpenYear(c);
+    if(_open!==null && Number(year)===_open) return { mode:'live', restricted:true, open:_open, acct:annualLeaveAccount(c, shifts, year) };
+    return { mode:'none', hidden:true, restricted:true, reason:'僅管理員可查看過往年度與結算明細' };
+  }
+  const row=(settledRows||[]).find(x=>x.emp_id===c.id && String(x.year)===String(year));
+  if(row){
+    const cr=(row.carry_remain==null)?null:Number(row.carry_remain), er=(row.earned_remain==null)?null:Number(row.earned_remain);
+    return { mode:'snapshot', row, carry:Number(row.carry_hours)||0, earned:Number(row.earned_hours)||0, used:Number(row.used_hours)||0,
+      carryRemain:cr, earnedRemain:er, remain:(cr==null||er==null)?null:cr+er, grant:(Number(row.carry_hours)||0)+(Number(row.earned_hours)||0),
+      legacy:(cr==null) };
+  }
+  const open=leaveOpenYear(c);
+  if(open===null) return { mode:'uninit', open, reason:'尚未初始化年度（請在特休明細確認帳戶所屬年度）' };
+  if(Number(year)===open) return { mode:'live', open, acct:annualLeaveAccount(c, shifts, year) };
+  /* 讀不到快照不等於沒有結算：員工列的 al_settled_year 已經說明該年度結算過（欄位齊全才會走到這裡），
+     此時只說「已結算／無法查看明細」，不誤報成資料不存在，也不推算數字。 */
+  const sy=c.al_settled_year;
+  if(sy!==null&&sy!==undefined&&sy!==''&&Number(year)<=Number(sy)) return { mode:'none', hidden:true, open, reason:'已結算／無法查看明細' };
+  return { mode:'none', open, reason:Number(year)<open?'歷史年度（無結算紀錄）':'尚未開放（請先結算 '+open+' 年度）' };
+}
+/* ── 誤結算更正（P2-2A）：前端只做顯示與預覽，後端 fn_leave_correct 的回傳才是最終真值 ── */
+function leaveDispLabel(d){ return d==='carry'?'結轉至下一年度':d==='cash'?'折薪':d==='none_needed'?'無剩餘':String(d||'—'); }
+// 目前有效結果＝最後一次更正的 after；沒有更正＝原始結算
+function leaveCorrEffective(row, corrs){
+  const last=(corrs||[]).slice().sort((a,b)=>Number(a.seq)-Number(b.seq)).pop();
+  if(last){ const a=last.after||{}; return { seq:Number(last.seq), corrected:true, disposition:a.disposition, hourly:Number(a.hourly), cashout_hours:Number(a.cashout_hours), carryover_hours:Number(a.carryover_hours), amount:Number(a.amount) }; }
+  return { seq:0, corrected:false, disposition:row.earned_disposition, hourly:Number(row.cashout_hourly), cashout_hours:Number(row.cashout_hours), carryover_hours:Number(row.carryover_hours), amount:Number(row.cashout_amount) };
+}
+// 與後端相同的算法（去年結轉剩餘一律折薪；兩段金額各自四捨五入再相加）；預覽用，不是最終值
+function leaveCorrCalc(row, disp, hourly){
+  const cr=Number(row.carry_remain)||0, er=Number(row.earned_remain)||0;
+  return { cashout_hours:cr+(disp==='cash'?er:0), carryover_hours:disp==='carry'?er:0, amount:Math.round(cr*hourly)+(disp==='cash'?Math.round(er*hourly):0) };
+}
+// 更正入口條件（前端提示；後端仍會重新驗證）：管理員、完整格式的結算列、該員工最近一次結算
+function leaveCorrectEligible(c, row, settledRows){
+  if(!leaveCanViewAccount()) return { ok:false, why:'只有管理員可以更正結算' };
+  if(!row || row.carry_remain==null || row.earned_remain==null || row.earned_disposition==null || row.cashout_hourly==null || row.cashout_amount==null)
+    return { ok:false, why:'這是舊格式的結算紀錄（歷史資料），不能更正' };
+  const latest=(settledRows||[]).filter(x=>x.emp_id===row.emp_id).reduce((m,x)=>Math.max(m,Number(x.year)),-Infinity);
+  if(Number(row.year)!==latest || !c || Number(c.al_settled_year)!==Number(row.year)) return { ok:false, why:'只能更正該員工最近一次的結算' };
+  return { ok:true };
+}
+const leaveSg=n=>(n>0?'+':n<0?'−':'')+Math.abs(Math.round(n*100)/100);
+function leaveCorrBlockHtml(c, sn, corrs, settledRows){
+  if(corrs===null) return '<div class="ui-help">無法讀取更正紀錄，暫不顯示目前有效結果與更正入口。</div>';
+  const eff=leaveCorrEffective(sn,corrs), el=leaveCorrectEligible(c,sn,settledRows);
+  const money=n=>'$'+Number(n||0).toLocaleString();
+  const cur=eff.corrected?`<div class="ui-note"><b>目前有效結果</b>（第 ${eff.seq} 次更正後；上方是原始結算，永久保留）</div>
+    <div class="ui-card">
+      <div class="ui-kv"><span>本年新增剩餘處理</span><span class="ui-kv__v">${escH(leaveDispLabel(eff.disposition))}</span></div>
+      <div class="ui-kv"><span>折薪時薪</span><span class="ui-kv__v">$${eff.hourly}</span></div>
+      <div class="ui-kv"><span>折薪</span><span class="ui-kv__v">${eff.cashout_hours} 小時（估算 ${money(eff.amount)}）</span></div>
+      <div class="ui-kv"><span>結轉至下一年度</span><span class="ui-kv__v">${eff.carryover_hours} 小時</span></div>
+    </div>`:'';
+  const hist=(corrs||[]).length?`<div class="ui-note"><b>更正紀錄</b>（共 ${corrs.length} 次，只增不改）</div>`+corrs.slice().sort((a,b)=>Number(a.seq)-Number(b.seq)).map(r=>{
+      const b=r.before||{}, a=r.after||{}, d=r.delta||{};
+      return `<div class="ui-card" data-corr-seq="${Number(r.seq)}"><div class="ui-help">第 ${Number(r.seq)} 次 · ${escH(String(r.created_at||'').slice(0,16).replace('T',' '))} · ${escH(r.actor_name||'')}</div>
+        <div class="ui-kv"><span>原因</span><span class="ui-kv__v">${escH(r.reason||'')}</span></div>
+        <div class="ui-kv"><span>處理</span><span class="ui-kv__v">${escH(leaveDispLabel(b.disposition))} → ${escH(leaveDispLabel(a.disposition))}</span></div>
+        <div class="ui-kv"><span>時薪</span><span class="ui-kv__v">$${Number(b.hourly)} → $${Number(a.hourly)}</span></div>
+        <div class="ui-kv"><span>折薪時數</span><span class="ui-kv__v">${Number(b.cashout_hours)} → ${Number(a.cashout_hours)}（${leaveSg(Number(d.cashout_hours))}）</span></div>
+        <div class="ui-kv"><span>結轉時數</span><span class="ui-kv__v">${Number(b.carryover_hours)} → ${Number(a.carryover_hours)}（${leaveSg(Number(d.carryover_hours))}）</span></div>
+        <div class="ui-kv"><span>折薪金額（估算）</span><span class="ui-kv__v">${money(b.amount)} → ${money(a.amount)}（${leaveSg(Number(d.amount))}）</span></div>
+      </div>`; }).join(''):'';
+  const act=el.ok?`<button class="ui-btn ui-btn--sm" onclick="closeModal();openLeaveCorrect('${escH(sn.id)}')">更正結算</button><div class="ui-help">只能更正「本年新增剩餘的結轉／折薪選擇」與「折薪時薪」；折薪差額不會自動計入薪資。</div>`
+    :`<div class="ui-help">${escH(el.why)}</div>`;
+  return cur+hist+`<div style="margin-top:8px;">${act}</div>`;
+}
+const LEAVE_MSG={
+  'LEAVE.FORBIDDEN':'只有在職管理員可以操作特休結算', 'LEAVE.BAD_ARGS':'結算參數不完整',
+  'LEAVE.STALE':'資料在開窗後已變動，請重新整理後再操作', 'LEAVE.OP_CONFLICT':'這個操作碼已被另一筆內容不同的請求使用（可能是先前送出的請求已經完成），請重新整理確認最新結果後再操作',
+  'LEAVE.ALREADY_SETTLED':'這個年度已經結算過了（沒有重複寫入）', 'LEAVE.YEAR_NOT_NEXT':'結算年度必須是帳戶目前所屬的年度',
+  'LEAVE.YEAR_NOT_ENDED':'這個年度還沒結束，不能結算（離職者須離職日已到）', 'LEAVE.AFTER_RESIGN':'離職年度之後沒有可結算的年度',
+  'LEAVE.NOT_APPLICABLE':'這個身分不適用特休', 'LEAVE.NOT_FOUND':'找不到員工', 'LEAVE.BAD_DISPOSITION':'本年新增剩餘的處理方式不正確，請重新整理後再選',
+  'LEAVE.ADJUST_CLOSED':'已離職且離職年度已結算，不能再調整特休', 'LEAVE.USE_RPC':'特休帳戶只能由年度結算或特休調整變更，請重新整理後再操作',
+  'LEAVE.ACCOUNT_UNINIT':'這個帳戶的所屬年度尚未初始化：請在特休明細明確選定年度後再操作（未確認不會寫入）', 'LEAVE.ALREADY_INIT':'帳戶年度已經初始化，不能再更改',
+  'LEAVE.BAD_DATA':'帳戶或排班資料含不正常的數值，已停止（請人工處理）', '40P01':'系統忙碌（同時有人在異動），請稍後重按；操作碼不變，不會重複寫入',
+  'LEAVE.YEAR_CLOSED':'這個年度的特休已結算封存，不能再異動該年度的特休排班', 'LEAVE.EVIDENCE_PROTECTED':'結算證據受保護，不能修改或刪除',
+  'LEAVE.CORRECT_NOT_LATEST':'只能更正該員工最近一次的結算', 'LEAVE.CORRECT_NOOP':'處理方式與時薪都沒有變更，不需要更正', 'LEAVE.CORRECT_REASON':'請填寫更正原因（必填，最多 500 字）',
+  'LEAVE.CORRECT_CARRY_USED':'這些結轉時數已被下一年度的特休使用，不能扣回', 'LEAVE.CORRECT_LEGACY':'這是舊格式的結算紀錄（歷史資料），不能更正'};
+function leaveErrText(e){
+  const m=String((e&&e.message)||e||''); const code=(e&&e.code)||(m.match(/LEAVE\.[A-Z_]+/)||[''])[0];
+  if(e&&(e.pgcode==='40P01'||e.pgcode==='40001')) return LEAVE_MSG['40P01'];   // 死結／序列化失敗：整筆已回滾，用原操作碼重按是安全的
+  return LEAVE_MSG[code]||m;
+}
+async function leaveRpc(name, args){
+  if(!(typeof sb!=='undefined' && sb)) throw new Error('尚未連線資料庫');
+  const res=await sb.rpc(name, args);
+  dbCacheClear(['leave_settlements','leave_settlement_corrections','coaches']);   // RPC 繞過 dbPut：結算表、更正紀錄與員工快取要丟掉
+  if(res && res.error){
+    const er=new Error(res.error.message||'失敗'); er.code=(String(res.error.message||'').match(/LEAVE\.[A-Z_]+/)||[''])[0]; er.details=res.error.details||''; er.pgcode=res.error.code||''; throw er;
+  }
+  return res.data;
+}
+/* 操作碼與請求內容綁定（P2-3A／P2-3B）：
+   ・首次送出即凍結「完整請求」（操作碼＋全部參數）。結果不明時，只能用「相同操作碼＋相同內容」重送（後端冪等：已寫入回首次結果
+     replayed:true，沒寫入就正常寫入，不會重複）；畫面上改的內容不採用。
+   ・「確定沒寫入」的證據很嚴格——不能只因為錯誤帶有 SQLSTATE 就認定：代理逾時（504／502）、連線中斷（08xxx）、PostgREST 連線錯誤（PGRST00x）、
+     未知錯誤，一律視為「結果不明」，保留原請求與原操作碼。只有「我們的函式自己 raise 的 LEAVE.* 錯誤（SQLSTATE P0001，交易整筆回滾）」
+     才算這一次請求被確定拒絕。
+   ・首次請求與「結果不明後的重送」是兩回事：首次請求被函式拒絕＝確定未寫入；但重送被拒絕不能證明「首次請求」沒寫入（例如首次其實已提交、回應遺失，
+     重送時權限剛好被撤回＝FORBIDDEN）。後端順序是「驗權限 → 取鎖 → 重驗權限 → 重放檢查 → 才做其他檢查」，所以只有發生在重放檢查「之後」的拒絕
+     （STALE、OP_CONFLICT、BAD_DISPOSITION、CARRY_USED…，見 LEAVE_PROVES_ABSENT）才證明這個操作碼不存在＝原請求確定沒寫入，才能解除凍結並換新操作碼；
+     FORBIDDEN／BAD_ARGS／權限不足這類發生在重放檢查「之前」的拒絕不能證明什麼，維持結果不明，不自動換碼、不盲目重送。
+   ・死結／序列化失敗（40P01／40001）：本次已回滾，原內容＋原操作碼重按是安全的，維持凍結。
+   ・凍結中的請求存在 sessionStorage（每個分頁；關閉視窗、重新開啟、頁面重載都不會遺失）：重新開啟更正視窗時先還原並鎖住輸入，必須先用原內容確認原請求
+     結果；關閉整個分頁才會遺失（此時重新操作會重新讀取最新有效結果與版本，並由 STALE／CORRECT_NOOP 擋下同內容的重複更正）。 */
+const LEAVE_PROVES_ABSENT=['LEAVE.STALE','LEAVE.ALREADY_SETTLED','LEAVE.YEAR_NOT_NEXT','LEAVE.YEAR_NOT_ENDED','LEAVE.AFTER_RESIGN','LEAVE.NOT_APPLICABLE','LEAVE.ACCOUNT_UNINIT','LEAVE.BAD_DATA','LEAVE.BAD_DISPOSITION','LEAVE.CORRECT_NOT_LATEST','LEAVE.CORRECT_NOOP','LEAVE.CORRECT_LEGACY','LEAVE.CORRECT_CARRY_USED','LEAVE.ALREADY_INIT','LEAVE.ADJUST_CLOSED'];
+/* LEAVE.OP_CONFLICT 不在上面：它代表「這個操作碼已經存在、內容不同」＝反而證明這個操作碼曾被寫入過，絕不能當成「原操作碼不存在」。
+   獨立分類 'conflict'：不自動換碼、不盲送；保留原請求並鎖住，走專屬恢復流程（先查稽核紀錄，再由使用者明確放棄原請求）。 */
+function leaveErrKind(e){   // 'retry'｜'conflict'｜'absent'｜'rejected'｜'unknown'
+  const code=(e&&e.code)||'', pg=(e&&e.pgcode)||'';
+  if(pg==='40P01'||pg==='40001') return 'retry';
+  if(code==='LEAVE.OP_CONFLICT'&&pg==='P0001') return 'conflict';
+  if(/^LEAVE\./.test(code)&&pg==='P0001') return LEAVE_PROVES_ABSENT.indexOf(code)>=0?'absent':'rejected';   // 我們的函式自己 raise：本次整筆回滾
+  if(pg==='42501') return 'rejected';                                                                        // 沒有執行權限：本次沒有執行
+  return 'unknown';                                                                                          // 其他一律不能證明（代理逾時、連線中斷、PGRST…、未知）
+}
+function leaveIsDefinitive(e){ const k=leaveErrKind(e); return k==='absent'||k==='rejected'; }   // 只代表「這一次請求」被拒絕，不代表任何先前請求沒寫入
+/* 凍結請求的儲存（sessionStorage，每個分頁）：鍵含「環境（Supabase 主機）＋登入身分（角色與員工 id）」，換帳號／換環境看不到彼此的請求；
+   值只含 RPC 名稱與請求參數（員工 id、年度、時數、時薪、原因、操作碼、版本期望），絕不含 token、密碼、金鑰；寫入後立刻讀回比對，失敗要明講。
+   登出不清除（同一個人重新登入要能恢復，否則會重複操作）；別的帳號不會讀到（鍵不同、值內另存 owner 並再核對）。 */
+function leaveOwner(){
+  const s=(typeof SESSION!=='undefined')?SESSION:null; if(!s||!s.id) return null;
+  let host=''; try{ host=new URL(((window.YUGYM_CONFIG||{}).url)||'').host; }catch(_){}
+  if(!host) return null;
+  return host+'|'+(s.role||'')+':'+s.id;
+}
+function leavePendKey(base){ const o=leaveOwner(); return o?('yugym.leavePend.v2.'+o+'.'+base):null; }
+function leavePendRead(key){ if(!key) return null; try{ const v=sessionStorage.getItem(key); if(!v) return null; const p=JSON.parse(v); if(!p||p.owner!==leaveOwner()) return null; return p; }catch(_){ return null; } }
+function leavePendWrite(key,v){   // 回傳 true＝確定已保存（讀回一致）／已清除；false＝保存失敗
+  if(!key) return false;
+  try{
+    if(v){ const raw=JSON.stringify(Object.assign({},v,{owner:leaveOwner()})); sessionStorage.setItem(key,raw); return sessionStorage.getItem(key)===raw; }
+    sessionStorage.removeItem(key); return sessionStorage.getItem(key)==null;
+  }catch(_){ return false; }
+}
+function leaveUnknownSet(ctx,v){ ctx.unknown=v||null; const ok=ctx.pendKey?leavePendWrite(ctx.pendKey, v||null):false; if(v) ctx.persistOk=ok; return ok; }
+const LEAVE_NOPERSIST_NOTE='⚠ 這個瀏覽器無法保存這次請求：若在結果確認前重新整理或關閉分頁，無法自動恢復。請先到稽核紀錄查核是否已寫入，再決定是否重新操作。';
+async function leaveSendOp(ctx, name, args){
+  if(ctx.pendKey && !ctx.unknown){ const p=leavePendRead(ctx.pendKey); if(p&&p.name===name) ctx.unknown=p; }   // 重載／重開後還原上一次結果不明（含送出中被中斷）的請求
+  const saved=ctx.unknown;
+  if(saved&&saved.conflict) return { ok:false, error:{code:'LEAVE.OP_CONFLICT',pgcode:'P0001'}, state:'conflict', hadUnknown:true, persistOk:ctx.persistOk!==false };   // 衝突待恢復：不送出
+  const useArgs=(saved&&saved.name===name)?JSON.parse(saved.json):args;
+  const json=JSON.stringify(useArgs);
+  // 送出「之前」先保存完整請求與原操作碼：等待回應期間重新整理／分頁被關，仍可用原操作碼原樣確認。保存失敗不阻擋送出，但要如實告知
+  const persistOk=leaveUnknownSet(ctx,{ name, json, sending:true });
+  const note={ persistOk };
+  try{ const r=await leaveRpc(name,useArgs); leaveUnknownSet(ctx,null); return Object.assign({ ok:true, data:r, hadUnknown:!!saved },note); }
+  catch(e){
+    const kind=leaveErrKind(e);
+    if(kind==='conflict'){ leaveUnknownSet(ctx,{ name, json, conflict:true }); return Object.assign({ ok:false, error:e, state:'conflict', hadUnknown:!!saved },note); }   // 專屬流程：保留原請求，不換碼不盲送
+    if(!saved){   // 首次請求
+      if(kind==='absent'||kind==='rejected'){ leaveUnknownSet(ctx,null); ctx.op=leaveNewOp(); return Object.assign({ ok:false, error:e, state:'rolledback', hadUnknown:false },note); }   // 函式自己拒絕＝整筆回滾，確定沒寫入
+      leaveUnknownSet(ctx,{ name, json }); return Object.assign({ ok:false, error:e, state:(kind==='retry'?'retry':'unknown'), hadUnknown:false },note);
+    }
+    // 重送：只有發生在重放檢查之後的拒絕，才證明「原操作碼不存在」＝原請求確定沒寫入
+    if(kind==='absent'){ leaveUnknownSet(ctx,null); ctx.op=leaveNewOp(); return Object.assign({ ok:false, error:e, state:'proven_absent', hadUnknown:true },note); }
+    leaveUnknownSet(ctx,{ name, json });
+    return Object.assign({ ok:false, error:e, state:(kind==='rejected'?'unresolved_rejected':(kind==='retry'?'retry':'unknown')), hadUnknown:true },note);
+  }
+}
+/* OP_CONFLICT 專屬恢復：不自動換碼。使用者必須先查稽核紀錄確認原請求是否已寫入，再「明確放棄」原請求，才會重新載入並建立新操作。 */
+function leaveConflictNotice(){ return '操作碼衝突：這個操作碼已被另一筆內容不同的請求使用，表示原請求（或同一操作碼的另一筆）可能已經寫入。系統不會自動換碼或重送。請先到稽核紀錄查核最新結果；確認後再按「查核後放棄原請求」。'; }
+function leaveConflictLock(ctx){   // 衝突待恢復：鎖住輸入，確認鈕改為「查核後放棄原請求」
+  ['lc-hourly','lc-reason','lv-carry','lv-earned','lv-init-year'].forEach(i=>{ const n=document.getElementById(i); if(n) n.disabled=true; });
+  ['lc-confirm','settle-confirm','lv-save'].forEach(i=>{ const n=document.getElementById(i); if(n){ n.disabled=false; n.style.opacity='1'; n.textContent='查核後放棄原請求'; } });
+}
+function leaveConflictRecover(ctx,reopen){
+  if(!confirm('請確認你已在稽核紀錄查核過：原請求是否已寫入。\n放棄原請求後會重新載入最新結果並建立新的操作（新操作碼）。\n確定放棄？')) return false;
+  leaveUnknownSet(ctx,null); ctx.op=leaveNewOp(); reopen(); return true;
+}
 async function renderStaffLeave(){
   const list=await _hrStaffList();
-  let shifts=[]; try{ shifts=await dbGetAll('shifts'); }catch(_){}
+  let shifts, settled;
+  try{ shifts=await dbGetAll('shifts'); settled=await dbGetAll('leave_settlements'); }
+  catch(e){
+    console.error('特休頁讀取失敗:',e);
+    document.getElementById('staff-body').innerHTML=`<div class="ui-card"><div class="ui-empty">無法讀取特休所需的排班或結算資料（${escH(String(e&&e.message||e))}）。為避免顯示錯誤數字，本頁暫停顯示，請稍後重試。</div></div>`;
+    return;
+  }
   const curYear=(window._leaveYear||TODAY.getFullYear());
   document.getElementById('staff-body').innerHTML=`<div class="ui-card">
     <div class="ui-section-head"><div><h2 class="ui-section-title">特休管理 · ${curYear} 年度</h2>
-      <p class="ui-section-desc">以「小時」為單位（1 天＝${LEAVE_HOURS_PER_DAY} 小時）。應給＝去年結轉＋本年度新增；已使用自動取自排班表「特休」時數（${curYear} 年）；剩餘自動計算。合作教練不適用特休。</p></div>
+      <p class="ui-section-desc">以「小時」為單位（1 天＝${LEAVE_HOURS_PER_DAY} 小時）。應給＝去年結轉＋本年度新增；已使用自動取自排班表「特休」時數（${curYear} 年）；剩餘自動計算。合作教練不適用特休。已結算的年度顯示結算當時保存的數字。</p></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button class="ui-btn ui-btn--sm" onclick="leaveYearStep(-1)">‹ 前一年</button>
         <button class="ui-btn ui-btn--sm" onclick="leaveYearStep(1)">後一年 ›</button>
-        <button class="ui-btn ui-btn--sm ui-btn--primary" onclick="openLeaveSettlement()">年度結算</button>
+        ${leaveCanViewAccount()?'<button class="ui-btn ui-btn--sm ui-btn--primary" onclick="openLeaveSettlement()">年度結算</button>':''}
       </div></div>
     <table class="ui-table"><thead><tr><th>姓名</th><th>類型</th><th>到職日</th><th>應給</th><th>已用</th><th>剩餘</th><th></th></tr></thead><tbody>
     ${list.length===0?'<tr><td colspan="7" style="text-align:center;color:var(--t3);padding:18px;">尚無員工</td></tr>':
@@ -55635,15 +55888,20 @@ async function renderStaffLeave(){
           <td data-label="到職日">${c.hire_date||'—'}</td>
           <td data-label="特休" colspan="3" style="color:var(--t3);">不適用特休</td><td class="ui-actions" data-label=""></td></tr>`;
       }
-      const a=annualLeaveAccount(c, shifts, curYear);
-      return `<tr>
-      <td data-label="姓名">${c.name||'—'}</td>
+      const v=leaveAccountView(c, shifts, curYear, settled);
+      const head=`<td data-label="姓名">${c.name||'—'}</td>
       <td data-label="類型">${EMP_RULES[et]?EMP_RULES[et].label:'—'}</td>
-      <td data-label="到職日">${c.hire_date||'—'}</td>
+      <td data-label="到職日">${c.hire_date||'—'}</td>`;
+      const btn=`<td class="ui-actions" data-label="" style="white-space:nowrap;"><button class="ui-btn ui-btn--sm" onclick="openLeaveEdit('${c.id}')">查看 / 編輯</button></td>`;
+      if(v.mode==='none') return `<tr>${head}<td data-label="特休" colspan="3" style="color:var(--t3);">${v.reason}</td>${btn}</tr>`;
+      if(v.mode==='snapshot') return `<tr>${head}
+      <td data-label="應給">${v.grant} 小時</td><td data-label="已用">${v.used} 小時</td>
+      <td data-label="剩餘"><b>${v.remain==null?'—':v.remain+' 小時'}</b> <span class="ui-badge">${v.legacy?'歷史資料':'已結算'}</span></td>${btn}</tr>`;
+      const a=v.acct;
+      return `<tr>${head}
       <td data-label="應給">${a.grant} 小時</td>
       <td data-label="已用">${a.used} 小時</td>
-      <td data-label="剩餘"><b>${a.remain} 小時</b></td>
-      <td class="ui-actions" data-label="" style="white-space:nowrap;"><button class="ui-btn ui-btn--sm" onclick="openLeaveEdit('${c.id}')">查看 / 編輯</button></td>
+      <td data-label="剩餘"><b>${a.remain} 小時</b></td>${btn}
     </tr>`;}).join('')}
     </tbody></table>
   </div>`;
@@ -55668,38 +55926,54 @@ function leaveCashoutHourly(emp){
   return h;
 }
 async function openLeaveSettlement(){
+  if(!leaveCanViewAccount()){ showToast('只有管理員可以查看與操作特休結算'); return; }
   const curYear=(window._leaveYear||TODAY.getFullYear());
-  const list=await _hrStaffList();
-  let shifts=[]; try{ shifts=await dbGetAll('shifts'); }catch(_){}
-  let settled=[]; try{ settled=await dbGetAll('leave_settlements'); }catch(_){}
-  const settledMap={}; (settled||[]).forEach(s=>{ if(String(s.year)===String(curYear)) settledMap[s.emp_id]=s; });
+  let list, shifts, settled;
+  try{ list=await _hrStaffList(); shifts=await dbGetAll('shifts'); settled=await dbGetAll('leave_settlements'); }
+  catch(e){
+    console.error('年度結算讀取失敗:',e);
+    showModal(`<div class="ui-modal"></div><div class="ui-modal-title">特休年度結算</div>
+      <div class="ui-modal-body"><div class="ui-empty">無法讀取結算所需的員工、排班或結算資料（${escH(String(e&&e.message||e))}）。為避免把「讀不到」當成「待結算」，結算功能已暫停，請稍後重試。</div></div>
+      <div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">關閉</button></div>`);
+    return;
+  }
   const applic=list.filter(c=>{const et=normEmp(c.employment_type||c.pay_type);const rule=EMP_RULES[et]||{};return rule.leaveApplicable!==false;});
   const _e=(typeof escH==='function')?escH:(x=>String(x));
-  const _items=applic.map(c=>({c, a:annualLeaveAccount(c, shifts, curYear), done:settledMap[c.id]}));
-  const _badge=d=>d?'<span class="ui-badge">已結算</span>':'<span class="ui-badge ui-badge--warn">待結算</span>';
-  const _detail=d=>d?`結轉 ${Number(d.carry_forward_hours)||0}h · 折薪 ${Number(d.cashout_hours)||0}h`:'';
+  const _items=applic.map(c=>({c, v:leaveAccountView(c, shifts, curYear, settled), el:leaveSettleEligible(c, curYear)}));
+  const _badge=(txt,cls)=>`<span class="ui-badge${cls?' ui-badge--'+cls:''}">${txt}</span>`;
+  const _detail=d=>`結轉 ${Number(d.carryover_hours)||0}h · 折薪 ${Number(d.cashout_hours)||0}h`;
   const _btn=(c,blk)=>`<button class="ui-btn ui-btn--sm ui-btn--primary${blk?' ui-btn--block':''}" onclick="openLeaveSettleOne('${c.id}',${curYear})">結算</button>`;
-  const rows=_items.map(({c,a,done})=>`<tr>
-      <td class="ui-name" data-label="姓名" title="${_e(c.name||'—')}"><b>${_e(c.name||'—')}</b></td>
-      <td class="ui-num" data-label="去年結轉剩餘">${a.carryRemain}</td>
-      <td class="ui-num" data-label="本年新增剩餘">${a.earnedRemain}</td>
-      <td class="ui-num" data-label="剩餘合計"><b>${a.remain}</b></td>
-      <td class="ui-actions" data-label="狀態">${done?`<div class="ui-lvstat">${_badge(done)}</div><div class="ui-help">${_detail(done)}</div>`:`<div class="ui-lvstat">${_badge(done)}${_btn(c,false)}</div>`}</td>
+  const _num=(v,k)=>{ if(v.mode==='snapshot'){ const x=(k==='c'?v.carryRemain:k==='e'?v.earnedRemain:v.remain); return x==null?'—':x; }
+    if(v.mode==='live'){ const a=v.acct; return k==='c'?a.carryRemain:k==='e'?a.earnedRemain:a.remain; } return '—'; };
+  const _status=({c,v,el})=>{
+    if(v.mode==='snapshot') return `<div class="ui-lvstat">${_badge(v.legacy?'歷史資料':'已結算')}</div><div class="ui-help">${_detail(v.row)}</div>`;
+    if(v.mode==='uninit') return `<div class="ui-lvstat">${_badge('尚未初始化年度','warn')}<button class="ui-btn ui-btn--sm" onclick="openLeaveEdit('${c.id}')">設定年度</button></div>`;
+    if(v.mode==='none') return `<div class="ui-help">${v.reason}</div>`;
+    const todo=(Number(c.al_settled_year)>=0 && c.al_settled_year!=null && !(Number(c.al_earned_hours)>0))?'<div class="ui-help">本年新增尚待設定</div>':'';
+    if(!el.ok) return `<div class="ui-lvstat">${_badge(el.why,'warn')}</div>${todo}`;
+    return `<div class="ui-lvstat">${_badge('待結算','warn')}${_btn(c,false)}</div>${todo}`;
+  };
+  const rows=_items.map(it=>`<tr>
+      <td class="ui-name" data-label="姓名" title="${_e(it.c.name||'—')}"><b>${_e(it.c.name||'—')}</b></td>
+      <td class="ui-num" data-label="去年結轉剩餘">${_num(it.v,'c')}</td>
+      <td class="ui-num" data-label="本年新增剩餘">${_num(it.v,'e')}</td>
+      <td class="ui-num" data-label="剩餘合計"><b>${_num(it.v,'t')}</b></td>
+      <td class="ui-actions" data-label="狀態">${_status(it)}</td>
     </tr>`).join('');
-  const cards=_items.map(({c,a,done})=>`<div class="ui-card ui-lvcard">
-      <div class="ui-lvcard__name" title="${_e(c.name||'—')}">${_e(c.name||'—')}</div>
-      <div class="ui-lvcard__status">${_badge(done)}${done?`<span class="ui-help">${_detail(done)}</span>`:''}</div>
-      <div class="ui-kv"><span>去年結轉剩餘</span><span class="ui-kv__v">${a.carryRemain} 小時</span></div>
-      <div class="ui-kv"><span>本年新增剩餘</span><span class="ui-kv__v">${a.earnedRemain} 小時</span></div>
-      <div class="ui-kv ui-kv--total"><span>剩餘合計</span><span class="ui-kv__v">${a.remain} 小時</span></div>
-      ${done?'':_btn(c,true)}
+  const cards=_items.map(it=>`<div class="ui-card ui-lvcard">
+      <div class="ui-lvcard__name" title="${_e(it.c.name||'—')}">${_e(it.c.name||'—')}</div>
+      <div class="ui-lvcard__status">${it.v.mode==='snapshot'?_badge(it.v.legacy?'歷史資料':'已結算')+`<span class="ui-help">${_detail(it.v.row)}</span>`:(it.v.mode==='none'||it.v.mode==='uninit')?`<span class="ui-help">${it.v.reason}</span>`:(it.el.ok?_badge('待結算','warn'):_badge(it.el.why,'warn'))}</div>
+      <div class="ui-kv"><span>去年結轉剩餘</span><span class="ui-kv__v">${_num(it.v,'c')} 小時</span></div>
+      <div class="ui-kv"><span>本年新增剩餘</span><span class="ui-kv__v">${_num(it.v,'e')} 小時</span></div>
+      <div class="ui-kv ui-kv--total"><span>剩餘合計</span><span class="ui-kv__v">${_num(it.v,'t')} 小時</span></div>
+      ${(it.v.mode==='live'&&it.el.ok)?_btn(it.c,true):''}${it.v.mode==='uninit'?`<button class="ui-btn ui-btn--sm ui-btn--block" onclick="openLeaveEdit('${it.c.id}')">設定年度</button>`:''}
     </div>`).join('');
   showModal(`<div class="ui-modal ui-modal--wide"></div><div class="ui-modal-title">特休年度結算</div>
     <div class="ui-modal-sub">${curYear} 年度</div>
     <div class="ui-modal-body ui-lvbody">
     <div class="ui-note">
       逐一員工結算。<b>去年結轉剩餘一律折薪歸零</b>（依規定不可再遞延）；<b>本年新增剩餘</b>可選折薪或結轉至 ${curYear+1} 年。<br>
-      <small>折薪金額為系統估算（時薪 × 折薪時數），實際發放以貴司規定為準。</small>
+      <small>年度結束後才能結算（離職者：離職日已到即可結算離職年度）；已結算的年度顯示結算當時保存的數字，下一次必須是連續的下一年度。折薪金額為系統估算（時薪 × 折薪時數），實際發放以貴司規定為準。</small>
     </div>
     ${applic.length===0?'<div class="ui-empty">本年度無適用特休的員工</div>':
     `<table class="ui-table ui-table--compact ui-desk-only"><thead><tr><th>姓名</th><th class="ui-num">去年結轉剩餘<br><span class="ui-help">小時</span></th><th class="ui-num">本年新增剩餘<br><span class="ui-help">小時</span></th><th class="ui-num">剩餘合計<br><span class="ui-help">小時</span></th><th class="ui-actions">狀態／操作</th></tr></thead>
@@ -55710,8 +55984,14 @@ async function openLeaveSettlement(){
 }
 // 個別員工結算視窗
 async function openLeaveSettleOne(id, year){
-  const c=await dbGet('coaches',id); if(!c){showToast('找不到員工');return;}
-  let shifts=[]; try{ shifts=await dbGetAll('shifts'); }catch(_){}
+  if(!leaveCanViewAccount()){ showToast('只有管理員可以查看與操作特休結算'); return; }
+  let c, shifts;
+  try{ c=await dbGet('coaches',id); shifts=await dbGetAll('shifts'); }
+  catch(e){ console.error('結算讀取失敗:',e); showToast('讀取員工或排班失敗，為避免用錯誤的已用時數結算，已停止：'+(e&&e.message?e.message:e)); return; }
+  if(!c){showToast('找不到員工');return;}
+  if(leaveOpenYear(c)===null){ showToast('這個帳戶的所屬年度尚未初始化，請先在特休明細明確選定年度'); return; }
+  if(Number(year)!==leaveOpenYear(c)){ showToast('這個年度不是帳戶目前所屬的年度（應為 '+leaveOpenYear(c)+'），不能結算'); return; }
+  const _el=leaveSettleEligible(c, year); if(!_el.ok){ showToast(year+' 年度'+_el.why+'，不能結算'); return; }
   const hourly=leaveCashoutHourly(c);
   // 離職判定：該年度離職者本年新增按在職比例折算，且一律折薪、不可結轉
   const earnedInfo=earnedLeaveForYear(c, year);
@@ -55721,7 +56001,7 @@ async function openLeaveSettleOne(id, year){
   const a=annualLeaveAccount(cAcc, shifts, year);
   const carryRemain=a.carryRemain;   // 去年結轉剩餘（一律折薪歸零）
   const earnedRemain=a.earnedRemain; // 本年新增剩餘
-  window._settleCtx={ id, year, carryRemain, earnedRemain, hourly, isResigned };
+  window._settleCtx={ id, year, carryRemain, earnedRemain, hourly, isResigned, op:leaveNewOp(), basis:leaveBasisOf(c, shifts, year) };
   const carryCash=Math.round(carryRemain*hourly);
   const resignNote=isResigned?`<div class="ui-note ui-note--warn">
       <b>${earnedInfo.resignDate} 離職</b>　本年新增特休已按在職比例折算：<br>
@@ -55791,44 +56071,39 @@ function settlePreview(){
 }
 async function confirmLeaveSettle(){
   const ctx=window._settleCtx; if(!ctx){showToast('狀態遺失，請重開');return;}
-  if(ctx.earnedRemain>0 && !ctx.isResigned && !ctx.disp){ showToast('請先選擇本年新增剩餘的處理方式'); return; }
-  try{
-    const c=await dbGet('coaches',ctx.id); if(!c){showToast('找不到員工');return;}
-    const nextYear=ctx.year+1;
-    const earnedCarry=Number(ctx.earnedCarry)||0;
-    const cashoutHours=Number(ctx.cashoutHours)||0;
-    const totalCash=Number(ctx.totalCash)||0;
-    // 1) 寫結算紀錄
-    const rec={
-      id: uid('lvst'),
-      emp_id: ctx.id,
-      year: ctx.year,
-      carry_in_remain: ctx.carryRemain,      // 去年結轉剩餘（折薪歸零）
-      earned_remain: ctx.earnedRemain,       // 本年新增剩餘
-      earned_disposition: ctx.disp||'none',  // carry | cash | none_needed
-      carry_forward_hours: earnedCarry,      // 結轉到明年的時數
-      cashout_hours: cashoutHours,           // 折薪時數
-      cashout_hourly: ctx.hourly,            // 折薪估算時薪
-      cashout_amount: totalCash,             // 折薪估算金額
-      settled_at: new Date().toISOString(),
-      settled_by: (SESSION&&SESSION.name)||''
-    };
-    await dbPut('leave_settlements', rec);
-    // 2) 更新員工帳戶：明年結轉＝earnedCarry；本年帳戶歸零（避免重複結算）
-    c.al_carry_hours = earnedCarry;   // 下一年度的「去年結轉」
-    // 本年新增依明年到職日重算由 openLeaveEdit 帶入，這裡先清為 0 待重設
-    c.al_earned_hours = 0;
-    c.al_settled_year = ctx.year;     // 標記已結算到哪一年
-    await dbPut('coaches', c);
-    closeModal();
-    showToast(`${c.name||''} ${ctx.year} 年度結算完成（結轉 ${earnedCarry}h／折薪 ${cashoutHours}h）`);
-    // 跳到明年檢視
-    window._leaveYear=nextYear; 
-    setTimeout(()=>openLeaveSettlement(),150);
-  }catch(e){ console.error('confirmLeaveSettle 失敗:',e); showToast('結算失敗：'+(e&&e.message?e.message:e)); }
+  if(ctx.busy) return;   // 連點只送一次
+  ctx.pendKey=leavePendKey('fn_leave_settle:'+ctx.id+':'+ctx.year);
+  if(!ctx.unknown){ const pend=leavePendRead(ctx.pendKey); if(pend){ ctx.unknown=pend; showToast('這位員工上一次送出的結算結果還不明，先用原內容與原操作碼確認；畫面上的選擇不會被採用'); } }
+  if(ctx.unknown&&ctx.unknown.conflict){ leaveConflictRecover(ctx,()=>{ closeModal(); setTimeout(()=>openLeaveSettleOne(ctx.id,ctx.year),150); }); return; }
+  if(!ctx.unknown && ctx.earnedRemain>0 && !ctx.isResigned && !ctx.disp){ showToast('請先選擇本年新增剩餘的處理方式'); return; }
+  const btn=document.getElementById('settle-confirm');
+  ctx.busy=true; if(btn){ btn.disabled=true; btn.style.opacity='.5'; }
+  // 結算紀錄＋員工帳戶＋稽核由資料庫在同一個交易完成；數字以後端在鎖內的重算為準，與開窗依據不符＝STALE（不寫入）
+  const args={ p_op_id:ctx.op, p_emp_id:ctx.id, p_year:ctx.year, p_disposition:ctx.disp||'none_needed',
+    p_hourly:ctx.hourly, p_hourly_source:'estimate:leaveCashoutHourly', p_basis:ctx.basis };
+  const R=await leaveSendOp(ctx,'fn_leave_settle',args);
+  if(R.ok){
+    const r=R.data; closeModal();
+    showToast(`${ctx.year} 年度結算${r&&r.replayed?'（先前已完成，未重複寫入）':'完成'}（結轉 ${r.carry_forward}h／折薪 ${r.cashout_hours}h）`);
+    window._leaveYear=ctx.isResigned?ctx.year:ctx.year+1;
+    setTimeout(()=>openLeaveSettlement(),150); return;
+  }
+  const e=R.error; console.error('confirmLeaveSettle 失敗:',e);
+  const reopen=()=>{ closeModal(); setTimeout(()=>openLeaveSettleOne(ctx.id,ctx.year),150); };
+  if(e&&e.code==='LEAVE.STALE'&&R.state!=='unresolved_rejected'){ showToast('資料在開窗後已變動，已重新載入最新數字，請確認後再結算'); reopen(); return; }
+  if(R.state==='conflict'){ ctx.busy=false; leaveConflictLock(ctx); showToast(leaveConflictNotice()); return; }
+  if(R.state==='proven_absent'){ showToast('上一次送出的請求確定沒有寫入（'+leaveErrText(e)+'）。已重新載入最新結果；要修改內容請確認後重新操作'); reopen(); return; }
+  ctx.busy=false; if(btn){ btn.disabled=false; btn.style.opacity='1'; }
+  if(R.state==='unresolved_rejected'){ if(btn) btn.textContent='確認上一次送出的結果'; showToast('重送時被後端拒絕（'+leaveErrText(e)+'），但這不能證明上一次請求沒有寫入——上一次的結果仍無法確認。已保留原請求（操作碼 '+String(ctx.unknown&&JSON.parse(ctx.unknown.json).p_op_id||'').slice(0,12)+'…）；請排除原因（例如恢復權限、網路）後再按「確認上一次送出的結果」。在確認之前不能建立新的操作'+(R.persistOk===false?'。'+LEAVE_NOPERSIST_NOTE:'')); return; }
+  if(R.state==='unknown'){ if(btn) btn.textContent='確認上一次送出的結果'; showToast('送出後沒有收到明確回應，結果不明。請按「確認上一次送出的結果」：會用相同的內容與操作碼確認，不會重複結算；此時畫面上改的選擇不會被採用'+(R.persistOk===false?'。'+LEAVE_NOPERSIST_NOTE:'')); return; }
+  showToast('結算失敗：'+leaveErrText(e));
 }
 async function openLeaveEdit(id){
-  const c=await dbGet('coaches',id); if(!c){showToast('找不到員工');return;}
+  if(!leaveCanViewAccount()){ showToast('只有管理員可以查看與調整特休明細'); return; }
+  let c, shifts, settled;
+  try{ c=await dbGet('coaches',id); shifts=await dbGetAll('shifts'); settled=await dbGetAll('leave_settlements'); }
+  catch(e){ console.error('特休明細讀取失敗:',e); showToast('讀取失敗，為避免顯示錯誤數字已停止：'+(e&&e.message?e.message:e)); return; }
+  if(!c){showToast('找不到員工');return;}
   const et=normEmp(c.employment_type||c.pay_type);
   const rule=EMP_RULES[et]||EMP_RULES.full_time;
   const sen=calcSeniority(c.hire_date);
@@ -55841,9 +56116,55 @@ async function openLeaveEdit(id){
   }
   const statDays=statutoryAnnualLeave(c.hire_date);
   const statHours=(statDays!=null)?statDays*LEAVE_HOURS_PER_DAY:null;
-  let shifts=[]; try{ shifts=await dbGetAll('shifts'); }catch(_){}
-  const curYear=(window._leaveYear||TODAY.getFullYear());
-  const a=annualLeaveAccount(c, shifts, curYear);
+  const curYear=leaveDetailYear(c);
+  const v=leaveAccountView(c, shifts, curYear, settled);
+  if(v.mode==='uninit'){
+    const ys=[]; for(let y=LEAVE_BASE_YEAR;y<=TODAY.getFullYear();y++) ys.push(y);
+    window._leaveEditCtx={ id, op:leaveNewOp(), init:true, expect:{ carry:Number(c.al_carry_hours)||0, earned:Number(c.al_earned_hours)||0,
+      settled_year:null, account_year:null } };
+    showModal(`<div class="ui-modal"></div><div class="ui-modal-title ui-lvtitle">特休 · ${escH(c.name||'')}</div>
+      <div class="ui-modal-body ui-lvbody">
+      <div class="ui-note ui-note--warn"><b>這個帳戶的所屬年度尚未初始化</b>，所以不能結算。請確認「去年結轉」與「本年度新增」是屬於哪一個年度，明確選定後儲存；未確認不會寫入。年度一旦選定就不能更改，也不會由到職日自動推定。</div>
+      <div class="ui-field-row">
+        <div class="ui-field"><label class="ui-label">帳戶所屬年度</label><select class="ui-input" id="lv-init-year"><option value="">請選擇</option>${ys.map(y=>`<option value="${y}">${y} 年度</option>`).join('')}</select></div>
+      </div>
+      <div class="ui-field-row">
+        <div class="ui-field"><label class="ui-label">去年結轉（小時）</label><input class="ui-input" type="number" id="lv-carry" value="${c.al_carry_hours??''}" placeholder="0" step="0.5" min="0"></div>
+        <div class="ui-field"><label class="ui-label">本年度新增（小時）</label><input class="ui-input" type="number" id="lv-earned" value="${c.al_earned_hours??''}" placeholder="0" step="0.5" min="0"></div>
+      </div>
+      </div>
+      <div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">取消</button><button class="ui-btn ui-btn--primary" id="lv-save" onclick="saveLeave('${id}')">確認並儲存</button></div>`);
+    return;
+  }
+  if(v.mode!=='live'){
+    const sn=v.mode==='snapshot'?v.row:null;
+    let corrBlock='';
+    if(sn){   // 原始結算（上方）＋目前有效結果＋更正紀錄＋更正入口；讀不到更正紀錄就明說並不提供入口
+      let corrs=null; try{ corrs=((await dbGetAll('leave_settlement_corrections'))||[]).filter(x=>x.settlement_id===sn.id); }catch(e){ console.error('更正紀錄讀取失敗:',e); }
+      corrBlock=v.legacy?'':leaveCorrBlockHtml(c, sn, corrs, settled);
+    }
+    showModal(`<div class="ui-modal"></div><div class="ui-modal-title ui-lvtitle">特休 · ${escH(c.name||'')}</div>
+      <div class="ui-modal-sub">${curYear} 年度</div>
+      <div class="ui-modal-body ui-lvbody">
+      ${sn?`<div class="ui-note">這個年度已結算（唯讀）。以下是結算當時保存的數字，不隨之後的帳戶變動。</div>
+      <div class="ui-card">
+        <div class="ui-kv"><span>去年結轉</span><span class="ui-kv__v"><b>${v.carry}</b> 小時</span></div>
+        <div class="ui-kv"><span>本年度新增</span><span class="ui-kv__v"><b>${v.earned}</b> 小時</span></div>
+        <div class="ui-kv" style="color:var(--ui-danger);"><span style="color:inherit;">已使用（結算當時）</span><span class="ui-kv__v">−${v.used} 小時</span></div>
+        <div class="ui-kv ui-kv--total"><span>結算剩餘</span><span class="ui-kv__v">${v.remain==null?'—':v.remain+' 小時'}</span></div>
+        <div class="ui-kv ui-kv--minor"><span>結轉至下一年度</span><span class="ui-kv__v">${Number(sn.carryover_hours)||0} 小時</span></div>
+        <div class="ui-kv ui-kv--minor"><span>折薪</span><span class="ui-kv__v">${Number(sn.cashout_hours)||0} 小時${sn.cashout_amount==null?'':'（估算 $'+Number(sn.cashout_amount).toLocaleString()+'）'}</span></div>
+      </div>${v.legacy?'<div class="ui-help"><b>歷史資料</b>：這筆是結算功能升級前的舊紀錄，數字是當時保存的原值，沒有重新計算，也沒有「剩餘」欄位，也不能更正。</div>':''}${corrBlock}`
+      :`<div class="ui-empty" style="padding:24px 8px;"><div>${v.reason}</div>${v.open!=null?`<div class="ui-help" style="margin-top:8px;">帳戶目前所屬年度：${v.open} 年度。系統不拿現在的帳戶數字回推其他年度。</div>`:''}</div>`}
+      </div>
+      <div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">關閉</button></div>`);
+    return;
+  }
+  const a=v.acct;
+  window._leaveEditCtx={ id, op:leaveNewOp(), init:false, expect:{ carry:Number(c.al_carry_hours)||0, earned:Number(c.al_earned_hours)||0,
+    settled_year:(c.al_settled_year==null||c.al_settled_year==='')?null:Number(c.al_settled_year),
+    account_year:(c.al_account_year==null||c.al_account_year==='')?null:Number(c.al_account_year) } };
+  const needInit=(c.al_settled_year!=null && c.al_settled_year!=='' && !(Number(c.al_earned_hours)>0));
   showModal(`<div class="ui-modal"></div><div class="ui-modal-title ui-lvtitle">特休 · ${escH(c.name||'')}</div>
     <div class="ui-modal-sub">${curYear} 年度</div>
     <div class="ui-modal-body ui-lvbody">
@@ -55851,6 +56172,7 @@ async function openLeaveEdit(id){
       類型：<b>${rule.label}</b>　·　到職日：${c.hire_date||'—'}　·　年資：${sen?sen.years+' 年 '+(sen.days%365)+' 天':'—'}<br>
       依勞基法應給：<b style="color:var(--ui-brand);">${statDays!=null?statDays+' 天（≈ '+statHours+' 小時）':'—'}</b>　<span class="ui-help">（參考值）</span>
     </div>
+    ${needInit?`<div class="ui-note ui-note--warn"><b>${curYear} 年度的「本年度新增」尚待設定</b>（目前是 0，年度結算不會自動帶入）。請在下方依規定填入後儲存。</div>`:''}
     <div class="ui-card">
       <div class="ui-kv"><span>去年結轉</span><span class="ui-kv__v"><b>${a.carry}</b> 小時　<span class="ui-help">（剩 ${a.carryRemain}）</span></span></div>
       <div class="ui-kv"><span>本年度新增</span><span class="ui-kv__v"><b>${a.earned}</b> 小時　<span class="ui-help">（剩 ${a.earnedRemain}）</span></span></div>
@@ -55863,19 +56185,143 @@ async function openLeaveEdit(id){
       <div class="ui-field"><label class="ui-label">去年結轉（小時）</label><input class="ui-input" type="number" id="lv-carry" value="${c.al_carry_hours??''}" placeholder="0" step="0.5" min="0"></div>
       <div class="ui-field"><label class="ui-label">本年度新增（小時）</label><input class="ui-input" type="number" id="lv-earned" value="${c.al_earned_hours??(statHours??'')}" placeholder="${statHours??0}" step="0.5" min="0"></div>
     </div>
-    <div class="ui-help">＊「已使用」自動取自排班表的特休時數，不在此手動填寫。<br>＊「去年結轉」一般由年度結算自動寫入，亦可手動調整。</div>
+    <div class="ui-help">＊「已使用」自動取自排班表的特休時數，不在此手動填寫。<br>＊「去年結轉」一般由年度結算自動寫入；手動調整會留下稽核紀錄，且只能調整目前所屬年度。</div>
     </div>
-    <div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">取消</button><button class="ui-btn ui-btn--primary" onclick="saveLeave('${id}')">儲存</button></div>`);
+    <div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">取消</button><button class="ui-btn ui-btn--primary" id="lv-save" onclick="saveLeave('${id}')">儲存</button></div>`);
+}
+/* ── 誤結算更正視窗（只有符合條件的管理員會看到入口）：預覽 → 確認；數字以後端回傳為準 ── */
+async function openLeaveCorrect(sid){
+  if(!leaveCanViewAccount()){ showToast('只有管理員可以更正結算'); return; }
+  let row, c, corrs, settled, shifts;
+  try{
+    settled=await dbGetAll('leave_settlements'); row=(settled||[]).find(x=>x.id===sid);
+    corrs=((await dbGetAll('leave_settlement_corrections'))||[]).filter(x=>x.settlement_id===sid);
+    shifts=await dbGetAll('shifts'); c=row?await dbGet('coaches',row.emp_id):null;
+  }catch(e){ console.error('更正讀取失敗:',e); showToast('讀取失敗，為避免用過期的版本更正，已停止：'+(e&&e.message?e.message:e)); return; }
+  if(!row||!c){ showToast('找不到這筆結算'); return; }
+  const el=leaveCorrectEligible(c,row,settled); if(!el.ok){ showToast(el.why); return; }
+  const eff=leaveCorrEffective(row,corrs);
+  const rd=row.basis&&row.basis.resign_date; const resigned=!!(rd&&Number(String(rd).slice(0,4))===Number(row.year));
+  const er=Number(row.earned_remain)||0;
+  const dispFixed=er<=0?'none_needed':(resigned?'cash':null);
+  const carry=Number(c.al_carry_hours)||0;
+  const usedNext=(shifts||[]).filter(x=>x.emp_id===row.emp_id&&x.leave_type==='特休'&&String(x.date||'').slice(0,4)===String(Number(row.year)+1)).reduce((a,x)=>a+(Number(x.leave_hours)||0),0);
+  window._leaveCorrCtx={ sid, emp:row.emp_id, op:leaveNewOp(), busy:false, pendKey:leavePendKey('fn_leave_correct:'+sid), row, eff, dispFixed, usedNext, carry,
+    reducible:Math.max(carry-Math.min(usedNext,carry),0),
+    expect:{ seq:eff.seq, disposition:eff.disposition, hourly:eff.hourly, carry, earned:Number(c.al_earned_hours)||0,
+      settled_year:(c.al_settled_year==null||c.al_settled_year==='')?null:Number(c.al_settled_year), account_year:(c.al_account_year==null||c.al_account_year==='')?null:Number(c.al_account_year) } };
+  const dispUI=dispFixed?`<div class="ui-help">${dispFixed==='cash'?'離職年度一律折薪，處理方式不能改':'本年新增沒有剩餘，處理方式不能改'}：<b>${escH(leaveDispLabel(dispFixed))}</b></div>`
+    :`<div class="ui-field"><label class="ui-label">本年新增剩餘（${er} 小時）的處理方式</label>
+        <label style="display:block"><input type="radio" name="lc-disp" value="carry" ${eff.disposition==='carry'?'checked':''} onchange="leaveCorrectPreview()"> 結轉至 ${Number(row.year)+1} 年度</label>
+        <label style="display:block"><input type="radio" name="lc-disp" value="cash" ${eff.disposition==='cash'?'checked':''} onchange="leaveCorrectPreview()"> 折薪</label></div>`;
+  showModal(`<div class="ui-modal"></div><div class="ui-modal-title ui-lvtitle">更正結算 · ${escH(c.name||'')}</div>
+    <div class="ui-modal-sub">${Number(row.year)} 年度（最近一次結算）${eff.corrected?'・已更正 '+eff.seq+' 次':''}</div>
+    <div class="ui-modal-body ui-lvbody">
+      <div class="ui-note ui-note--warn">只能更正「本年新增剩餘的結轉／折薪選擇」與「折薪時薪」。原始結算與年度封存不會被改動，每次更正都會留下紀錄。<b>折薪差額不會自動計入薪資</b>，若已發放請自行處理。</div>
+      <div class="ui-card">
+        <div class="ui-kv"><span>目前有效：處理</span><span class="ui-kv__v">${escH(leaveDispLabel(eff.disposition))}</span></div>
+        <div class="ui-kv"><span>時薪</span><span class="ui-kv__v">$${eff.hourly}</span></div>
+        <div class="ui-kv"><span>折薪／結轉</span><span class="ui-kv__v">${eff.cashout_hours}h／${eff.carryover_hours}h</span></div>
+        <div class="ui-kv"><span>折薪金額（估算）</span><span class="ui-kv__v">$${Number(eff.amount).toLocaleString()}</span></div>
+      </div>
+      ${dispUI}
+      <div class="ui-field"><label class="ui-label">折薪時薪（元）</label><input class="ui-input" type="number" id="lc-hourly" value="${eff.hourly}" min="0" step="any" oninput="leaveCorrectPreview()"></div>
+      <div class="ui-field"><label class="ui-label">更正原因（必填）</label><textarea class="ui-input" id="lc-reason" rows="3" maxlength="500" placeholder="例如：當時誤選折薪，員工已確認要結轉"></textarea></div>
+      <div id="lc-pending"></div>
+      <div id="lc-preview"></div>
+    </div>
+    <div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">取消</button><button class="ui-btn ui-btn--primary" id="lc-confirm" onclick="confirmLeaveCorrect()">確認更正</button></div>`);
+  leaveCorrectPreview();
+  // 關閉視窗、重新開啟、頁面重載都不會遺失「結果不明」的請求：還原後鎖住輸入，必須先用原內容確認原請求的結果
+  { const ctx=window._leaveCorrCtx; const pend=leavePendRead(ctx.pendKey);
+    if(pend&&pend.name==='fn_leave_correct'){ ctx.unknown=pend; ['lc-hourly','lc-reason'].forEach(i=>{ const n=document.getElementById(i); if(n) n.disabled=true; });
+      const btn=document.getElementById('lc-confirm'); if(btn) btn.textContent=pend.conflict?'查核後放棄原請求':'確認上一次送出的結果';
+      const box=document.getElementById('lc-pending'); if(pend.conflict&&box){ box.innerHTML='<div class="ui-note ui-note--warn">'+escH(leaveConflictNotice())+'</div>'; return; }
+      if(box) box.innerHTML='<div class="ui-note ui-note--warn"><b>這筆結算有一次送出的更正結果還不明</b>（可能已寫入、也可能沒有）。請先按「確認上一次送出的結果」：會用<b>原內容與原操作碼</b>確認，不會重複更正；確認前不能修改或建立新的更正。</div>'; } }
+}
+function leaveCorrectPreview(){
+  const ctx=window._leaveCorrCtx; if(!ctx) return;
+  const box=document.getElementById('lc-preview'); if(!box) return;
+  const disp=ctx.dispFixed||((document.querySelector('input[name="lc-disp"]:checked')||{}).value)||null;
+  const hv=(document.getElementById('lc-hourly')||{}).value; const hourly=(hv===''||hv==null)?NaN:Number(hv);
+  if(!disp||!Number.isFinite(hourly)||hourly<0){ box.innerHTML='<div class="ui-help">請選擇處理方式並填入時薪，這裡會預覽更正前後的差額（預覽僅供參考，以送出後後端回傳為準）。</div>'; return; }
+  const b=ctx.eff, a=leaveCorrCalc(ctx.row,disp,hourly);
+  const d={ cash:a.cashout_hours-b.cashout_hours, fwd:a.carryover_hours-b.carryover_hours, amt:a.amount-b.amount };
+  if(disp===b.disposition&&hourly===b.hourly){ box.innerHTML='<div class="ui-help">處理方式與時薪都沒有變更。</div>'; return; }
+  const warn=(d.fwd<0&&-d.fwd>ctx.reducible)?`<div class="ui-note ui-note--warn">這些結轉可能已被 ${Number(ctx.row.year)+1} 年度的特休使用：目前可扣回約 ${ctx.reducible} 小時，需扣回 ${-d.fwd} 小時，送出後後端會拒絕。</div>`:'';
+  box.innerHTML=`<div class="ui-card"><div class="ui-kv"><span>折薪時數</span><span class="ui-kv__v">${b.cashout_hours} → ${a.cashout_hours}（${leaveSg(d.cash)}）</span></div>
+    <div class="ui-kv"><span>結轉時數</span><span class="ui-kv__v">${b.carryover_hours} → ${a.carryover_hours}（${leaveSg(d.fwd)}）</span></div>
+    <div class="ui-kv"><span>折薪金額（估算）</span><span class="ui-kv__v">$${Number(b.amount).toLocaleString()} → $${Number(a.amount).toLocaleString()}（${leaveSg(d.amt)}）</span></div>
+    <div class="ui-help">折薪差額不會自動計入薪資；帳戶結轉會隨結轉時數的差額同步調整。</div></div>${warn}`;
+}
+async function confirmLeaveCorrect(){
+  const ctx=window._leaveCorrCtx; if(!ctx){ showToast('狀態遺失，請重開'); return; }
+  if(ctx.busy) return;   // 連點只送一次
+  if(ctx.unknown&&ctx.unknown.conflict){ leaveConflictRecover(ctx,()=>{ closeModal(); setTimeout(()=>openLeaveCorrect(ctx.sid),150); }); return; }
+  let args;
+  if(ctx.unknown){      // 上一次送出的結果不明（含關閉視窗／重載後還原）：只能用「原內容＋原操作碼」確認，畫面上改的內容不採用，也不換新操作碼盲送
+    args=JSON.parse(ctx.unknown.json);
+  }else{
+    const disp=ctx.dispFixed||((document.querySelector('input[name="lc-disp"]:checked')||{}).value)||null;
+    const hv=(document.getElementById('lc-hourly')||{}).value; const hourly=(hv===''||hv==null)?NaN:Number(hv);
+    const reason=String((document.getElementById('lc-reason')||{}).value||'').trim();
+    if(!disp){ showToast('請選擇本年新增剩餘的處理方式'); return; }
+    if(!Number.isFinite(hourly)||hourly<0){ showToast('請填入有效的折薪時薪'); return; }
+    if(!reason){ showToast('請填寫更正原因（必填）'); return; }
+    if(disp===ctx.eff.disposition&&hourly===ctx.eff.hourly){ showToast('處理方式與時薪都沒有變更，不需要更正'); return; }
+    args={ p_op_id:ctx.op, p_settlement_id:ctx.sid, p_disposition:disp, p_hourly:hourly, p_reason:reason, p_expect:ctx.expect };
+  }
+  const btn=document.getElementById('lc-confirm'); ctx.busy=true; if(btn){ btn.disabled=true; btn.style.opacity='.5'; }
+  const R=await leaveSendOp(ctx,'fn_leave_correct',args);
+  if(R.ok){
+    const r=R.data; closeModal();
+    showToast(`更正完成${r&&r.replayed?'（先前已完成，未重複寫入）':''}：第 ${r.seq} 次；折薪 ${leaveSg(r.delta.cashout_hours)}h／結轉 ${leaveSg(r.delta.carryover_hours)}h／金額 ${leaveSg(r.delta.amount)}（折薪差額不會自動計入薪資）`);
+    setTimeout(()=>openLeaveEdit(ctx.emp),150); return;
+  }
+  const e=R.error; console.error('confirmLeaveCorrect 失敗:',e);
+  const reopen=()=>{ closeModal(); setTimeout(()=>openLeaveCorrect(ctx.sid),150); };   // 重新讀取最新有效結果與版本，並建立新的操作（新操作碼）
+  if(e&&e.code==='LEAVE.STALE'&&R.state!=='unresolved_rejected'){ showToast('結算或帳戶在開窗後已變動，已重新載入最新版本，請確認後再更正'); reopen(); return; }
+  if(R.state==='conflict'){ ctx.busy=false; leaveConflictLock(ctx); showToast(leaveConflictNotice()); return; }
+  if(R.state==='proven_absent'){ showToast('上一次送出的請求確定沒有寫入（'+leaveErrText(e)+'）。已重新載入最新有效結果與版本；要修改內容請確認後重新操作'); reopen(); return; }
+  ctx.busy=false; if(btn){ btn.disabled=false; btn.style.opacity='1'; }
+  if(R.state==='unknown'||R.state==='unresolved_rejected'){   // 結果不明：鎖住輸入，只允許「以原內容確認上一次結果」
+    ['lc-hourly','lc-reason'].forEach(i=>{ const n=document.getElementById(i); if(n) n.disabled=true; });
+    if(btn) btn.textContent='確認上一次送出的結果';
+    showToast(R.state==='unresolved_rejected'?'重送時被後端拒絕（'+leaveErrText(e)+'），但這不能證明上一次請求沒有寫入——上一次的結果仍無法確認。已保留原請求（操作碼 '+String(ctx.unknown&&JSON.parse(ctx.unknown.json).p_op_id||'').slice(0,12)+'…）；請排除原因（例如恢復權限、網路）後再按「確認上一次送出的結果」。在確認之前不能建立新的操作'+(R.persistOk===false?'。'+LEAVE_NOPERSIST_NOTE:''):'送出後沒有收到明確回應，結果不明。請按「確認上一次送出的結果」：會用相同的內容與操作碼確認，不會重複更正；此時不能修改內容'+(R.persistOk===false?'。'+LEAVE_NOPERSIST_NOTE:'')); return;
+  }
+  let extra=''; if(e&&e.code==='LEAVE.CORRECT_CARRY_USED'){ try{ const d=JSON.parse(e.details||'{}'); if(d.reducible!=null) extra='（可扣回 '+d.reducible+' 小時，需扣回 '+d.needed+' 小時）'; }catch(_){} }
+  showToast('更正失敗：'+leaveErrText(e)+extra);
 }
 async function saveLeave(id){
- try{
-  const c=await dbGet('coaches',id);
-  const carry=document.getElementById('lv-carry').value;
-  const earned=document.getElementById('lv-earned').value;
-  c.al_carry_hours=carry!==''?Number(carry):0;
-  c.al_earned_hours=earned!==''?Number(earned):0;
-  await dbPut('coaches',c); closeModal(); showToast('特休資料已儲存'); navTo('staff');
- }catch(e){ console.error('saveLeave 失敗:',e); showToast('儲存失敗：'+(e&&e.message?e.message:e)); }
+  const ctx=window._leaveEditCtx; if(!ctx||ctx.id!==id){ showToast('狀態遺失，請重開'); return; }
+  if(ctx.busy) return;
+  ctx.pendKey=leavePendKey('fn_leave_adjust:'+id);
+  if(!ctx.unknown){ const pend=leavePendRead(ctx.pendKey); if(pend){ ctx.unknown=pend; showToast('上一次送出的特休調整結果還不明，先用原內容與原操作碼確認；畫面上改的內容不會被採用'); } }
+  if(ctx.unknown&&ctx.unknown.conflict){ leaveConflictRecover(ctx,()=>{ closeModal(); setTimeout(()=>openLeaveEdit(id),150); }); return; }
+  let args;
+  if(ctx.unknown){ args=JSON.parse(ctx.unknown.json); }       // 結果不明：只能原樣重送，畫面上改的內容不採用
+  else{
+    let initYear=null;
+    if(ctx.init){
+      const yv=(document.getElementById('lv-init-year')||{}).value;
+      if(!yv){ showToast('請先選擇帳戶所屬年度（未確認不會儲存）'); return; }
+      initYear=Number(yv);
+    }
+    const carry=document.getElementById('lv-carry').value, earned=document.getElementById('lv-earned').value;
+    // 只調整 al_carry_hours／al_earned_hours 兩欄（資料庫函式精確更新＋期望版本檢查＋稽核）；不再整列回寫員工
+    args={ p_op_id:ctx.op, p_emp_id:id, p_carry:carry!==''?Number(carry):0, p_earned:earned!==''?Number(earned):0, p_expect:ctx.expect, p_init_year:initYear };
+  }
+  ctx.busy=true;
+  const R=await leaveSendOp(ctx,'fn_leave_adjust',args);
+  if(R.ok){ closeModal(); showToast('特休資料已儲存'); navTo('staff'); return; }
+  const e=R.error; console.error('saveLeave 失敗:',e);
+  const reopen=()=>{ closeModal(); setTimeout(()=>openLeaveEdit(id),150); };
+  if(R.state==='conflict'){ ctx.busy=false; leaveConflictLock(ctx); showToast(leaveConflictNotice()); return; }
+  if(R.state==='proven_absent'){ showToast('上一次送出的請求確定沒有寫入（'+leaveErrText(e)+'）。已重新載入最新結果；要修改內容請確認後重新操作'); reopen(); return; }
+  ctx.busy=false;
+  if(R.state==='unresolved_rejected'){ showToast('重送時被後端拒絕（'+leaveErrText(e)+'），但這不能證明上一次請求沒有寫入——上一次的結果仍無法確認。已保留原請求（操作碼 '+String(ctx.unknown&&JSON.parse(ctx.unknown.json).p_op_id||'').slice(0,12)+'…）；請排除原因（例如恢復權限、網路）後再按「確認上一次送出的結果」。在確認之前不能建立新的操作'+(R.persistOk===false?'。'+LEAVE_NOPERSIST_NOTE:'')); return; }
+  if(R.state==='unknown'){ showToast('送出後沒有收到明確回應，結果不明。請再按一次「儲存」：會用相同的內容與操作碼確認，不會重複寫入；此時畫面上改的內容不會被採用'+(R.persistOk===false?'。'+LEAVE_NOPERSIST_NOTE:'')); return; }
+  showToast('儲存失敗：'+leaveErrText(e));
 }
 
 /* ╔══════════════════════════════════════════════╗
@@ -59355,6 +59801,12 @@ async function ppSave(){
     d.bank_account = ba ? (bc+' '+ba) : null;
     delete d.bank_code; delete d.bank_account_no;
     delete d.al_available; delete d.al_used;      // 計算值，不入庫
+    // 特休帳戶欄位只能經 fn_leave_adjust 變更（資料庫守衛擋整列回寫）；這裡先抽出，存完其他欄位後再調整
+    window._ppLeave={ carry:Number(d.al_carry_hours)||0, earned:Number(d.al_earned_hours)||0,
+      prev:{ carry:Number(PP.rec&&PP.rec.al_carry_hours)||0, earned:Number(PP.rec&&PP.rec.al_earned_hours)||0,
+             settled_year:(PP.rec&&PP.rec.al_settled_year!=null&&PP.rec.al_settled_year!=='')?Number(PP.rec.al_settled_year):null,
+             account_year:(PP.rec&&PP.rec.al_account_year!=null&&PP.rec.al_account_year!=='')?Number(PP.rec.al_account_year):null } };
+    delete d.al_carry_hours; delete d.al_earned_hours; delete d.al_settled_year; delete d.al_account_year;
     if(d.fixed_off_days==null) d.fixed_off_days='';
   }
   delete d.tags2;
@@ -59370,7 +59822,15 @@ async function ppSave(){
       }
       throw e1;
     }
-    showToast('已儲存');
+    let _alMsg='';
+    if(PP.kind==='employee' && window._ppLeave){
+      const L=window._ppLeave; window._ppLeave=null;
+      if(L.carry!==L.prev.carry || L.earned!==L.prev.earned){
+        try{ await leaveRpc('fn_leave_adjust',{ p_op_id:leaveNewOp(), p_emp_id:PP.id, p_carry:L.carry, p_earned:L.earned, p_expect:L.prev }); }
+        catch(e){ _alMsg='　⚠ 特休調整未儲存：'+leaveErrText(e); }
+      }
+    }
+    showToast('已儲存'+_alMsg);
     PP.rec = await dbGet(table, PP.id);
     PP.editing=false; PP.draft=null;
     ppRenderBody();
@@ -70148,7 +70608,7 @@ PAGES.coach_calendar=async function(){
     renderPunchPanel();
     initCalDrag();
     initCalSwipe(document.querySelector('.cal-body'));
-    calFitVenueNoSoon();   // 窄卡右下角「跑1／跑2」放不下編號就退回「跑」
+    calFitVenueNoSoon();   // 窄卡右下角「跑1／跑2」空間不足時縮小標籤並保留人數
     return;
   }
 
