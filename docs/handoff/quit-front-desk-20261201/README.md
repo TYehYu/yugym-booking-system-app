@@ -8,4 +8,6 @@
 - 版本：261201.1358。
 - 驗證：`node tests/jobctdeskvisibilitytest.js` 60/60；`node tests/jobcttest.js` 183/183；`git diff --check` 通過。
 - 修正舊測試硬編碼的另一個專案路徑，改為讀取本專案 index.html，確保測到本次程式。
-- 狀態：本機修改與離線驗證完成，尚未 commit、push 或部署；未連資料庫。
+- 狀態：已提交 f3da5e2 並推送 master，正式版 261201.1358 已上線；未連資料庫。
+
+發布驗證：Pages run 46595730867 第一次因找不到成品失敗，第二次重試成功；正式 HTML 與受測精簡檔 SHA-256 完全一致：`270275cbf03d792fd749ffc4a1a07838f5f57888a778b346b74888336941db9f`。其他未提交設計與特休文件未納入發布。
