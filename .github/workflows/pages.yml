@@ -100,10 +100,26 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: _site
+      # 成品上傳完成後API可能尚未可見；每次重跑使用獨立名稱，避免同名成品衝突。
+      - name: 等待 Pages 成品可見
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -e
+          for i in $(seq 1 12); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name == env.ARTIFACT_NAME and .expired == false)] | length')
+            if [ "$n" = 1 ]; then exit 0; fi
+            sleep 5
+          done
+          echo "Pages 成品尚未唯一可見，停止部署"
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
         with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           # GitHub Pages 的發佈佇列在 2026-08-06 晚上很慢（預設 10 分鐘會逾時並「取消」
           # 這次部署，等於白跑）。拉長到 30 分鐘，慢歸慢至少會完成。
           timeout: 1800000
