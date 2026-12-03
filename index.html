@@ -16130,8 +16130,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261203.2233';
-const APP_VERSION_LABEL = 'v261203.2233';
+const APP_VERSION = '261203.2351';
+const APP_VERSION_LABEL = 'v261203.2351';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -79418,10 +79418,24 @@ PAGES.analytics=async function(){
 };
 
 // ── 今日營運：今天上了幾堂、簽到、營收、值班 ──
-async function anaToday(){
+async function anaToday(opts){
   const body=document.getElementById('ana-body'); if(!body) return;
   const today=ymd(TODAY);
-  const [bookings,purchases]=await Promise.all([dbGetAll('bookings').catch(()=>[]),dbGetAll('purchases').catch(()=>[])]);
+  let bookings,purchases;
+  if(opts&&opts.strict){
+    if(CUR_PAGE!=='finance' || _finTab!=='today') return;
+    /* 財務「今日收款」頁（2026-12-03 F1）：與上方 finToday 同一套失敗語意——
+       讀取失敗不冒充 0 堂／0 元；晚到結果比對 host 與頁籤。分析頁的呼叫不帶 strict，行為不變。 */
+    const _gen=window._anaTodayGen=(+window._anaTodayGen||0)+1;
+    const _rs=await Promise.allSettled([dbGetAll('bookings'),dbGetAll('purchases')]);
+    if(window._anaTodayGen!==_gen || document.getElementById('ana-body')!==body || CUR_PAGE!=='finance' || _finTab!=='today') return;
+    if(_rs.some(r=>r.status==='rejected')){
+      body.innerHTML=finReadFailHTML(FIN_FAIL_MSG,'finTodayRetry','ana-today-fail'); return;
+    }
+    [bookings,purchases]=_rs.map(r=>r.value);
+  }else{
+    [bookings,purchases]=await Promise.all([dbGetAll('bookings').catch(()=>[]),dbGetAll('purchases').catch(()=>[])]);
+  }
   const todayBk=bookings.filter(b=>b.date===today && b.status!=='cancelled');
   const done=todayBk.filter(b=>b.status==='completed'||b.status==='checked_in').length;
   const pt=todayBk.filter(b=>b.category==='私人教練'||b.category==='體驗').length;
@@ -79784,7 +79798,7 @@ PAGES.finance=async function(){
     finQuickLinks();                 // 待處理事項的入口
     window._finOnePage=false;
   }
-  else if(_finTab==='today'){ await finToday(); await anaToday(); }
+  else if(_finTab==='today'){ await finToday(); await anaToday({strict:true}); }
   else if(_finTab==='tickets'){
     /* 全店票券列表（原票券管理 → 會員票券）。子頁寫進 #tk-body，這裡先備好容器，
        並把巡檢按鈕放在列表上方，維護入口跟著資料走。 */
@@ -79878,26 +79892,76 @@ async function finProfitStrip(){
    2026-08-07 使用者回報：「櫃檯帳號點月報表會 lag、會跳讀取中」——
    櫃檯日常不會開到 purchases，所以進這一頁常常是第一次抓，只能乾等。
    改成先畫再說（與首頁、行事曆同一套）：手上有快取就立刻畫，背景校驗有變才重畫一次。 */
+/* ── 讀取失敗不冒充零（2026-12-03）──
+   原本 finToday／finMatrix 把讀取失敗轉成 []，再照常算出「0 元／0 筆」，畫面像是真的沒有資料。
+   現在：失敗就明講＋給重試；有完整舊快取但背景核對失敗，保留舊數字並標「尚未確認」。
+   ⚠ 只改這兩支的狀態呈現，不動計算、口徑、dbGetAll 或快取規則。 */
+function finReadFailHTML(msg, retryFn, id){
+  return `<div class="ui-note ui-note--warn"${id?` id="${id}"`:''} role="alert" style="display:flex;align-items:center;gap:var(--ui-sp-3);flex-wrap:wrap;margin-bottom:12px;">`
+    +`<span style="flex:1 1 220px;min-width:0;overflow-wrap:anywhere;">${msg}</span>`
+    +`<button type="button" class="btn btn-ghost btn-sm" style="min-height:var(--ui-h,44px);min-width:var(--ui-h,44px);" onclick="${retryFn}(this)">重試</button></div>`;
+}
+const FIN_FAIL_MSG='資料讀取失敗，暫時無法顯示完整數字。';
+const FIN_STALE_MSG='目前為快取資料，最新狀態尚未確認。';
+function finTodayRetry(btn){
+  const finHost=document.getElementById('fin-body'),anaHost=document.getElementById('ana-body');
+  if(window._finTodayRetrying || CUR_PAGE!=='finance' || _finTab!=='today' || !finHost) return;
+  window._finTodayRetrying=true;
+  if(btn){ btn.disabled=true; btn.textContent='重試中…'; }
+  /* 兩區同輪重試；第一段等待期間切頁／換host，不能接著改寫另一頁的摘要。 */
+  Promise.resolve((async()=>{
+    await finToday();
+    if(CUR_PAGE==='finance' && _finTab==='today' && document.getElementById('fin-body')===finHost
+       && anaHost && document.getElementById('ana-body')===anaHost) await anaToday({strict:true});
+  })()).finally(()=>{ window._finTodayRetrying=false; });
+}
+function fmRetry(btn){
+  if(window._fmRetrying||window._fmRevalidating) return;
+  window._fmRetrying=true;
+  if(btn){ btn.disabled=true; btn.textContent='重試中…'; }
+  Promise.resolve(finMatrix()).finally(()=>{ window._fmRetrying=false; });
+}
 const FM_TABLES=['bookings','purchases','member_tickets','ticket_types','coaches','members'];
+/* 背景核對綁「開始時的畫面（host）＋讀取世代」（2026-12-03 F2）——
+   舊的失敗／成功結果只能更新自己那個畫面；同月離開再回來的新畫面不會被舊任務插入警示。
+   已有一輪在跑時，把「目前畫面」排成下一輪（只留最新一筆），不拿舊請求當新頁結果。 */
 async function _fmRevalidate(ym){
-  if(window._fmRevalidating) return;
+  const host=document.getElementById('fin-body'), gen=window._fmGen;
+  if(window._fmRevalidating){ window._fmRevalQueue={ym,host,gen}; return; }
   window._fmRevalidating=true;
-  try{
-    const before=FM_TABLES.map(t=>{ const p=dbPeek(t,86400000); return p?p.data.length:0; }).join(',');
-    await Promise.all(FM_TABLES.map(t=>dbGetAll(t).catch(()=>null)));
-    const after=FM_TABLES.map(t=>{ const p=dbPeek(t,86400000); return p?p.data.length:0; }).join(',');
-    // 內容沒變就不打擾；換月份或離開這一頁也不要硬重畫
-    if(before===after) return;
-    if(CUR_PAGE!=='fin_matrix' && !(CUR_PAGE==='finance' && _finTab==='matrix')) return;
-    if((window._finMonth||ymd(TODAY).slice(0,7))!==ym) return;
-    if(document.getElementById('modal-bg')) return;
-    await finMatrix();
-  }catch(_){}
-  finally{ window._fmRevalidating=false; }
+  try{ await _fmRevalidateRun(ym,host,gen); }
+  catch(_){}
+  finally{
+    window._fmRevalidating=false;
+    const q=window._fmRevalQueue; window._fmRevalQueue=null;
+    if(q && q.host && document.getElementById('fin-body')===q.host && window._fmGen===q.gen) _fmRevalidate(q.ym);
+  }
+}
+async function _fmRevalidateRun(ym,host,gen){
+  const _valid=()=> !!host && document.getElementById('fin-body')===host && window._fmGen===gen
+    && (CUR_PAGE==='fin_matrix' || (CUR_PAGE==='finance' && _finTab==='matrix'))
+    && (window._finMonth||ymd(TODAY).slice(0,7))===ym;
+  const before=FM_TABLES.map(t=>{ const p=dbPeek(t,86400000); return p?p.data.length:0; }).join(',');
+  const _rs=await Promise.allSettled(FM_TABLES.map(t=>dbGetAll(t)));
+  const _failed=_rs.some(r=>r.status==='rejected');
+  if(!_valid()) return;                       // 畫面已換（host／世代／月份／頁面）：結果作廢
+  const _old=host.querySelector&&host.querySelector('#fm-unconf');
+  if(_failed){
+    /* 背景核對失敗：不重繪、不覆寫舊數字，只在原畫面頂端標「尚未確認」（同一個畫面只插一則） */
+    if(!_old) host.insertAdjacentHTML('afterbegin', finReadFailHTML(FIN_STALE_MSG,'fmRetry','fm-unconf'));
+    return;
+  }
+  if(_old) _old.remove();                     // 核對成功：清掉先前的「尚未確認」
+  const after=FM_TABLES.map(t=>{ const p=dbPeek(t,86400000); return p?p.data.length:0; }).join(',');
+  // 內容沒變就不打擾；換月份或離開這一頁也不要硬重畫
+  if(before===after) return;
+  if(document.getElementById('modal-bg')) return;
+  await finMatrix();
 }
 async function finMatrix(){
   const body=document.getElementById('fin-body'); if(!body) return;
   const ym=(window._finMonth||ymd(TODAY).slice(0,7));
+  const _gen=window._fmGen=(+window._fmGen||0)+1;   // 讀取世代：晚到結果比對用
   let bks,purs,tks,types,coaches,mems;
   const _pk=FM_TABLES.map(t=>dbPeek(t));
   if(_pk.every(Boolean)){
@@ -79905,10 +79969,18 @@ async function finMatrix(){
     if(_pk.some(p=>p.stale)) _fmRevalidate(ym);
   }else{
     body.innerHTML='<div class="card" style="padding:16px;color:var(--t3);font-size:12.5px;">整理中…</div>';
-    [bks,purs,tks,types,coaches,mems]=await Promise.all([
-      dbGetAll('bookings').catch(()=>[]), dbGetAll('purchases').catch(()=>[]),
-      dbGetAll('member_tickets').catch(()=>[]), dbGetAll('ticket_types').catch(()=>[]),
-      dbGetAll('coaches').catch(()=>[]), dbGetAll('members').catch(()=>[])]);
+    const _rs=await Promise.allSettled([
+      dbGetAll('bookings'), dbGetAll('purchases'),
+      dbGetAll('member_tickets'), dbGetAll('ticket_types'),
+      dbGetAll('coaches'), dbGetAll('members')]);
+    /* 晚到結果：畫面已換成別的 host／月份／頁面就丟掉，不覆蓋新畫面 */
+    if(window._fmGen!==_gen || document.getElementById('fin-body')!==body
+       || (window._finMonth||ymd(TODAY).slice(0,7))!==ym
+       || !(CUR_PAGE==='fin_matrix' || (CUR_PAGE==='finance' && _finTab==='matrix'))) return;
+    if(_rs.some(r=>r.status==='rejected')){
+      body.innerHTML=finReadFailHTML(FIN_FAIL_MSG,'fmRetry','fm-fail'); return;
+    }
+    [bks,purs,tks,types,coaches,mems]=_rs.map(r=>r.value);
   }
   const memName=memNameMap(mems);
   const typeMap=Object.fromEntries((types||[]).map(t=>[t.id,t]));
@@ -80199,7 +80271,13 @@ function finQuickLinks(){
 async function finToday(){
   const body=document.getElementById('fin-body'); if(!body) return;
   const today=ymd(TODAY);
-  const [purchases,members]=await Promise.all([dbGetAll('purchases').catch(()=>[]),dbGetAll('members').catch(()=>[])]);
+  const _gen=window._finTodayGen=(+window._finTodayGen||0)+1;   // 讀取世代：晚到結果比對用
+  const _rs=await Promise.allSettled([dbGetAll('purchases'),dbGetAll('members')]);
+  if(window._finTodayGen!==_gen || document.getElementById('fin-body')!==body || CUR_PAGE!=='finance' || _finTab!=='today') return;
+  if(_rs.some(r=>r.status==='rejected')){
+    body.innerHTML=finReadFailHTML(FIN_FAIL_MSG,'finTodayRetry','fin-today-fail'); return;
+  }
+  const [purchases,members]=_rs.map(r=>r.value);
   const memMap=memNameMap(members);
   const todayPur=(purchases||[]).filter(p=>(p.created_at||'').slice(0,10)===today)
     .sort((a,b)=>(b.created_at||'').localeCompare(a.created_at||''));
