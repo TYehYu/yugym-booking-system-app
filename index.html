@@ -15788,7 +15788,16 @@ body.ink .tcard-row .tcard-co:not(.tcard-leavetag){display:none;}
 .ui-salbody input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
 .ui-salbody .ui-card,.ui-salbody .ui-note{min-width:0}
 .ui-salbody .ui-card .ui-card{background:var(--ui-bg-2)}
+.ui-leave-choice-balances{display:grid;grid-template-columns:1fr 1fr;gap:var(--ui-sp-3);margin:var(--ui-sp-4) 0}
+.ui-leave-choice-balances>.ui-card{min-width:0}
+.ui-leave-choice-value{font-size:var(--ui-fs-7);font-weight:800;color:var(--ui-brand-strong);font-variant-numeric:tabular-nums}
+#leave-choice-v4 .ui-kv,#leave-choice-v4 .ui-field-row{flex-wrap:wrap}
+#leave-choice-v4 .ui-note{overflow-wrap:anywhere}
+@media(max-width:720px){.ui-leave-choice-balances{grid-template-columns:1fr}#leave-choice-v4 .ui-btn{min-height:44px}}
 /*UI-SPEC:END*/
+
+/* 帳本操作：重要金額大字、增加綠色／減少紅色，保留文字意義。 */
+.ui-lf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.ui-lf-number{font-size:32px;font-weight:800;line-height:1.3;overflow-wrap:anywhere}.ui-lf-actions{display:flex;flex-wrap:wrap;gap:12px}.ui-lf-grid .ui-input{width:100%}@media(max-width:520px){.ui-lf-grid{grid-template-columns:1fr}.ui-lf-number{font-size:28px}.ui-lf-actions .ui-btn{width:100%}}
 </style>
 </head>
 <body>
@@ -15983,6 +15992,11 @@ body.ink .tcard-row .tcard-co:not(.tcard-leavetag){display:none;}
             <div class="tb-acct-scroll">
               <button class="tb-acct-item" id="acct-notif" style="display:none;"><span class="ai-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg></span>通知設定<span class="acct-dot" id="acct-notif-dot" style="display:none;"></span></button>
               <button class="tb-acct-item" id="acct-salary" onclick="openSalarySheet()" style="display:none;"><span class="ai-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 9h10M7 13h6M7 16.5h4"/></svg></span>薪資單</button>
+              <button class="tb-acct-item" id="acct-leave-review" onclick="closeAcctMenu();navTo('admin_leave_review')" style="display:none;">月度特休核對</button>
+              <button class="tb-acct-item" id="acct-leave-ledger" onclick="closeAcctMenu();leaveLedgerOpen(SESSION.id)" style="display:none;">我的特休來源帳本</button>
+              <button class="tb-acct-item" id="acct-leave-finance-owner" onclick="closeAcctMenu();leaveFinanceOpen()" style="display:none;">特休帳本（限老闆）</button>
+              <button class="tb-acct-item" id="acct-leave-finance" onclick="closeAcctMenu();navTo('staff_leave_finance_notes')" style="display:none;">特休結算通知</button>
+              <button class="tb-acct-item" id="acct-leave-choice" onclick="closeAcctMenu();navTo('staff_leave_choices')" style="display:none;">我的特休・通知與待辦</button>
               <button class="tb-acct-item" id="acct-profile" onclick="closeAcctMenu();openProfileByRole()" style="display:none;"><span class="ai-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5.5 20c0-3.3 2.9-5.5 6.5-5.5s6.5 2.2 6.5 5.5"/></svg></span>個人資料</button>
               <button class="tb-acct-item" id="acct-punchfix" onclick="closeAcctMenu();openPunchRequest()" style="display:none;"><span class="ai-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>申請補打卡<span class="acct-dot" id="acct-punchfix-dot" style="display:none;"></span></button>
               <button class="tb-acct-item" id="acct-punchmanage" onclick="closeAcctMenu();openPunchManage()" style="display:none;">補打卡代登／審核</button>
@@ -16086,8 +16100,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261201.1358';
-const APP_VERSION_LABEL = 'v261201.1358';
+const APP_VERSION = '261203.1125';
+const APP_VERSION_LABEL = 'v261203.1125';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -16096,6 +16110,8 @@ if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONF
 window.FEATURE_FLAGS = Object.assign({
   createBookingRpc: true,   // 建立預約改走資料庫 RPC fn_create_booking（單人：私教/友善/自主）
   cancelBookingRpc: true,   // 取消改走 fn_cancel_booking（僅單人、有 ticket_id、自動政策；其餘走舊邏輯）
+  leaveFinanceV5: true,   // 帳本／核對／金融通知：後端納管與權限守門
+  leaveChoiceV4: true,    // 年度選擇與通知：送出鎖定、老闆退回、已讀與同意分離
   checkinBookingRpc: true,  // 簽到改走 fn_checkin_booking（後端發點；保留前端 30 分鐘時間限制）
 }, window.FEATURE_FLAGS||{});
 
@@ -32788,6 +32804,16 @@ function syncAcctMenuItems(){
   try{ renderFortuneInline(); }catch(_){}
   const punchManage=document.getElementById('acct-punchmanage');
   if(punchManage) punchManage.style.display=canManagePunch()?'':'none';
+  const reviewBtn=document.getElementById('acct-leave-review');
+  if(reviewBtn)reviewBtn.style.display=(role==='admin'&&typeof leaveFinanceEnabled==='function'&&leaveFinanceEnabled())?'':'none';
+  const ledgerBtn=document.getElementById('acct-leave-ledger');
+  if(ledgerBtn)ledgerBtn.style.display=(['admin','coach','front_desk'].includes(role)&&typeof leaveFinanceEnabled==='function'&&leaveFinanceEnabled())?'':'none';
+  const financeOwnerBtn=document.getElementById('acct-leave-finance-owner');
+  if(financeOwnerBtn) financeOwnerBtn.style.display=(role==='admin'&&typeof leaveFinanceEnabled==='function'&&leaveFinanceEnabled())?'':'none';
+  const financeBtn=document.getElementById('acct-leave-finance');
+  if(financeBtn) financeBtn.style.display=(['admin','coach','front_desk'].includes(role)&&typeof leaveFinanceEnabled==='function'&&leaveFinanceEnabled())?'':'none';
+  const leaveChoiceBtn=document.getElementById('acct-leave-choice');
+  if(leaveChoiceBtn) leaveChoiceBtn.style.display = (['admin','coach','front_desk'].includes(role)&&typeof leaveChoiceEnabled==='function'&&leaveChoiceEnabled())?'':'none';
   const sal=document.getElementById('acct-salary');
   const notif=document.getElementById('acct-notif');
   if(sal) sal.style.display = (role==='coach')?'':'none';
@@ -50157,9 +50183,10 @@ async function openCoachProfile(){
   let c=null; try{ c=await dbGet('coaches',SESSION.id); }catch(_){}
   if(!c){ showToast('找不到個人資料'); return; }
   const esc=s=>(s||'').replace(/"/g,'&quot;');
-  // 特休帳（本年度）
+  // 新制只讀來源帳本，不以排班當已休或自行除以8換算天數。
   let leaveHtml='';
-  try{
+  if(leaveFinanceEnabled()){leaveHtml=leaveLedgerHtml(await leaveLedgerRead(String(c.id)),String(c.id));}
+  else try{
     const shifts=await dbGetAll('shifts');
     const yr=new Date(TODAY).getFullYear();
     const al=annualLeaveAccount(c, shifts, yr);
@@ -53203,7 +53230,7 @@ function openShiftEdit(empId,dateStr){
   const _alEmp=(window._shiftsStaffCache||[]).find(c=>String(c.id)===String(empId))||null;
   const _alYear=String(dateStr||'').slice(0,4);
   const _alSelf=(cur && cur.leave_type==='特休') ? (Number(cur.leave_hours)||0) : 0;
-  const _alAcc=_alEmp ? annualLeaveAccount(_alEmp, shifts, _alYear) : null;
+  const _alAcc=(!leaveFinanceEnabled()&&_alEmp) ? annualLeaveAccount(_alEmp, shifts, _alYear) : null;
   const _alLeft=_alAcc ? Math.max(0, _alAcc.remain + _alSelf) : null;
   const _alNone=(_alAcc!=null && _alLeft<=0 && _alSelf<=0);
   showModal(`<div class="modal-title">${_isSub?'支援班 · ':'排班 · '}${dateStr}</div>
@@ -53258,7 +53285,7 @@ function openShiftEdit(empId,dateStr){
           <select id="sh-leave" onchange="shiftCalcPreview()">
             <option value="">無</option>
             <option value="特休"${cur.leave_type==='特休'?' selected':''}${_alNone?' disabled':''}>特休（不扣薪${
-              _alAcc!=null?`・剩 ${fmtHours(_alLeft)} 小時`:''}）</option>
+              leaveFinanceEnabled()?'・來源帳本核對，可能待分配':(_alAcc!=null?`・剩 ${fmtHours(_alLeft)} 小時`:'')}）</option>
             <option value="病假"${cur.leave_type==='病假'?' selected':''}>病假（半薪）</option>
             ${/* 生理假（2026-10-19 使用者）：性平法第 14 條工資減半，費率與病假相同。
                  分開一個選項不是為了算錢，是為了「全年未逾三日不併入病假」查得出來。 */''}
@@ -53345,7 +53372,7 @@ async function saveShift(){
        排前面的話，選了特休但時數留空會先通過（0 小時），
        然後被自動補成 6 小時，整個防呆形同虛設。
      ⚠ 訊息要寫出剩幾小時，不然櫃檯只知道被擋、不知道還剩多少可以填。 */
-  if(leave_type==='特休'){
+  if(leave_type==='特休'&&!leaveFinanceEnabled()){
     const _e2=(window._shiftsStaffCache||[]).find(c=>String(c.id)===String(empId))||null;
     if(_e2){
       const _self2=(cur0 && cur0.leave_type==='特休') ? (Number(cur0.leave_hours)||0) : 0;
@@ -53956,6 +53983,7 @@ async function renderPayrollSummary(){
       ${isCur?`<div class="ops-date-today">本月</div>`:`<button class="ops-date-back" onclick="payrollThisMonth()">回本月</button>`}</div>
     <button class="btn btn-ghost btn-sm" onclick="payrollShiftMonth(1)">下個月 ›</button>
   </div>
+  ${leaveFinanceEnabled()?`<div class="ui-note"><strong>薪資試算不會自動確認已休。</strong><button class="ui-btn" onclick="navTo('admin_leave_review')">月度特休核對</button></div>`:''}
   <div class="card">
     <div class="card-title">月結明細 <span style="font-size:12px;color:var(--t3);font-weight:400;">共 ${rows.length} 位</span></div>
     <div style="font-size:11.5px;color:var(--t3);margin-bottom:12px;line-height:1.7;">教練課收入＝課費與底薪取高者（保障底薪）。點員工列可展開計算明細。</div>
@@ -54794,6 +54822,7 @@ function staffPersonCell(e,month){
 }
 /* 名單每列的特休剩餘（算法同特休頁：annualLeaveAccount；不適用特休的身分不顯示） */
 function staffHubLeaveTx(e){
+  if(leaveFinanceEnabled()) return '　·　特休來源帳本待核對';
   try{
     const rule=EMP_RULES[normEmp(e.employment_type||e.pay_type)]||{};
     if(rule.leaveApplicable===false) return '';
@@ -54837,6 +54866,7 @@ async function staffHubOpenSalary(id){
   closeModal();await openSalarySheet(id,stMonthCur());
 }
 async function staffHubProfile(id,tab){
+  const _profileOwner=leaveOwner();
   if(!SESSION||SESSION.role!=='admin')return;
   const e=STAFF_HUB.rows.find(e=>String(e.id)===String(id));if(!e)return;
   tab=['employment','attendance','salary','insurance'].includes(tab)?tab:'employment';
@@ -54847,7 +54877,8 @@ async function staffHubProfile(id,tab){
   if(tab==='attendance'){
     /* 特休併進這裡（2026-11-25）：原本是員工管理的獨立「特休」頁籤。帳戶算法不變（annualLeaveAccount），編輯走原本的 openLeaveEdit。 */
     let leave=field('特休','—');
-    try{
+    if(leaveFinanceEnabled()){leave=leaveLedgerHtml(await leaveLedgerRead(String(e.id)),String(e.id));}
+    else try{
       const rule=EMP_RULES[normEmp(e.employment_type||e.pay_type)]||{};
       if(rule.leaveApplicable===false) leave=field('特休','不適用');
       else{
@@ -54862,6 +54893,7 @@ async function staffHubProfile(id,tab){
   }
   if(tab==='salary')content=`<div class="sh-callout">${staffHubRuleProblem(e,stMonthCur())?'此月份薪資條件待補，暫不提供試算。':'查看 '+escH(stMonthCur())+' 的薪資試算，尚未月結或發布。'}</div><button class="btn btn-green" onclick="staffHubOpenSalary(${attr})">核對本月薪資</button>`;
   if(tab==='insurance')content=field('投保級距',e.insured_grade)+field('勞保狀態',{enrolled:'投保中',withdrawn:'已退保'}[e.labor_insurance_status]||'未設定')+field('健保狀態',{enrolled:'投保中',withdrawn:'已退保'}[e.health_insurance_status]||'未設定');
+  if(leaveFinanceEnabled()&&_profileOwner!==leaveOwner())return;
   showModal(`<div class="ui-modal"></div><section class="staff-v2 sh-profile"><div class="sh-profile-head">${staffHubIcon('people')}<div><h2>${escH(e.name||'員工檔案')}</h2><p>${escH(staffHubJob(e))} · ${escH(staffHubType(e))}</p></div></div><div class="ui-tabs sh-profile-tabs" role="tablist" aria-label="員工檔案">${tabs.map(([k,l])=>`<button class="ui-tab" role="tab" aria-selected="${tab===k}" onclick="staffHubProfile(${attr},'${k}')">${l}</button>`).join('')}</div><div class="sh-profile-body">${content}</div><div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">關閉</button><button class="ui-btn ui-btn--primary" onclick="closeModal();openPersonProfile('employee',${attr})">完整資料與編輯</button></div></section>`);
 }
 
@@ -55691,6 +55723,7 @@ function leaveSettleEligible(c, year){
 function leaveCanViewAccount(){ return !!(typeof SESSION!=='undefined' && SESSION && SESSION.role==='admin'); }
 const LEAVE_AL_COLS=['al_carry_hours','al_earned_hours','al_settled_year','al_account_year'];
 function leaveAccountView(c, shifts, year, settledRows){
+  if(leaveFinanceEnabled())return {mode:'none',hidden:true,reason:'請至來源帳本核對預留與已確認使用'};
   const _admin=leaveCanViewAccount();
   if(!c || LEAVE_AL_COLS.some(k=>!(k in c))) return { mode:'none', hidden:true, missing:true, restricted:!_admin,
     reason:_admin?'無法取得特休帳戶資料（欄位未提供），不顯示結算狀態':'僅管理員可查看特休帳戶與結算狀態' };
@@ -55847,7 +55880,12 @@ async function leaveSendOp(ctx, name, args){
   const note={ persistOk };
   try{ const r=await leaveRpc(name,useArgs); leaveUnknownSet(ctx,null); return Object.assign({ ok:true, data:r, hadUnknown:!!saved },note); }
   catch(e){
-    const kind=leaveErrKind(e);
+    let kind=leaveErrKind(e);
+    // 新RPC的驗證順序不同，只有呼叫端明列的「重放檢查之後」錯誤可證明原操作不存在。
+    if(Array.isArray(ctx.provesAbsent)){
+      if(e&&e.pgcode==='P0001'&&ctx.provesAbsent.includes(e.code)) kind='absent';
+      else if(kind==='absent') kind='rejected';
+    }
     if(kind==='conflict'){ leaveUnknownSet(ctx,{ name, json, conflict:true }); return Object.assign({ ok:false, error:e, state:'conflict', hadUnknown:!!saved },note); }   // 專屬流程：保留原請求，不換碼不盲送
     if(!saved){   // 首次請求
       if(kind==='absent'||kind==='rejected'){ leaveUnknownSet(ctx,null); ctx.op=leaveNewOp(); return Object.assign({ ok:false, error:e, state:'rolledback', hadUnknown:false },note); }   // 函式自己拒絕＝整筆回滾，確定沒寫入
@@ -55871,6 +55909,7 @@ function leaveConflictRecover(ctx,reopen){
 }
 async function renderStaffLeave(){
   const list=await _hrStaffList();
+  if(leaveFinanceEnabled())return leaveLedgerStaffList(list,window._leaveYear||TODAY.getFullYear());
   let shifts, settled;
   try{ shifts=await dbGetAll('shifts'); settled=await dbGetAll('leave_settlements'); }
   catch(e){
@@ -55935,6 +55974,7 @@ function leaveCashoutHourly(emp){
   return h;
 }
 async function openLeaveSettlement(){
+  if(leaveFinanceEnabled()) return leaveFinanceOpen();
   if(!leaveCanViewAccount()){ showToast('只有管理員可以查看與操作特休結算'); return; }
   const curYear=(window._leaveYear||TODAY.getFullYear());
   let list, shifts, settled;
@@ -55993,6 +56033,7 @@ async function openLeaveSettlement(){
 }
 // 個別員工結算視窗
 async function openLeaveSettleOne(id, year){
+  if(leaveFinanceEnabled()) return leaveFinanceOpen(id,'settle','',year);
   if(!leaveCanViewAccount()){ showToast('只有管理員可以查看與操作特休結算'); return; }
   let c, shifts;
   try{ c=await dbGet('coaches',id); shifts=await dbGetAll('shifts'); }
@@ -56110,6 +56151,7 @@ async function confirmLeaveSettle(){
   showToast('結算失敗：'+leaveErrText(e));
 }
 async function openLeaveEdit(id){
+  if(leaveFinanceEnabled()) return leaveFinanceOpen(id,'adjust');
   if(!leaveCanViewAccount()){ showToast('只有管理員可以查看與調整特休明細'); return; }
   let c, shifts, settled;
   try{ c=await dbGet('coaches',id); shifts=await dbGetAll('shifts'); settled=await dbGetAll('leave_settlements'); }
@@ -56202,6 +56244,7 @@ async function openLeaveEdit(id){
 }
 /* ── 誤結算更正視窗（只有符合條件的管理員會看到入口）：預覽 → 確認；數字以後端回傳為準 ── */
 async function openLeaveCorrect(sid){
+  if(leaveFinanceEnabled()) return leaveFinanceOpen('','correct',sid);
   if(!leaveCanViewAccount()){ showToast('只有管理員可以更正結算'); return; }
   let row, c, corrs, settled, shifts;
   try{
@@ -56904,15 +56947,17 @@ function ppOffDaysPicker(v){
   ).join('')}</div>`;
 }
 // 特休「已使用」：由排班表的特休時數自動累計（沿用 annualLeaveAccount 的規則）
-function ppAlUsed(){ return Math.round((PP.ctx.alUsed||0)*10)/10; }
+function ppAlUsed(){ if(leaveFinanceEnabled())return null;return Math.round((PP.ctx.alUsed||0)*10)/10; }
 // 特休：目前可用 = 去年結轉 + 今年新增 − 已使用（自動累計）
 function ppAlAvailable(r){
+  if(leaveFinanceEnabled())return null;
   const n=x=>Number((r&&r[x])||0);
   const v = n('al_carry_hours') + n('al_earned_hours') - ppAlUsed();
   return Math.round(Math.max(v,0)*10)/10;
 }
 // 編輯特休時即時更新「目前可用」
 function ppAlRecalc(){
+  if(leaveFinanceEnabled())return;
   const g=id=>{const el=document.getElementById('pp-'+id);return Number((el&&el.value)||0);};
   const v = Math.max(g('al_carry_hours') + g('al_earned_hours') - ppAlUsed(), 0);
   const box=document.getElementById('pp-al-available');
@@ -57059,6 +57104,7 @@ function ppHeaderHtml(){
      ⚠ 合作教練依規定不適用特休（EMP_RULES[et].leaveApplicable===false，與特休管理頁同一句），
        那種身份寫「不適用」而不是 0 —— 0 會被讀成「休完了」。 */
   const empAl = !isM ? (()=>{
+    if(leaveFinanceEnabled())return _eBox('特休來源','<span class="ppf-none">帳本待核對</span>',"leaveLedgerOpen(PP.id)");
     const _et=normEmp(r.employment_type||r.pay_type);
     const _rule=EMP_RULES[_et]||{};
     if(_rule.leaveApplicable===false)
@@ -57261,6 +57307,7 @@ function ppGoTab(k){ ppCollect(); PP.tab=k; ppRenderBody(); }
 
 // ══════ 欄位渲染 ══════
 function ppFieldView(f){
+  if(leaveFinanceEnabled()&&PP.kind==='employee'&&/^al_/.test(f.id))return '';
   const r=PP.editing?PP.draft:PP.rec;
   let v = f.view ? f.view(r,PP.ctx) : (r[f.id]==null?'':String(r[f.id]));
   if(f.type==='checkbox') v = r[f.id]?'是':'否';
@@ -57621,6 +57668,7 @@ async function ppSecSave(){
 }
 function ppSecCancel(){ PP.editing=false; PP.draft=null; closeModal(); }
 function ppFieldEdit(f){
+  if(leaveFinanceEnabled()&&PP.kind==='employee'&&/^al_/.test(f.id))return '<div class="ui-note">請至來源帳本查看；調整限老闆，員工選擇另走本人確認單。</div>';
   const d=PP.draft, id='pp-'+f.id;
   const hint=f.hint?`<span class="pp-hint">${f.hint}</span>`:'';
   if(f.custom==='shiftRadio'){
@@ -57690,6 +57738,7 @@ function ppEmpSwitchOn(r,key){
   return r.status!=='inactive';
 }
 function ppCardHtml(sec){
+  if(leaveFinanceEnabled()&&PP.kind==='employee'&&sec.fields.some(f=>['al_carry_hours','al_earned_hours','al_used','al_available','al_settlement'].includes(f.id)))return leaveLedgerProfileHtml();
   /* 〔已移除〕sec.link 那一支（2026-10-03）——它只服務「薪資規則 ›」那張跳轉卡，
      而那張卡會讓兩個視窗疊在一起（理由寫在 schema 的原處）。 */
   /* 跨兩欄的欄位（2026-10-03）：地址是一整行字、固定休與預設班別是一整排格子，
@@ -59211,6 +59260,7 @@ function ppCalDraw(){
 }
 function ppCalToggleLeave(){ if(!_ppCal) return; _ppCal.al=!_ppCal.al; ppCalDraw(); }
 function ppCalLeaveBar(){
+  if(leaveFinanceEnabled())return '<div class="ui-note">特休依來源帳本記錄預留與已確認使用，不以本行事曆加總當剩餘。請開來源明細核對期間。</div>';
   const r=(PP&&PP.rec&&PP.rec.id===_ppCal.id)?PP.rec:null;
   if(!r) return '';   // 從別的地方開的（沒有載入這個人的特休帳）就不顯示，免得寫出別人的數字
   const n=k=>Number(r[k])||0;
@@ -59719,6 +59769,7 @@ function ppCollect(){
   const secs = PP.kind==='employee' ? ppEmpEditSecs() : (PP_SCHEMA[PP.kind]||{})[PP.tab];
   if(!secs) return;
   secs.forEach(sec=>sec.fields.forEach(f=>{
+    if(leaveFinanceEnabled()&&PP.kind==='employee'&&/^al_/.test(f.id))return;
     /* 2026-07-21 區塊彈窗編輯：custom 欄位的輸入元件不在 DOM（別的區塊）時一律跳過，
        否則 querySelector 撈不到會把別區塊的既有值誤清成空 */
     if(f.custom==='offDays'){
@@ -59819,6 +59870,7 @@ async function ppSave(){
              settled_year:(PP.rec&&PP.rec.al_settled_year!=null&&PP.rec.al_settled_year!=='')?Number(PP.rec.al_settled_year):null,
              account_year:(PP.rec&&PP.rec.al_account_year!=null&&PP.rec.al_account_year!=='')?Number(PP.rec.al_account_year):null } };
     delete d.al_carry_hours; delete d.al_earned_hours; delete d.al_settled_year; delete d.al_account_year;
+    if(leaveFinanceEnabled())delete d.al_settlement;
     if(d.fixed_off_days==null) d.fixed_off_days='';
   }
   delete d.tags2;
@@ -59838,8 +59890,9 @@ async function ppSave(){
     if(PP.kind==='employee' && window._ppLeave){
       const L=window._ppLeave; window._ppLeave=null;
       if(L.carry!==L.prev.carry || L.earned!==L.prev.earned){
-        try{ await leaveRpc('fn_leave_adjust',{ p_op_id:leaveNewOp(), p_emp_id:PP.id, p_carry:L.carry, p_earned:L.earned, p_expect:L.prev }); }
-        catch(e){ _alMsg='　⚠ 特休調整未儲存：'+leaveErrText(e); }
+        if(leaveFinanceEnabled()){ _alMsg='　一般資料已儲存；特休未儲存，請至特休帳本另行調整並填寫依據。'; }
+        else {try{ await leaveRpc('fn_leave_adjust',{ p_op_id:leaveNewOp(), p_emp_id:PP.id, p_carry:L.carry, p_earned:L.earned, p_expect:L.prev }); }
+        catch(e){ _alMsg='　⚠ 特休調整未儲存：'+leaveErrText(e); }}
       }
     }
     showToast('已儲存'+_alMsg);
@@ -60148,11 +60201,9 @@ async function ppLoadCtx(){
     ]);
 
     // ── 特休：沿用既有的 annualLeaveAccount()，不重複實作 ──
-    c.alUsed=0; c.alAccount=null;
-    try{
-      c.alAccount = annualLeaveAccount(PP.rec, shifts, new Date().getFullYear());
-      c.alUsed = c.alAccount.used;
-    }catch(_){}
+    c.alUsed=null;c.alAccount=null;
+    if(leaveFinanceEnabled()){const emp=String(PP.id);c.leaveLedger=await leaveLedgerRead(emp);}
+    else {c.alUsed=0;try{c.alAccount=annualLeaveAccount(PP.rec,shifts,new Date().getFullYear());c.alUsed=c.alAccount.used;}catch(_){}}
 
     // ── 本月課堂（已完成／排定）──
     /* ⚠ 口徑要與員工列表的「總堂數」一模一樣（2026-09-30 使用者：
@@ -69094,6 +69145,280 @@ async function coachHomeV2(){
      coachWeekShift（貼頂偵測那一段不再需要：日期列已經不是 sticky，它就在左邊不動）。 */
   setTimeout(()=>{ try{ admh2Mount(coachWeekShift); }catch(_){} },0);
 }
+/*LEAVE-FINANCE-V5:START*/
+let leaveFinanceState=null;
+function leaveFinanceTestMode(){try{return ['127.0.0.1','localhost'].includes(window.location.hostname)&&new URL((window.YUGYM_CONFIG||{}).url).hostname==='kucvxpjatptfckhlxptj.supabase.co'&&new URLSearchParams(window.location.search).get('leaveFinanceTest')==='1';}catch(_){return false;}}
+function leaveFinanceEnabled(){return window.FEATURE_FLAGS?.leaveFinanceV5===true||leaveFinanceTestMode();}
+function leaveFinanceEsc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function leaveFinanceNum(v){if(typeof v!=='number'&&(typeof v!=='string'||!/^[-+]?\d+(?:\.\d+)?$/.test(v.trim())))return null;const n=Number(v);return Number.isFinite(n)?n:null;}
+function leaveFinanceHours(v){const n=leaveFinanceNum(v);return n===null?'待確認':n.toLocaleString('zh-TW',{maximumFractionDigits:2})+' 小時';}
+function leaveFinanceTime(v){if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}T/.test(v)||!/(?:Z|[+-]\d{2}:\d{2})$/.test(v))return '時間待確認';const d=new Date(v);if(!Number.isFinite(d.getTime()))return '時間待確認';return new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d)+'（台北時間）';}
+function leaveFinanceMoney(v){const n=leaveFinanceNum(v);return n===null?'待確認':(n<0?'−$':'$')+Math.abs(n).toLocaleString('zh-TW',{maximumFractionDigits:2});}
+function leaveFinanceDelta(v,money=false){const n=leaveFinanceNum(v);if(n===null)return '待確認';return `<span class="ui-lv-delta ui-lv-delta--${n>0?'up':n<0?'down':'same'}">${n>0?'增加':n<0?'減少':'未變'} ${n>0?'+':''}${money?leaveFinanceMoney(n):leaveFinanceHours(n)}</span>`;}
+const LEAVE_FINANCE_REASONS={LEDGER_NOT_MANAGED:'帳本尚未完成納管／初始化核對',NO_INIT_RUN:'尚未完成帳本初始化',INIT_RUN_UNRESOLVED:'初始化紀錄有待處理問題',INIT_SOURCE_MISSING:'初始化來源缺漏',NOT_IN_SCOPE:'尚未納入帳本管理',LEDGER_OFF:'帳本寫入目前關閉',LEDGER_NOT_ON:'帳本寫入目前關閉',YEAR_NOT_ENDED:'年度尚未結束，現在不能結算',YEAR_NOT_OPEN:'不是目前開放的帳戶年度',YEAR_CLOSED:'該年度已結算',AUDIT_NOT_OK:'帳本與排班／帳戶尚未對平',NOT_APPLICABLE:'資格不適用或待確認',FUTURE_ACCOUNT:'新年度尚未開始',ACCOUNT_UNINIT:'帳戶年度尚未初始化',LEGACY_SOURCE_UNRESOLVED:'舊遞延來源與基準尚待確認',UNRECONCILED_LINES:'該年度仍有尚未確認已休的排班',DISPUTED_LINES:'仍有爭議排班待處理',DISPOSITION_CHANGE_REFUSED:'本入口只更正時薪，不能變更折薪／結轉選擇',HOURLY_UNCHANGED:'時薪沒有變動',CARRIED_SOURCE_CLOSED:'遞延來源已封帳',NO_EARNED_TO_CORRECT:'沒有本年剩餘可更正',CARRY_BASIS_UNCONFIRMED:'原遞延時薪待確認',ADJUST_CLOSED:'已封存的離職帳戶不能調整'};
+function leaveFinanceReason(x){return LEAVE_FINANCE_REASONS[String(x)]||'資料或基準尚待核對，暫時不能執行';}
+function leaveFinanceError(e){const code=String(e?.code||'').replace(/^LEAVE\./,'');if(LEAVE_FINANCE_REASONS[code])return leaveFinanceReason(code);return ({FORBIDDEN:'只有老闆可以操作這個入口',SELF_APPROVAL:'不能核准或調整本人特休',STALE:'資料已更新，請重新預覽並核准',OP_CONFLICT:'操作碼衝突，請保留原請求並核對紀錄',APPROVAL_USED:'這份核准已使用，請核對處理紀錄',APPROVAL_SUPERSEDED:'已有較新的核准，請重新預覽',APPROVAL_MISMATCH:'核准與這次內容不符，請重新預覽',APPROVAL_MISSING:'找不到相符核准',ADJUST_BELOW_ALLOCATED:'不能減到已預留或已休的時數以下',NEW_CLIENT_REQUIRED:'請使用新版帳本入口並重新整理',CORRECT_LEGACY:'這筆舊紀錄沒有完整的新制更正依據',CORRECT_NOT_LATEST:'只能更正最近一次的結算',BAD_HOURS:'時數須為非負數且最多兩位小數',REASON_EVIDENCE_REQUIRED:'原因與文件依據都必須填寫',CARRY_SOURCE_REVIEW_REQUIRED:'遞延須逐來源核對，本入口不能覆寫',ACCOUNT_UNINIT_NEEDS_REVIEW:'帳戶年度待核對，本入口不會自動初始化'})[code]||'目前無法完成；若請求結果不明，請以原請求確認。';}
+const LEAVE_FINANCE_WRITES=['fn_leave_approve','fn_leave_settle','fn_leave_adjust','fn_leave_correction_approve','fn_leave_correct'];
+function leaveFinanceContext(){const owner=leaveOwner();if(!leaveFinanceState||leaveFinanceState.owner!==owner){const ctx={op:leaveNewOp(),pendKey:leavePendKey('finance-write-v5'),provesAbsent:[],unknown:null};ctx.unknown=leavePendRead(ctx.pendKey);leaveFinanceState={owner,ctx,busy:false,authorized:false,items:[],rows:[],corrs:[],emp:'',year:typeof TODAY!=='undefined'?TODAY.getFullYear():new Date().getFullYear(),kind:'settle',values:{hourly:'',ref:'',reason:'',earned:''},flow:null,approval:null,feedback:'',serial:0};}return leaveFinanceState;}
+async function leaveFinanceRead(name,args={}){const r=await sb.rpc(name,args);if(r?.error){const e=new Error(r.error.message||'讀取失敗');e.code=(e.message.match(/LEAVE\.[A-Z_]+/)||[])[0];e.pgcode=r.error.code;throw e;}return r.data;}
+function leaveFinanceCurrent(s){return s.owner===leaveOwner()&&CUR_PAGE==='admin_leave_finance'&&leaveFinanceEnabled();}
+function leaveFinanceOpen(emp='',kind='settle',sid='',year=null){const s=leaveFinanceContext();if(!s.ctx.unknown){s.emp=emp||s.emp;s.kind=kind;s.sid=sid||'';if(year!==null)s.year=Number(year);s.flow=null;s.approval=null;}closeModal();return navTo('admin_leave_finance');}
+function leaveFinanceEffectiveRow(row,corrs){const last=(corrs||[]).filter(x=>x.settlement_id===row.id).slice().sort((a,b)=>Number(a.seq)-Number(b.seq)).pop();if(last)return {...(last.after||{}),seq:last.seq};return {seq:0,disposition:row.earned_disposition,amount:row.cashout_amount,hourly:row.cashout_hourly,cashout_hours:row.cashout_hours,carryover_hours:row.carryover_hours};}
+function leaveFinanceEffective(s){const row=s.rows.find(x=>x.id===s.sid);return row?leaveFinanceEffectiveRow(row,s.corrs.filter(x=>x.settlement_id===row.id)):null;}
+async function leaveFinanceLoadEmployee(s){const emp=s.emp,owner=s.owner;if(!emp){s.data=null;s.sources=null;return;}const [data,sources]=await Promise.all([leaveFinanceRead('fn_leave_finance_employee_state',{p_emp:emp}),leaveFinanceRead('fn_leave_source_view',{p_emp:emp})]);if(owner!==leaveOwner()||s.emp!==emp)return;if(data?.employee!==emp||!data.account||sources?.employee!==emp||!Array.isArray(sources.sources))throw Error('資料不完整');s.data=data;s.sources=sources;}
+PAGES.admin_leave_finance=async function(){
+ if(!leaveFinanceEnabled()||!SESSION||SESSION.role!=='admin'){C.innerHTML=head('LEAVE','特休帳本','尚未開放')+'<div class="ui-empty">此入口尚未啟用，或目前身分不能使用。</div>';return;}
+ const s=leaveFinanceContext();s.busy=true;s.authorized=false;C.innerHTML=head('LEAVE','特休帳本','讀取中…');
+ try{const admin=await leaveFinanceRead('fn_leave_choice_admin',{p_year:s.year});if(!leaveFinanceCurrent(s))return;if(admin?.isOwner!==true){s.items=[];C.innerHTML=head('LEAVE','特休帳本','權限限制')+'<div class="ui-note">只有老闆可以核准與操作帳本。一般管理員請使用原查閱入口。</div>';return;}
+  if(!Array.isArray(admin.items))throw Error('清單不完整');s.authorized=true;s.items=admin.items.filter(x=>x.employeeId!==SESSION.id&&(!leaveFinanceTestMode()||String(x.employeeId).startsWith('zz-draft-gate-')));
+  const [rows,corrs]=await Promise.all([dbGetAll('leave_settlements'),dbGetAll('leave_settlement_corrections')]);if(!leaveFinanceCurrent(s))return;if(!Array.isArray(rows)||!Array.isArray(corrs))throw Error('歷史不完整');s.rows=rows;s.corrs=corrs;
+  if(s.kind==='correct'&&s.sid){const row=rows.find(x=>x.id===s.sid);if(row)s.emp=row.emp_id;}
+  if(!s.items.some(x=>x.employeeId===s.emp))s.emp=s.items[0]?.employeeId||'';
+  await leaveFinanceLoadEmployee(s);
+ }catch(e){s.feedback=leaveFinanceError(e);s.data=null;s.sources=null;s.flow=null;s.approval=null;}finally{s.busy=false;if(leaveFinanceCurrent(s))leaveFinanceRender(s);}
+};
+function leaveFinanceRender(s){
+ if(!leaveFinanceCurrent(s))return;if(!s.authorized){C.innerHTML=head('LEAVE','特休帳本','權限或資料待確認')+'<div class="ui-note">只有經後端確認的老闆可以使用。'+leaveFinanceEsc(s.feedback)+'</div>';return;}const esc=leaveFinanceEsc,locked=s.busy||!!s.ctx.unknown,dis=locked?'disabled':'',account=s.data?.account,rows=s.rows.filter(x=>x.emp_id===s.emp).sort((a,b)=>Number(b.year)-Number(a.year));
+ if(s.kind==='correct'&&!rows.some(x=>x.id===s.sid))s.sid=rows[0]?.id||'';
+ const pending=s.ctx.unknown,pendingHtml=pending?`<div class="ui-lv-alert" role="alert"><strong>上次請求結果尚待確認</strong><p>只能以原操作碼與原內容確認；不要另建請求。</p><p>原請求對象／紀錄：${esc((()=>{try{const p=JSON.parse(pending.json);return p.p_emp_id||p.p_emp||p.p_settlement_id||p.p_settlement||'待查';}catch(_){return '待查';}})())}</p><p>操作碼：${esc((()=>{try{const p=JSON.parse(pending.json);return p.p_op||p.p_op_id||'待查';}catch(_){return '待查';}})())}</p><button class="ui-btn" data-lf-action="retry" ${pending.conflict||s.busy?'disabled':''}>確認原請求</button><p>若權限已撤回或發生衝突，請保留原請求交管理員核對。</p></div>`:'';
+ const sourceHtml=s.sources?`<section class="ui-card"><h2 class="ui-card__title">來源分帳</h2><div class="ui-lf-grid">${s.sources.sources.map(x=>`<div class="ui-card"><strong>${esc(({earned:'本年新增',carried:'前年度遞延',legacy:'舊來源待確認'})[x.kind]||'來源待確認')} · ${esc(x.source_year??'年度待確認')}</strong><p>登錄 ${esc(leaveFinanceHours(x.granted))}；調整 ${esc(leaveFinanceHours(x.adjusted))}</p><p>已確認使用 ${esc(leaveFinanceHours(x.used))}／預留 ${esc(leaveFinanceHours(x.reserved_open))}</p><p class="ui-lf-number">${x.window_confirmed===true?esc(leaveFinanceHours(x.available)):'可用量待確認'}</p><small>有效基準 ${esc(x.basis_hourly??'待確認')}；${esc(x.usable_from||'期間待確認')}～${esc(x.usable_until||'待確認')}</small></div>`).join('')||'<p>尚無來源；不代表已完成初始化或額度為零。</p>'}</div><p>未分配預約 ${esc(leaveFinanceHours(s.sources.pending_hours))}（可能包含跨年度預約，並非已休）。</p></section>`:'';
+ const q=s.flow?.quote,ready=q?.ready===true,approved=!!(s.approval&&s.approval.basis_hash===q?.basis_hash&&s.approval.ledger_rev===q?.ledger_rev);
+ let quoteHtml='';
+ if(q){const proposed=s.kind==='correct'?q.proposed:q;
+  quoteHtml=`<section class="ui-card ui-lv-result"><h2 class="ui-card__title">${s.kind==='adjust'?'調整內容確認':'後端預覽'}</h2>${s.kind==='adjust'?`<p>本年新增：${esc(leaveFinanceHours(q.account.earned))} → <b>${esc(leaveFinanceHours(s.flow.draft.earned))}</b> ${leaveFinanceDelta(Math.round((Number(s.flow.draft.earned)-Number(q.account.earned))*100)/100)}</p><p>遞延總額維持 ${esc(leaveFinanceHours(q.account.carry))}，不覆寫來源。</p>`:`<p>處理方式：<strong>${esc((ready&&(proposed?.disposition||q.choice?.disposition))?leaveDispLabel(proposed?.disposition||q.choice?.disposition):'待確認')}</strong></p><p class="ui-lf-number">${esc(leaveFinanceMoney(ready?(proposed?.amount??q.cashout_amount):null))}</p><p>金額以後端與原來源基準為準，核准不等於已執行或已發放。</p>${s.kind==='correct'?`<p>相對最近有效結果：${leaveFinanceDelta(ready?q.delta?.amount:null,true)}</p>`:`${ready?`<p>遞延剩餘 ${esc(leaveFinanceHours(q.carry_remaining))}／本年剩餘 ${esc(leaveFinanceHours(q.earned_remaining))}</p>`:`<p>來源與未休餘額尚待核對；請先處理下方阻擋原因。</p>`}`}`}${!ready?`<div class="ui-note ui-note--warn"><strong>目前不能執行</strong>${(q.problems||[]).map(x=>`<p>${esc(leaveFinanceReason(x))}</p>`).join('')}</div>`:''}<div class="ui-lf-actions">${ready&&s.kind!=='adjust'?`<button class="ui-btn" data-lf-action="approve" ${dis}>${approved?'重新核准':'記錄獨立核准'}</button>`:''}${ready?`<button class="ui-btn ui-btn--primary" data-lf-action="execute" ${locked||(s.kind!=='adjust'&&!approved)?'disabled':''}>${s.kind==='adjust'?'送出額度調整（後端再次核對）':s.kind==='correct'?'依核准記錄更正差額':'依核准正式結算'}</button>`:''}</div>${approved?'<p class="ui-badge">獨立核准已記錄；仍需另按執行。</p>':''}</section>`;
+ }
+ C.innerHTML=head('LEAVE','特休帳本',leaveFinanceTestMode()?'測試庫驗收・尚未上線':'老闆核准與紀錄')+`<div id="leave-finance-v5">${pendingHtml}<div class="ui-note"><strong>結算與更正只記錄金額，不代表已發薪。</strong><p>一般管理資料與特休帳本分開儲存。變更預覽內容後需重新核准。</p></div><section class="ui-card"><div class="ui-lf-grid"><div class="ui-field"><label class="ui-label" for="lf-employee">員工</label><select class="ui-input" id="lf-employee" data-lf-field="emp" ${dis}>${s.items.map(x=>`<option value="${esc(x.employeeId)}" ${x.employeeId===s.emp?'selected':''}>${esc(x.name)}${leaveFinanceTestMode()?' · '+esc(x.employeeId):''}</option>`).join('')}</select></div><div class="ui-field"><label class="ui-label" for="lf-kind">操作</label><select class="ui-input" id="lf-kind" data-lf-field="kind" ${dis}>${[['settle','年度結算'],['adjust','本年新增額度調整'],['correct','同處置時薪更正']].map(([v,t])=>`<option value="${v}" ${s.kind===v?'selected':''}>${t}</option>`).join('')}</select></div></div>${account?`<p>帳戶開放年度：${esc(account.year??'待確認')}；${s.data.managed?.managed===true?'初始化紀錄已核對':esc(leaveFinanceReason(s.data.managed?.reason))}。${s.data.mode==='on'?'':'目前帳本寫入關閉。'}</p>`:''}${s.kind==='settle'?`<div class="ui-field"><label class="ui-label" for="lf-year">結算年度</label><input class="ui-input" id="lf-year" data-lf-field="year" type="number" min="2026" max="2200" value="${s.year}" ${dis}></div>`:''}${s.kind==='correct'?`<div class="ui-field"><label class="ui-label" for="lf-settlement">結算紀錄（僅最近一次可更正）</label><select class="ui-input" id="lf-settlement" data-lf-field="sid" ${dis}>${rows.map(x=>`<option value="${esc(x.id)}" ${x.id===s.sid?'selected':''}>${esc(x.year)} · ${esc(leaveDispLabel(x.earned_disposition))}</option>`).join('')}</select></div><p>本入口不變更折薪／結轉方式。</p>`:''}${s.kind==='adjust'?`<div class="ui-field"><label class="ui-label" for="lf-earned">本年新增總額（小時）</label><input class="ui-input" id="lf-earned" data-lf-field="earned" type="number" step="0.01" min="0" value="${esc(s.values.earned)}" ${dis}></div>`:`<div class="ui-field"><label class="ui-label" for="lf-hourly">${s.kind==='correct'?'擬更正時薪':'核對後時薪'}</label><input class="ui-input" id="lf-hourly" data-lf-field="hourly" type="number" step="any" min="0" max="1000000" value="${esc(s.values.hourly)}" ${dis}><p class="ui-help">請依文件填寫，不使用底薪估算。</p></div>`}${s.kind!=='settle'?`<div class="ui-field"><label class="ui-label" for="lf-reason">原因</label><textarea class="ui-textarea" id="lf-reason" data-lf-field="reason" maxlength="500" ${dis}>${esc(s.values.reason)}</textarea></div>`:''}<div class="ui-field"><label class="ui-label" for="lf-ref">文件／核對紀錄依據</label><textarea class="ui-textarea" id="lf-ref" data-lf-field="ref" maxlength="2000" ${dis}>${esc(s.values.ref)}</textarea></div><button class="ui-btn" data-lf-action="preview" ${locked||!s.data?'disabled':''}>取得最新後端預覽</button></section>${sourceHtml}${quoteHtml}<section class="ui-card"><h2 class="ui-card__title">結算與更正紀錄</h2>${rows.map(row=>{const eff=leaveFinanceEffectiveRow(row,s.corrs.filter(x=>x.settlement_id===row.id));return `<div class="ui-note"><strong>${esc(row.year)} · ${esc(leaveDispLabel(eff.disposition))} · ${esc(leaveFinanceMoney(eff.amount))}</strong><p>更正序號 ${esc(eff.seq)}；實際發放待人工核對。</p><small>原操作碼 ${esc(row.op_id||'舊紀錄')} ${s.corrs.filter(x=>x.settlement_id===row.id).map(x=>`<br>更正 ${esc(x.seq)}：${leaveFinanceDelta(x.delta?.amount,true)}；操作碼 ${esc(x.op_id)}`).join('')}</small></div>`;}).join('')||'<p>尚無紀錄。</p>'}</section><p id="lf-feedback" role="status" aria-live="polite">${esc(s.feedback)}</p></div>`;
+}
+function leaveFinanceCapture(s){for(const field of ['hourly','ref','reason','earned']){const e=document.getElementById('lf-'+field);if(e)s.values[field]=String(e.value??'');}}
+async function leaveFinancePrepare(s){
+ leaveFinanceCapture(s);const d={kind:s.kind,emp:s.emp,year:s.year,sid:s.sid,hourly:s.values.hourly.trim(),ref:s.values.ref.trim(),reason:s.values.reason.trim(),earned:s.values.earned.trim()};
+ if(!d.emp||!d.ref||(d.kind!=='settle'&&!d.reason))throw Error('請填原因與文件依據');
+ if(d.kind==='adjust'){if(!/^\d+(\.\d{1,2})?$/.test(d.earned)||Number(d.earned)>100000)throw Error('時數須為非負數且最多兩位小數');}
+ else if(!/^\d+(\.\d+)?$/.test(d.hourly)||!Number.isFinite(Number(d.hourly))||Number(d.hourly)>1000000)throw Error('請填有效時薪');
+ let q;
+ if(d.kind==='settle')q=await leaveFinanceRead('fn_leave_approval_preview',{p_emp:d.emp,p_year:d.year,p_hourly:d.hourly,p_source:'owner_documented',p_ref:d.ref});
+ else if(d.kind==='correct'){const eff=leaveFinanceEffective(s);if(!eff||!['cash','carry'].includes(eff.disposition))throw Error('這筆紀錄不能在此更正');d.disposition=eff.disposition;q=await leaveFinanceRead('fn_leave_correction_approval_preview',{p_settlement:d.sid,p_disposition:d.disposition,p_hourly:d.hourly,p_reason:d.reason,p_ref:d.ref});}
+ else {const a=await leaveFinanceRead('fn_leave_finance_employee_state',{p_emp:d.emp});if(a?.employee!==d.emp||!a.account||typeof a.adjust_base_ready!=='boolean')throw Error('資料不完整');q={ready:a.adjust_base_ready,problems:a.adjust_blockers,account:a.account,ledger_rev:a.account.ledger_rev,basis_hash:a.account.ledger_rev};}
+ if(!q||typeof q.ready!=='boolean'||!Array.isArray(q.problems)||typeof q.ledger_rev!=='string'||!q.ledger_rev||typeof q.basis_hash!=='string'||!q.basis_hash)throw Error('後端資料不完整，暫停操作');
+ if(q.ready&&d.kind==='settle'&&(!['cash','carry','none_needed'].includes(q.choice?.disposition)||leaveFinanceNum(q.cashout_amount)===null))throw Error('後端金額或方式待確認');
+ if(q.ready&&d.kind==='correct'&&leaveFinanceNum(q.proposed?.amount)===null)throw Error('後端金額待確認');
+ if(q.ready&&d.kind==='adjust'&&(leaveFinanceNum(q.account.carry)===null||leaveFinanceNum(q.account.earned)===null))throw Error('帳戶數字待確認');
+ return {draft:d,quote:q};
+}
+async function leaveFinanceWrite(s,name,args){
+ if(!LEAVE_FINANCE_WRITES.includes(name))throw Error('不能從此入口送出這類請求');
+ const oldFlow=s.flow,R=await leaveSendOp(s.ctx,name,args);if(!leaveFinanceCurrent(s))return;
+ if(R.ok){s.ctx.op=leaveNewOp();
+  if(!R.hadUnknown&&['fn_leave_approve','fn_leave_correction_approve'].includes(name)&&oldFlow&&R.data?.approval_id){s.approval={id:R.data.approval_id,basis_hash:oldFlow.quote.basis_hash,ledger_rev:oldFlow.quote.ledger_rev};s.feedback='獨立核准已記錄；請核對後另按執行。';}
+  else{s.flow=null;s.approval=null;s.feedback=R.hadUnknown?'原請求結果已確認；未重複寫入。請重新預覽最新資料。':'已記錄，請另外核對實際發放；沒有自動付款。';await PAGES.admin_leave_finance();}
+ }else{s.feedback=leaveFinanceError(R.error)+(R.persistOk===false?' '+LEAVE_NOPERSIST_NOTE:'');if(!s.ctx.unknown){s.flow=null;s.approval=null;}}
+}
+if(!window._leaveFinanceBound){window._leaveFinanceBound=true;
+ document.addEventListener('change',async ev=>{const el=ev.target.closest('[data-lf-field]');if(!el||!leaveFinanceEnabled()||CUR_PAGE!=='admin_leave_finance')return;const s=leaveFinanceContext();if(s.busy||s.ctx.unknown)return;leaveFinanceCapture(s);const f=el.dataset.lfField;s.flow=null;s.approval=null;s.serial++;
+  if(f==='emp'){s.emp=el.value;s.sid='';}else if(f==='kind')s.kind=el.value;else if(f==='sid')s.sid=el.value;else if(f==='year'){const y=Number(el.value);if(!Number.isInteger(y)||y<2026||y>2200){s.feedback='年度須介於2026與2200';leaveFinanceRender(s);return;}s.year=y;}
+  if(['emp','year'].includes(f)){await PAGES.admin_leave_finance();}else leaveFinanceRender(s);
+ });
+ document.addEventListener('input',ev=>{const el=ev.target.closest('[data-lf-field]');if(!el||!leaveFinanceEnabled()||CUR_PAGE!=='admin_leave_finance')return;const s=leaveFinanceContext();if(s.busy||s.ctx.unknown)return;if(['hourly','ref','reason','earned'].includes(el.dataset.lfField)){s.values[el.dataset.lfField]=el.value;s.flow=null;s.approval=null;s.serial++;const card=document.getElementById('lf-feedback');if(card)card.textContent='內容已變更，請重新預覽與核准。';document.querySelectorAll('[data-lf-action="approve"],[data-lf-action="execute"]').forEach(x=>x.disabled=true);}});
+ document.addEventListener('click',async ev=>{const el=ev.target.closest('[data-lf-action]');if(!el||!leaveFinanceEnabled()||CUR_PAGE!=='admin_leave_finance')return;ev.preventDefault();const s=leaveFinanceContext();if(s.busy||!s.authorized)return;const a=el.dataset.lfAction;
+  if(s.ctx.unknown&&a!=='retry')return;s.busy=true;leaveFinanceCapture(s);leaveFinanceRender(s);
+  try{if(a==='retry'){const p=s.ctx.unknown;if(!p||p.conflict||!LEAVE_FINANCE_WRITES.includes(p.name))return;const args=JSON.parse(p.json);if(!args||Array.isArray(args)||typeof args!=='object')throw Error('原請求待人工核對');await leaveFinanceWrite(s,p.name,args);}
+   else if(a==='preview'){const serial=s.serial,flow=await leaveFinancePrepare(s);if(leaveFinanceCurrent(s)&&serial===s.serial){s.flow=flow;s.approval=null;s.feedback='預覽已更新，請核對內容。';}}
+   else if(s.flow?.quote.ready===true){const d=s.flow.draft,q=s.flow.quote,expect={ledger_rev:q.ledger_rev,basis_hash:q.basis_hash};
+    if(a==='approve'&&d.kind!=='adjust'){await leaveFinanceWrite(s,d.kind==='settle'?'fn_leave_approve':'fn_leave_correction_approve',d.kind==='settle'?{p_op:s.ctx.op,p_emp:d.emp,p_year:d.year,p_hourly:d.hourly,p_source:'owner_documented',p_ref:d.ref,p_expect:expect}:{p_op:s.ctx.op,p_settlement:d.sid,p_disposition:d.disposition,p_hourly:d.hourly,p_reason:d.reason,p_ref:d.ref,p_expect:expect});}
+    if(a==='execute'){let name,args;
+     if(d.kind==='adjust'){const ac=q.account;name='fn_leave_adjust';args={p_op_id:s.ctx.op,p_emp_id:d.emp,p_carry:ac.carry,p_earned:d.earned,p_init_year:null,p_expect:{carry:ac.carry,earned:ac.earned,settled_year:ac.settled_year,account_year:ac.account_year,ledger_rev:ac.ledger_rev,reason:d.reason,evidence:d.ref}};}
+     else{if(!s.approval||s.approval.basis_hash!==q.basis_hash||s.approval.ledger_rev!==q.ledger_rev)return;const basis={approval_id:s.approval.id,...expect};name=d.kind==='settle'?'fn_leave_settle':'fn_leave_correct';args=d.kind==='settle'?{p_op_id:s.ctx.op,p_emp_id:d.emp,p_year:d.year,p_disposition:q.choice.disposition,p_hourly:d.hourly,p_hourly_source:'owner_documented',p_basis:basis}:{p_op_id:s.ctx.op,p_settlement_id:d.sid,p_disposition:d.disposition,p_hourly:d.hourly,p_reason:d.reason,p_expect:{...basis,ref:d.ref}};}
+     await leaveFinanceWrite(s,name,args);
+    }
+   }
+  }catch(e){if(leaveFinanceCurrent(s))s.feedback=String(e.message||'資料待確認');}finally{s.busy=false;if(leaveFinanceCurrent(s))leaveFinanceRender(s);}
+ });
+}
+function leaveFinanceInboxHtml(items){const esc=leaveFinanceEsc;return `<div class="ui-note"><strong>閱讀通知不代表同意或已領款。</strong><p>以下是已保存的結算與更正紀錄；實際發放請另外核對。</p></div>${items.map(x=>`<article class="ui-card"><h2 class="ui-card__title">${esc(x.year)} 年度${x.kind==='correction'?'更正紀錄':'原始結算紀錄'} <span class="ui-badge${x.read?'':' ui-badge--warn'}">${x.read?'已讀':'未讀'}</span></h2>${x.kind==='correction'?`<p>本次差額</p><p class="ui-lf-number">${leaveFinanceDelta(x.amountChange,true)}</p><p>更正後結算總額 ${esc(leaveFinanceMoney(x.amount))}，不是本次新增發放金額。</p>`:`<p>原始結算總額</p><p class="ui-lf-number">${esc(leaveFinanceMoney(x.amount))}</p><p>後續更正另列，請勿重複加總。</p>`}<p>折薪 ${esc(leaveFinanceHours(x.cashHours))}／結轉 ${esc(leaveFinanceHours(x.carryHours))}</p><p>發放狀態：尚未確認。</p><small>${esc(leaveFinanceTime(x.recordedAt))}</small>${x.read?'':`<button class="ui-btn" data-lf-notice="${esc(x.kind)}" data-source="${esc(x.sourceId)}">標為已讀</button>`}</article>`).join('')||'<div class="ui-empty">目前沒有結算或更正通知。</div>'}`;}
+PAGES.staff_leave_finance_notes=async function(){if(!leaveFinanceEnabled()||!SESSION||!['admin','coach','front_desk'].includes(SESSION.role)){C.innerHTML='<div class="ui-empty">目前不能使用此通知入口。</div>';return;}const owner=leaveOwner();C.innerHTML=head('LEAVE','特休結算通知','讀取中…');try{const rows=await leaveFinanceRead('fn_leave_finance_inbox');if(owner!==leaveOwner()||CUR_PAGE!=='staff_leave_finance_notes')return;if(!Array.isArray(rows)||rows.some(x=>!['settlement','correction'].includes(x.kind)||typeof x.read!=='boolean'||x.paymentStatus!=='unconfirmed'))throw Error('通知資料不完整');C.innerHTML=head('LEAVE','特休結算通知','本人紀錄與已讀狀態')+`<div class="ui-card"><strong class="ui-lf-number">未讀 ${rows.filter(x=>!x.read).length} 則</strong></div>`+leaveFinanceInboxHtml(rows);}catch(e){if(owner===leaveOwner()&&CUR_PAGE==='staff_leave_finance_notes')C.innerHTML=head('LEAVE','特休結算通知','暫時無法讀取')+`<div class="ui-note">${leaveFinanceEsc(leaveFinanceError(e))}</div>`;}};
+if(!window._leaveFinanceNoticeBound){window._leaveFinanceNoticeBound=true;let busy=false;document.addEventListener('click',async ev=>{const el=ev.target.closest('[data-lf-notice]');if(!el||busy||!leaveFinanceEnabled()||CUR_PAGE!=='staff_leave_finance_notes')return;ev.preventDefault();const owner=leaveOwner();busy=true;try{const receipt=await leaveFinanceRead('fn_leave_finance_notice_read',{p_kind:el.dataset.lfNotice,p_source_id:el.dataset.source});if(receipt?.read!==true)throw Error('已讀結果待確認');dbCacheClear(['leave_finance_notice_reads']);if(owner===leaveOwner()&&CUR_PAGE==='staff_leave_finance_notes')await PAGES.staff_leave_finance_notes();}catch(e){if(owner===leaveOwner())showToast(leaveFinanceError(e));}finally{busy=false;}});}
+/*LEAVE-FINANCE-V5:END*/
+
+/*LEAVE-LEDGER-READERS:BEGIN*/
+let leaveLedgerTarget=null,leaveLedgerListSerial=0;
+function leaveLedgerOpen(emp){leaveLedgerTarget={owner:leaveOwner(),emp:String(emp||SESSION.id)};closeModal();return navTo('staff_leave_account');}
+function leaveLedgerOpenButton(el){return leaveLedgerOpen(el.dataset.ledgerEmp);}
+async function leaveLedgerRead(emp){try{const r=await leaveFinanceRead('fn_leave_source_view',{p_emp:emp});if(r?.employee!==emp||!Array.isArray(r.sources)||leaveFinanceNum(r.pending_hours)===null)throw Error('資料不完整');return r;}catch(_){return {employee:emp,error:true};}}
+function leaveLedgerHtml(r,emp){const esc=leaveFinanceEsc;if(!r||r.employee!==emp||r.error||!Array.isArray(r.sources))return '<div class="ui-note ui-note--warn">來源帳本尚未成功讀取；不以舊排班加總或0代替。資料只供本人與有權限的管理員查閱。</div>';return `<div class="ui-note"><strong>預留不是已休；來源未分配也不等於今天可用。</strong><p>以下依原來源期間列示，全部使用小時，不自行換算天數；正式結算仍須後端核對。</p></div><div class="ui-lf-grid">${r.sources.map(x=>`<article class="ui-card"><strong>${esc(({earned:'本年新增',carried:'前年度遞延',legacy:'舊來源待確認'})[x.kind]||'來源待確認')} · ${esc(x.source_year??'年度待確認')}</strong><p>登錄 ${esc(leaveFinanceHours(x.granted))}／調整 ${esc(leaveFinanceHours(x.adjusted))}</p><p>已確認使用 ${esc(leaveFinanceHours(x.used))}／預留 ${esc(leaveFinanceHours(x.reserved_open))}</p><p class="ui-lf-number">${x.window_confirmed===true?'來源未分配 '+esc(leaveFinanceHours(x.available)):'可用量待確認'}</p><p>${esc(x.usable_from||'期間待確認')}～${esc(x.usable_until||'待確認')}</p></article>`).join('')||'<p class="ui-note">尚無來源紀錄，不代表額度為0或已確認不適用；請先核對資格與初始化。</p>'}</div><p>未分配預約 ${esc(leaveFinanceHours(r.pending_hours))}（可能跨年度，並非已休）。</p>`;}
+function leaveLedgerProfileHtml(){const emp=String(PP.rec?.id||PP.id||'');return `<div class="pp-card"><div class="pp-card-head">特休來源帳本</div>${leaveLedgerHtml(PP.ctx?.leaveLedger,emp)}<button class="ui-btn" data-ledger-emp="${leaveFinanceEsc(emp)}" onclick="leaveLedgerOpenButton(this)">開啟來源明細</button></div>`;}
+PAGES.staff_leave_account=async function(){if(!leaveFinanceEnabled()||!SESSION||!['admin','coach','front_desk'].includes(SESSION.role)){C.innerHTML=head('LEAVE','特休來源帳本','目前不能使用');return;}const owner=leaveOwner(),emp=leaveLedgerTarget?.owner===owner?leaveLedgerTarget.emp:SESSION.id;C.innerHTML=head('LEAVE','特休來源帳本','讀取中…');const r=await leaveLedgerRead(emp);if(owner!==leaveOwner()||CUR_PAGE!=='staff_leave_account')return;C.innerHTML=head('LEAVE','特休來源帳本',emp===SESSION.id?'本人來源與預留／已休':'員工來源與預留／已休')+leaveLedgerHtml(r,emp);};
+async function leaveLedgerStaffList(list,year){const host=document.getElementById('staff-body'),owner=leaveOwner(),serial=++leaveLedgerListSerial;host.innerHTML='<div class="ui-note">讀取來源管理狀態…</div>';try{const r=await leaveFinanceRead('fn_leave_choice_admin',{p_year:Number(year)});if(serial!==leaveLedgerListSerial||owner!==leaveOwner()||document.getElementById('staff-body')!==host)return;if(!Array.isArray(r?.items))throw Error('清單不完整');const allow=new Set(list.map(x=>String(x.id)));const rows=r.items.filter(x=>allow.has(x.employeeId));host.innerHTML=`<div class="ui-card"><h2 class="ui-card__title">特休來源管理 · ${leaveFinanceEsc(year)}</h2><p>不使用舊排班加總顯示「已休／剩餘」。未知資料顯示待核對；點來源明細逐來源查看。</p><div class="ui-lf-actions"><button class="ui-btn" onclick="navTo('admin_leave_review')">月度特休核對</button>${r.isOwner?'<button class="ui-btn" onclick="leaveFinanceOpen()">帳本核准與調整</button>':''}</div>${rows.map(x=>`<div class="ui-note"><strong>${leaveFinanceEsc(x.name)}</strong> · ${leaveFinanceEsc(({eligible:'適用資格已確認',excluded:'不適用特休',unknown:'資格待確認'})[x.eligibility]||'資格待確認')}<p>來源／預留／已確認使用：另行核對</p><button class="ui-btn" data-ledger-emp="${leaveFinanceEsc(x.employeeId)}" onclick="leaveLedgerOpenButton(this)">來源明細</button></div>`).join('')||'<p>此範圍尚無可列示資料。</p>'}</div>`;}catch(_){if(serial===leaveLedgerListSerial&&owner===leaveOwner()&&document.getElementById('staff-body')===host)host.innerHTML='<div class="ui-note ui-note--warn">管理狀態讀取失敗或權限不足；不顯示舊推估數字，請稍後重試。</div>';}}
+/*LEAVE-LEDGER-READERS:END*/
+
+/*LEAVE-REVIEW-UI:BEGIN*/
+let leaveReviewState=null;
+const LEAVE_REVIEW_WRITES=['fn_leave_review_preview','fn_leave_review_confirm','fn_leave_line_dispute','fn_leave_line_dispute_clear'];
+function leaveReviewError(e){const k=String(e?.code||'').replace(/^LEAVE\./,'');return ({POLICY_UNSET:'營運規則尚未完整設定，請先由老闆決定；不會套預設值',MONTH_NOT_CLOSED:'該月尚未結束，現在不能預備核對',POLICY_CHANGED:'政策版本已更新，請重新預備清單',STALE:'排班、分攤或出勤狀態已變動，整批未確認，請重新預備',SNAPSHOT_EXPIRED:'快照已過期，請重新預備',ACK_REQUIRED:'有出勤衝突或缺少證據的列，需逐列填寫確認文字',ACK_UNEXPECTED:'確認文字與選取列不符，請重新預備',LINE_BLOCKED:'有爭議或被阻擋的排班列，整批未確認',UNFUNDED_LINE:'有缺額的排班不能確認，請先核對來源',UNCONFIRMED_SOURCE:'來源期間尚未確認，不能轉為已休',FORBIDDEN:'目前身分或政策不允許這項操作',SNAPSHOT_NOT_FOUND:'找不到這份清單，請重新預備'})[k]||leaveFinanceError(e);}
+function leaveReviewCtx(){const owner=leaveOwner();if(!leaveReviewState||leaveReviewState.owner!==owner){const d=new Date(TODAY);d.setDate(1);d.setMonth(d.getMonth()-1);const key=leavePendKey('review-write-v1');leaveReviewState={owner,isOwner:false,authorized:false,busy:false,serial:0,items:[],emp:'',kind:'month',month:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'),year:String(TODAY.getFullYear()),through:ymd(TODAY),view:null,selected:new Set(),acks:new Map(),note:'',pledge:false,feedback:'',ctx:{op:leaveNewOp(),pendKey:key,provesAbsent:[],unknown:leavePendRead(key)}};}return leaveReviewState;}
+function leaveReviewCurrent(s){return s.owner===leaveOwner()&&CUR_PAGE==='admin_leave_review'&&leaveFinanceEnabled();}
+function leaveReviewReset(s){s.view=null;s.selected.clear();s.acks.clear();s.pledge=false;}
+function leaveReviewScope(s){if(!['month','history'].includes(s.kind))throw Error('範圍種類不正確');if(!s.emp||!s.items.some(x=>x.employeeId===s.emp))throw Error('請選擇明確的員工');if(s.kind==='month'){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(s.month))throw Error('請選擇核對月份');return {kind:'month',month:s.month,emps:[s.emp]};}if(!/^\d{4}$/.test(s.year)||!/^\d{4}-\d{2}-\d{2}$/.test(s.through)||!s.through.startsWith(s.year+'-'))throw Error('歷史範圍的年份與截止日期不符');return {kind:'history',year:Number(s.year),through:s.through,emps:[s.emp]};}
+function leaveReviewBindScope(s,t){if(!t||!['month','history'].includes(t.kind)||!Array.isArray(t.emps)||t.emps.length!==1||!s.items.some(x=>x.employeeId===t.emps[0]))throw Error('原範圍待核對');s.emp=t.emps[0];s.kind=t.kind;if(t.kind==='month')s.month=String(t.month||'');else{s.year=String(t.year||'');s.through=String(t.through||'');}}
+function leaveReviewAccept(s,v){const z=v?.snapshot,items=v?.items,ids=z?.header?.scope?.emps;if(!z||typeof z.id!=='string'||!z.id||typeof z.hash!=='string'||!z.hash||!Array.isArray(items)||z.row_count!==items.length||!Number.isInteger(z.policy_version)||typeof z.policy_test_fixture!=='boolean'||!Array.isArray(ids)||ids.length!==1||!s.items.some(x=>x.employeeId===ids[0])||new Set(items.map(x=>x.line_ref)).size!==items.length||items.some(x=>x.emp_id!==ids[0]||typeof x.line_ref!=='string'||!x.line_ref||!/^\d{4}-\d{2}-\d{2}$/.test(x.line_date)||!(leaveFinanceNum(x.hours)>0)||!Array.isArray(x.alloc)||!x.flags))throw Error('後端快照資料不完整，請重新預備');leaveReviewBindScope(s,z.header.scope);s.view=v;s.selected.clear();s.acks.clear();s.pledge=false;}
+function leaveReviewBlock(it){const f=it.flags,hs=leaveFinanceNum(it.hours);if(!f||['attendance_conflict','no_attendance_evidence','unfunded','disputed'].some(k=>typeof f[k]!=='boolean'))return '旗標待確認';if(f.disputed)return '爭議待解除';if(f.unfunded)return '缺額待補';if(!it.alloc?.length||it.alloc.some(a=>typeof a.source!=='string'||!a.source||a.window_confirmed!==true||!(leaveFinanceNum(a.hours)>0)))return '來源或可用期間待確認';if(Math.abs(it.alloc.reduce((n,a)=>n+leaveFinanceNum(a.hours),0)-hs)>1e-8)return '分攤時數不符';return '';}
+function leaveReviewConfirmArgs(s){if(!s.isOwner||!s.view)throw Error('只有老闆可確認有效清單');const rows=s.view.items.filter(x=>s.selected.has(x.line_ref));if(!rows.length||rows.length>500||rows.length!==s.selected.size)throw Error('需明確勾選1～500列');if(!s.pledge||!s.note.trim()||s.note.length>2000)throw Error('請填批次聲明，並確認已逐列核對');const ack=Object.create(null);for(const it of rows){if(leaveReviewBlock(it))throw Error('選取列有未解決的阻擋');if(it.flags.attendance_conflict||it.flags.no_attendance_evidence){const t=(s.acks.get(it.line_ref)||'').trim();if(!t||t.length>500)throw Error('需逐列提供500字以內的確認文字');ack[it.line_ref]=t;}}return {p_op:s.ctx.op,p_snapshot:s.view.snapshot.id,p_hash:s.view.snapshot.hash,p_lines:rows.map(x=>x.line_ref),p_ack:ack,p_note:s.note.trim()};}
+PAGES.admin_leave_review=async function(){if(!leaveFinanceEnabled()||!SESSION||SESSION.role!=='admin'){C.innerHTML=head('LEAVE','特休月度核對','目前不能使用');return;}const s=leaveReviewCtx(),n=++s.serial;s.busy=true;s.authorized=false;C.innerHTML=head('LEAVE','特休月度核對','讀取中…');try{const a=await leaveFinanceRead('fn_leave_choice_admin',{p_year:TODAY.getFullYear()});if(!leaveReviewCurrent(s)||n!==s.serial)return;if(!a||typeof a.isOwner!=='boolean'||!Array.isArray(a.items))throw Error('清單資料不完整');s.items=a.items.filter(x=>!leaveFinanceTestMode()||String(x.employeeId).startsWith('zz-draft-gate-'));s.isOwner=a.isOwner;s.authorized=true;if(!s.items.some(x=>x.employeeId===s.emp)){s.emp=s.items[0]?.employeeId||'';if(!s.ctx.unknown)leaveReviewReset(s);}if(s.ctx.unknown){const p=JSON.parse(s.ctx.unknown.json);if(p.p_scope)leaveReviewBindScope(s,p.p_scope);else if(p.p_snapshot){const v=await leaveFinanceRead('fn_leave_review_view',{p_snapshot:p.p_snapshot});if(!leaveReviewCurrent(s)||n!==s.serial)return;leaveReviewAccept(s,v);}}}catch(e){s.feedback=leaveReviewError(e);}finally{if(n===s.serial){s.busy=false;leaveReviewRender(s);}}};
+function leaveReviewRender(s){if(!leaveReviewCurrent(s))return;const esc=leaveFinanceEsc,locked=s.busy||!!s.ctx.unknown,dis=locked?'disabled':'',v=s.view,z=v?.snapshot;if(!s.authorized){C.innerHTML=head('LEAVE','特休月度核對','權限或資料待確認')+`<div class="ui-note">${esc(s.feedback)}</div>`;return;}
+const rows=v?v.items.map(it=>{const block=leaveReviewBlock(it),need=it.flags.attendance_conflict===true||it.flags.no_attendance_evidence===true;return `<article class="ui-card"><label><input type="checkbox" data-lr-select="${esc(it.line_ref)}" ${s.selected.has(it.line_ref)?'checked':''} ${locked||block?'disabled':''}> <strong>${esc(it.line_date)} · ${esc(leaveFinanceHours(it.hours))}</strong></label><p>排班編號 ${esc(it.line_ref)}</p><p>${it.alloc.map(a=>`${esc(({carried:'前年度遞延',earned:'本年新增',legacy:'舊來源待確認'})[a.kind]||'來源待確認')} ${esc(leaveFinanceHours(a.hours))}`).join('／')}</p>${block?`<div class="ui-note ui-note--warn">${esc(block)}</div>`:''}${need?`<p class="ui-note ui-note--warn">${it.flags.attendance_conflict?'有出勤衝突':'缺乏出勤證據'}，不能當作無衝突，需逐列說明。</p><label class="ui-label">此列確認文字<textarea class="ui-textarea" data-lr-ack="${esc(it.line_ref)}" maxlength="500" ${dis}>${esc(s.acks.get(it.line_ref)||'')}</textarea></label>`:''}<div class="ui-lf-actions"><button class="ui-btn" data-lr-action="dispute" data-line="${esc(it.line_ref)}" ${dis}>標記爭議</button>${s.isOwner&&it.flags.disputed?`<button class="ui-btn" data-lr-action="clear" data-line="${esc(it.line_ref)}" ${dis}>解除爭議</button>`:''}</div></article>`;}).join(''):'';
+const selected=v?v.items.filter(x=>s.selected.has(x.line_ref)):[];C.innerHTML=head('LEAVE','特休月度核對',leaveFinanceTestMode()?'測試庫驗收・未上線':'逐列確認已休')+`<div class="ui-note"><strong>預備清單不代表已休；薪資月結不會自動確認。</strong><p>請明確選取實際已休的列；後端會重新核對政策、期限、排班、分攤及出勤。管理員可預備／標爭議，確認與解除限老闆。</p></div>${s.ctx.unknown?`<div class="ui-lv-alert"><strong>上一筆請求結果待確認</strong><p>只能原操作碼、原內容重送，不可另建請求。</p><p>原操作碼：${esc((()=>{try{return JSON.parse(s.ctx.unknown.json).p_op||'待查';}catch(_){return '待查';}})())}</p><button class="ui-btn" data-lr-action="retry" ${s.busy||s.ctx.unknown.conflict?'disabled':''}>確認原請求</button></div>`:''}<section class="ui-card"><div class="ui-lf-grid"><label class="ui-label">員工<select class="ui-input" data-lr-field="emp" ${dis}>${s.items.map(x=>`<option value="${esc(x.employeeId)}" ${s.emp===x.employeeId?'selected':''}>${esc(x.name)}${leaveFinanceTestMode()?' · '+esc(x.employeeId):''}</option>`).join('')}</select></label><label class="ui-label">範圍<select class="ui-input" data-lr-field="kind" ${dis}><option value="month" ${s.kind==='month'?'selected':''}>月度核對</option><option value="history" ${s.kind==='history'?'selected':''}>歷史逐列核對</option></select></label>${s.kind==='month'?`<label class="ui-label">核對月份<input class="ui-input" type="month" data-lr-field="month" value="${esc(s.month)}" ${dis}></label>`:`<label class="ui-label">歷史年度<input class="ui-input" type="number" data-lr-field="year" value="${esc(s.year)}" ${dis}></label><label class="ui-label">截止日期<input class="ui-input" type="date" data-lr-field="through" value="${esc(s.through)}" ${dis}></label>`}</div><p>只預備選取員工的範圍，沒有「全部確認」。</p><button class="ui-btn" data-lr-action="preview" ${dis}>預備並保存核對清單</button></section>${v?`<section class="ui-card"><h2 class="ui-card__title">核對快照</h2><p>${esc(z.key)}，政策第${esc(z.policy_version)}版${z.policy_test_fixture?' · TEST FIXTURE，非正式營運政策':''}</p><p>${esc(z.row_count)}列／${esc(leaveFinanceHours(z.total_hours))}。這是保存的快照，期限及資料變動須送出時重驗。</p><small>${esc(z.id)}</small>${['excluded_emps','excluded_lines'].map(k=>(z.header?.core?.[k]||[]).map(x=>`<p class="ui-note ui-note--warn">未列入：${esc(x.id||x.ref)} · ${esc(({no_ledger_reserve:'尚無帳本預留',ledger_mismatch:'排班與帳本不符',excluded:'特休不適用',unknown:'資格待確認'})[x.reason]||'資料待核對')}</p>`).join('')).join('')}<p>已確認列未再列入：${esc(z.header?.core?.counts?.already_confirmed??'待確認')}；未到日期未列入：${esc(z.header?.core?.counts?.future_dated??'待確認')}</p></section>${rows||'<div class="ui-empty">這個範圍沒有待確認列，不代表沒有歷史特休。</div>'}<section class="ui-card"><p class="ui-lf-number">已選 ${selected.length} 列</p><label class="ui-label">批次聲明／爭議理由<textarea class="ui-textarea" data-lr-note maxlength="2000" ${dis}>${esc(s.note)}</textarea></label>${s.isOwner?`<label><input type="checkbox" data-lr-pledge ${s.pledge?'checked':''} ${dis}> 我已逐列核對，勾選列確實已休</label><p>只有這次明確選取的列會轉為已休。</p><button class="ui-btn ui-btn--primary" data-lr-action="confirm" ${locked||!selected.length?'disabled':''}>確認選取列已休</button>`:'<p>目前可預備與標爭議；實際確認請交老闆。</p>'}</section>`:''}<p id="lr-feedback" role="status" aria-live="polite">${esc(s.feedback)}</p>`;}
+async function leaveReviewSend(s,name,args){if(!LEAVE_REVIEW_WRITES.includes(name))throw Error('不允許此操作');const r=await leaveSendOp(s.ctx,name,args);if(!leaveReviewCurrent(s))return;if(r.ok){s.ctx.op=leaveNewOp();if(name==='fn_leave_review_preview'){leaveReviewAccept(s,r.data);s.feedback='清單已保存；尚未確認已休。';}else{leaveReviewReset(s);dbCacheClear(['shifts','coaches','leave_ledger','leave_sources']);s.feedback=name==='fn_leave_review_confirm'?'選取列已確認；原排班及歷史保留，請重新預備查看最新狀態。':'爭議狀態已記錄；原清單失效，請重新預備。';}}else{s.feedback=leaveReviewError(r.error);if(!s.ctx.unknown)leaveReviewReset(s);}}
+if(!window._leaveReviewBound){window._leaveReviewBound=true;
+document.addEventListener('change',ev=>{const t=ev.target;if(!leaveFinanceEnabled()||CUR_PAGE!=='admin_leave_review')return;const s=leaveReviewCtx();if(s.busy||s.ctx.unknown)return;if(t.matches('[data-lr-field]')){const f=t.dataset.lrField;if(['emp','kind','month','year','through'].includes(f)){s[f]=String(t.value);leaveReviewReset(s);leaveReviewRender(s);}}else if(t.matches('[data-lr-select]')){const it=s.view?.items.find(x=>x.line_ref===t.dataset.lrSelect);if(!it||leaveReviewBlock(it))return;if(t.checked)s.selected.add(it.line_ref);else s.selected.delete(it.line_ref);leaveReviewRender(s);}else if(t.matches('[data-lr-pledge]'))s.pledge=t.checked;});
+document.addEventListener('input',ev=>{const t=ev.target;if(!leaveFinanceEnabled()||CUR_PAGE!=='admin_leave_review')return;const s=leaveReviewCtx();if(s.busy||s.ctx.unknown)return;if(t.matches('[data-lr-ack]'))s.acks.set(t.dataset.lrAck,t.value);else if(t.matches('[data-lr-note]'))s.note=t.value;});
+document.addEventListener('click',async ev=>{const el=ev.target.closest('[data-lr-action]');if(!el||!leaveFinanceEnabled()||CUR_PAGE!=='admin_leave_review')return;ev.preventDefault();const s=leaveReviewCtx();if(s.busy||!s.authorized)return;const act=el.dataset.lrAction;if(s.ctx.unknown&&act!=='retry')return;s.busy=true;leaveReviewRender(s);try{if(act==='retry'){const p=s.ctx.unknown;if(!p||p.conflict||!LEAVE_REVIEW_WRITES.includes(p.name))return;await leaveReviewSend(s,p.name,JSON.parse(p.json));}else if(act==='preview'){const scope=leaveReviewScope(s);leaveReviewReset(s);await leaveReviewSend(s,'fn_leave_review_preview',{p_op:s.ctx.op,p_scope:scope});}else if(act==='confirm'){await leaveReviewSend(s,'fn_leave_review_confirm',leaveReviewConfirmArgs(s));}else if(['dispute','clear'].includes(act)){const it=s.view?.items.find(x=>x.line_ref===el.dataset.line);if(!it||(act==='clear'&&!s.isOwner)||!s.note.trim())throw Error('請填爭議理由，解除僅限老闆');await leaveReviewSend(s,act==='dispute'?'fn_leave_line_dispute':'fn_leave_line_dispute_clear',{p_op:s.ctx.op,p_line:it.line_ref,p_reason:s.note.trim()});}}catch(e){if(leaveReviewCurrent(s))s.feedback=e.message||'資料待確認';}finally{s.busy=false;leaveReviewRender(s);}});
+}
+/*LEAVE-REVIEW-UI:END*/
+
+/*LEAVE-CHOICE-V4:BEGIN*/
+// Runtime UI component, uses server RPC results; role flags are presentation only.
+const leaveChoiceEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const leaveChoiceHours=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v+' 小時':'待確認';
+const leaveChoiceReasons={hire_date:'到職日待補',account_year:'帳戶年度待確認',carry_source_and_basis:'遞延來源與計算依據待查'};
+function leaveChoiceCardHtml(s){
+ const states={pending:'尚未送出',submitted:'已送出・選擇已鎖定',returned:'已退回・請重新選擇'};
+ const eligibility=s.eligibility;
+ const expired=s.deadlineLapsed===true;
+ const status=eligibility==='excluded'?'不適用員工特休':eligibility==='unknown'?'資格待確認':expired&&s.status==='returned'?'已退回・重選期限已過':states[s.status]||'狀態待確認';
+ const applicable=eligibility==='eligible';
+ const chosen=s.choice==='carry'?'全部結轉':s.choice==='cash'?'全部折薪':'尚未選擇';
+ const locked=s.status==='submitted';
+ const missing=Array.isArray(s.missing)?s.missing:[];
+ const source=Number.isInteger(s.carrySourceYear)?s.carrySourceYear+' 年度遞延':'遞延來源年度待查';
+ const action=applicable&&s.canChoose===true&&!locked&&!expired;
+ return `<section class="ui-card"><div class="ui-target"><span class="ui-target__k">我的特休</span><strong class="ui-target__v">${leaveChoiceEsc(s.name)}</strong><span class="ui-badge${s.status==='returned'?' ui-badge--warn':''}">${leaveChoiceEsc(status)}</span></div>
+ <p class="ui-help">${leaveChoiceEsc(s.year)} 年度｜12/1～12/31 選擇，年底依實際未休餘額結算。</p>
+ ${applicable?`<div class="ui-leave-choice-balances">
+ <div class="ui-card"><div class="ui-card__title">${leaveChoiceEsc(source)}</div><p class="ui-help">目前剩餘</p><div class="ui-leave-choice-value">${leaveChoiceHours(s.carryRemainingHours)}</div><p class="ui-help">帳戶登錄 ${leaveChoiceHours(s.carryRecordedHours)}｜${leaveChoiceHours(s.carryReserved)} 已預約</p><p class="ui-help">先使用這筆額度；尚未核算的餘額顯示待確認。</p></div>
+ <div class="ui-card"><div class="ui-card__title">${leaveChoiceEsc(s.year)} 年度新增</div><p class="ui-help">目前剩餘</p><div class="ui-leave-choice-value">${leaveChoiceHours(s.earnedRemainingHours)}</div><p class="ui-help">帳戶登錄 ${leaveChoiceHours(s.earnedRecordedHours)}｜${leaveChoiceHours(s.earnedReserved)} 已預約</p><p class="ui-help">年底實際未休餘額可選折薪或結轉。</p></div>
+ </div><p class="ui-note">預約不等於已休；期間仍可正常使用特休，預約與剩餘分開記錄。</p>`:''}
+ ${missing.length?`<div class="ui-note ui-note--warn"><strong>正式結算前需補齊資料</strong><p>${missing.map(x=>leaveChoiceEsc(leaveChoiceReasons[x]||'資料待確認')).join('、')}。已知餘額會保留，不會當成零或自動清除。</p></div>`:''}
+ ${applicable?`<div class="ui-kv ui-kv--total"><span>年底實際新增餘額的處理方式</span><strong>${leaveChoiceEsc(chosen)}</strong></div>`:''}
+ ${locked?'<div class="ui-note"><strong>已送出，不能自行改選</strong><p>如需變更，請老闆退回後重新選擇。正常使用特休不受影響。</p></div>':''}
+ ${s.status==='returned'&&applicable?`<div class="ui-note ui-note--warn"><strong>${expired?'重選已過期':'老闆已退回'}</strong><p>${leaveChoiceEsc(s.returnReason||'請確認後重新送出。')}</p><p>${expired?'重選期限已過，通知與先前紀錄仍保留；未重新送出者依預設折薪，由老闆核准。':'先前紀錄仍保留。請於 12/31（台北時間）前重新送出；未重新送出將依預設折薪，由老闆核准。'}</p></div>`:''}
+ ${action?'<div class="ui-field-row"><label class="ui-opt"><input type="radio" name="choice" value="cash"> 全部折薪</label><label class="ui-opt"><input type="radio" name="choice" value="carry"> 全部結轉</label></div><p class="ui-help">確認的是年底實際剩餘額度的處理方式，不是目前顯示的固定時數。送出後如需改選，須由老闆退回。</p><button type="button" class="ui-btn ui-btn--primary" data-leave-choice-action="submit-choice">確認送出</button>':''}
+ ${applicable&&s.canChoose!==true&&!locked?`<p class="ui-note">${expired?'期限已過且未重新送出者，依預設折薪，由老闆核准。':'目前不能送出選擇，請確認帳戶與開放狀態。'}系統不會代替你同意結轉。</p>`:''}
+ ${applicable?'<p class="ui-help">前年度遞延不能再次跨年；當年度新增與遞延分開結算。折薪預定翌年 1/5 隨薪發放。</p>':''}
+ </section>`;
+}
+function leaveChoiceInboxHtml(items){
+ if(!Array.isArray(items)) return '<div class="ui-note">通知暫時無法取得，請稍後重試。</div>';
+ const unread=items.filter(x=>x.read!==true).length;
+ const tasks=items.filter(x=>x.actionRequired===true&&x.taskState!=='expired').length;
+ return `<section class="ui-card"><h2 class="ui-card__title">通知與待辦 <span class="ui-badge ui-badge--info">${unread} 則未讀</span> <span class="ui-badge ui-badge--warn">${tasks} 項待處理</span></h2>
+ ${items.length?items.map(x=>`<article class="ui-note${x.actionRequired===true&&x.taskState!=='expired'?' ui-note--warn':''}"><strong>${x.kind==='choice_returned'?'特休選擇已退回':'特休通知'}</strong><p>${leaveChoiceEsc(x.message)}</p>
+ <span class="ui-badge ui-badge--muted">${x.read===true?'已讀':'未讀'}</span>${x.taskState==='expired'?'<span class="ui-badge ui-badge--muted">已過期</span><p>重選期限已過，保留此通知紀錄；未重新送出者依預設折薪，由老闆核准。</p>':''}
+ ${x.actionRequired===true&&x.taskState!=='expired'?'<span class="ui-badge ui-badge--warn">仍需處理</span><p class="ui-help">閱讀通知不代表已同意；請完成必要的重新選擇。</p>':''}
+ ${x.read!==true?`<button type="button" class="ui-btn ui-btn--sm" data-leave-choice-action="read-notice" data-event="${leaveChoiceEsc(x.eventOp)}">標為已讀</button>`:''}</article>`).join(''):'<p class="ui-help">目前沒有通知。</p>'}</section>`;
+}
+
+let leaveChoicePageState=null;
+function leaveChoiceTestMode(){
+ try{return ['127.0.0.1','localhost'].includes(window.location.hostname)&&new URL((window.YUGYM_CONFIG||{}).url).hostname==='kucvxpjatptfckhlxptj.supabase.co'&&new URLSearchParams(window.location.search).get('leaveChoiceTest')==='1';}catch(_){return false;}
+}
+function leaveChoiceEnabled(){return !!(window.FEATURE_FLAGS&&window.FEATURE_FLAGS.leaveChoiceV4===true)||leaveChoiceTestMode();}
+function leaveChoiceStatusLabel(value){return ({pending:'待員工選擇',submitted:'已送出・方式鎖定',returned:'已退回・待重選',not_offered:'尚未建立確認單',excluded:'不適用',unknown:'資格待確認'})[value]||'狀態待確認';}
+const LEAVE_CHOICE_MESSAGES={
+ 'LEAVE.WINDOW_CLOSED':'選擇期限已結束，系統不會自動延長。',
+ 'LEAVE.CHOICE_LOCKED':'選擇已鎖定，請老闆退回後重選。',
+ 'LEAVE.CASE_EXISTS':'這個年度的確認單已建立，請重新整理。',
+ 'LEAVE.STALE':'資料已更新，請重新整理後確認。',
+ 'LEAVE.BASIS_CHANGED':'計算基準已變更，請重新確認。',
+ 'LEAVE.REASON_REQUIRED':'請填寫退回原因。'
+};
+function leaveChoiceError(e){return LEAVE_CHOICE_MESSAGES[e&&e.code]||leaveErrText(e);}
+async function leaveChoiceRead(name,args){
+ const r=await sb.rpc(name,args||{});
+ if(r&&r.error){const e=new Error(r.error.message||'讀取失敗');e.code=(e.message.match(/LEAVE\.[A-Z_]+/)||[])[0];e.pgcode=r.error.code;throw e;}
+ return r.data;
+}
+function leaveChoiceContext(){
+ const owner=leaveOwner();
+ if(!leaveChoicePageState||leaveChoicePageState.owner!==owner){
+  const ctx={owner,op:leaveNewOp(),pendKey:leavePendKey('choice-write-v4'),unknown:null,
+   provesAbsent:['LEAVE.WINDOW_CLOSED','LEAVE.STALE','LEAVE.CHOICE_LOCKED','LEAVE.INVALID_CHOICE','LEAVE.BASIS_CHANGED','LEAVE.NOT_SUBMITTED','LEAVE.REASON_REQUIRED','LEAVE.CASE_EXISTS','LEAVE.YEAR_NOT_NEXT']};
+  ctx.unknown=leavePendRead(ctx.pendKey);
+  leaveChoicePageState={owner,ctx,busy:false,my:null,admin:null};
+ }
+ return leaveChoicePageState;
+}
+function leaveChoiceHistoryHtml(items){
+ if(!Array.isArray(items)||!items.length)return '<p class="ui-help">尚無選擇紀錄。</p>';
+ const kinds={offer:'建立確認單',choose:'員工送出',return:'老闆退回'};
+ return `<div class="ui-card"><h2 class="ui-card__title">處理紀錄</h2>${items.map(x=>`<div class="ui-note"><strong>${leaveChoiceEsc(kinds[x.kind]||'紀錄')}</strong> ${leaveChoiceEsc(x.recordedAt||'')}<p>${leaveChoiceEsc(x.choice==='carry'?'全部結轉':x.choice==='cash'?'全部折薪':x.reason||'')}</p><small>操作碼 ${leaveChoiceEsc(x.operationId)}</small></div>`).join('')}</div>`;
+}
+PAGES.staff_leave_choices=async function(){
+ if(!SESSION||!['admin','coach','front_desk'].includes(SESSION.role)){showToast('請以員工身分登入');return;}
+ if(!leaveChoiceEnabled()){C.innerHTML=head('LEAVE','我的特休','新制尚未啟用')+'<div class="ui-empty">尚在驗收中，目前不能操作新制。</div>';return;}
+ const state=leaveChoiceContext(),owner=state.owner;
+ C.innerHTML=head('LEAVE','我的特休','折薪、結轉與通知')+'<div class="ui-empty">讀取中…</div>';
+ try{
+  const [my,inbox]=await Promise.all([leaveChoiceRead('fn_leave_my_choice',{}),leaveChoiceRead('fn_leave_choice_inbox',{})]);
+  if(owner!==leaveOwner()||CUR_PAGE!=='staff_leave_choices')return;
+  if(!my||!Array.isArray(inbox))throw new Error('回傳資料不完整，暫停操作');
+  state.my=my;
+  let admin=null,adminError='',history=[];
+  if(SESSION.role==='admin'){
+   try{admin=await leaveChoiceRead('fn_leave_choice_admin',{p_year:my.year});if(!admin||!Array.isArray(admin.items))throw new Error('清單不完整');if(leaveChoiceTestMode())admin={...admin,items:admin.items.filter(x=>String(x.employeeId||'').startsWith('zz-draft-gate-'))};}
+   catch(e){adminError=leaveChoiceError(e);}
+  }
+  if(my.caseId)history=await leaveChoiceRead('fn_leave_choice_history',{p_case:my.caseId});
+  if(owner!==leaveOwner()||CUR_PAGE!=='staff_leave_choices')return;
+  state.admin=admin;
+  const pending=state.ctx.unknown;
+  const pendingHtml=pending?`<div class="ui-note ui-note--warn"><strong>上次請求尚待確認</strong><p>請以原操作碼確認，不要重新建立請求。${pending.conflict?'操作碼衝突，請先核對處理紀錄。':''}</p><button class="ui-btn" data-leave-choice-action="retry" ${pending.conflict?'disabled':''}>確認原請求</button><button class="ui-btn" data-leave-choice-action="review-abandon">查核後放棄原請求</button></div>`:'';
+  let adminHtml='';
+  if(admin)adminHtml=`<section class="ui-card"><h2 class="ui-card__title">管理員追蹤</h2>${admin.items.map(x=>`<div class="ui-card"><strong>${leaveChoiceEsc(x.name)}</strong> <span class="ui-badge ui-badge--muted">${leaveChoiceEsc(x.eligibility==='excluded'?'不適用':leaveChoiceStatusLabel(x.status))}</span>${x.readiness&&x.readiness.ready===false?'<p class="ui-help">資料待補，不能正式結算。</p>':''}${x.caseId?`<button class="ui-btn ui-btn--sm" data-leave-choice-action="history" data-case="${leaveChoiceEsc(x.caseId)}">查看紀錄</button>`:''}${admin.isOwner&&x.eligibility==='eligible'&&!pending?(x.status==='not_offered'?`<button class="ui-btn ui-btn--primary ui-btn--sm" data-leave-choice-action="offer" data-emp="${leaveChoiceEsc(x.employeeId)}">建立確認單</button>`:x.status==='submitted'&&my.windowOpen?`<button class="ui-btn ui-btn--sm" data-leave-choice-action="return" data-case="${leaveChoiceEsc(x.caseId)}" data-revision="${Number(x.revision)}">退回重選</button>`:''):''}</div>`).join('')}</section>`;
+  C.innerHTML=head('LEAVE','我的特休','選擇方式與年底實際餘額分開保存')+`<div id="leave-choice-v4">${pendingHtml}${leaveChoiceInboxHtml(inbox)}${leaveChoiceCardHtml({...my,canChoose:my.canChoose&&!pending})}${leaveChoiceHistoryHtml(history)}${adminError?`<div class="ui-note ui-note--warn">無法取得管理員清單：${leaveChoiceEsc(adminError)}</div>`:''}${adminHtml}<p id="leave-choice-feedback" role="status"></p></div>`;
+ }catch(e){if(owner===leaveOwner()&&CUR_PAGE==='staff_leave_choices')C.innerHTML=head('LEAVE','我的特休','讀取未完成')+`<div class="ui-note ui-note--warn">${leaveChoiceEsc(leaveChoiceError(e))}。為避免誤判，目前不能操作。</div>`;}
+};
+function leaveChoiceModal(title,body,action,attrs=''){
+ showModal(`<div class="ui-modal"></div><div class="ui-modal-title">${leaveChoiceEsc(title)}</div><div class="ui-modal-body">${body}</div><div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">取消</button><button class="ui-btn ui-btn--primary" data-leave-choice-action="${action}" ${attrs}>確認</button></div>`);
+}
+async function leaveChoiceWrite(name,args){
+ const state=leaveChoiceContext();if(state.busy)return;
+ const owner=state.owner;state.busy=true;
+ const result=await leaveSendOp(state.ctx,name,args);
+ state.busy=false;
+ if(owner!==leaveOwner())return;
+ if(result.ok){closeModal();state.ctx.op=leaveNewOp();showToast('已完成並保留紀錄');if(CUR_PAGE==='staff_leave_choices')await PAGES.staff_leave_choices();return;}
+ const message=leaveChoiceError(result.error)+(result.persistOk===false?' '+LEAVE_NOPERSIST_NOTE:'');
+ showToast(message);
+ if(CUR_PAGE==='staff_leave_choices'){await PAGES.staff_leave_choices();const f=document.getElementById('leave-choice-feedback');if(f)f.textContent=message;}
+}
+if(!window._leaveChoiceClickBound){
+ window._leaveChoiceClickBound=true;
+ document.addEventListener('click',async function(ev){
+  const el=ev.target.closest('[data-leave-choice-action]');
+  if(!el||!leaveChoiceEnabled()||CUR_PAGE!=='staff_leave_choices')return;
+  ev.preventDefault();const state=leaveChoiceContext(),a=el.dataset.leaveChoiceAction;
+  if(state.busy)return;
+  try{
+   if(a==='retry'){const saved=state.ctx.unknown;if(saved&&!saved.conflict)await leaveChoiceWrite(saved.name,JSON.parse(saved.json));return;}
+   if(a==='review-abandon'){leaveChoiceModal('查核原請求','<p>請先核對上方處理紀錄。放棄只清除本機待確認請求，不會刪除後端已寫入的選擇或通知。</p><label class="ui-check"><input id="leave-choice-reviewed" type="checkbox"> 我已核對處理紀錄</label>','abandon');return;}
+   if(a==='abandon'){if(!document.getElementById('leave-choice-reviewed')?.checked){showToast('請先核對處理紀錄');return;}leaveUnknownSet(state.ctx,null);state.ctx.op=leaveNewOp();closeModal();await PAGES.staff_leave_choices();return;}
+   if(a==='read-notice'){await leaveChoiceRead('fn_leave_choice_read',{p_event:el.dataset.event});await PAGES.staff_leave_choices();return;}
+   if(a==='history'){const rows=await leaveChoiceRead('fn_leave_choice_history',{p_case:el.dataset.case});if(state.owner!==leaveOwner()||CUR_PAGE!=='staff_leave_choices')return;showModal(`<div class="ui-modal"></div><div class="ui-modal-title">處理紀錄</div><div class="ui-modal-body">${leaveChoiceHistoryHtml(rows)}</div><div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">關閉</button></div>`);return;}
+   if(state.ctx.unknown){showToast('請先確認原請求');return;}
+   if(a==='submit-choice'){
+    const chosen=document.querySelector('#leave-choice-v4 input[name="choice"]:checked');
+    if(!chosen||!['cash','carry'].includes(chosen.value)){showToast('請先選擇折薪或結轉');return;}
+    const m=state.my;if(!m?.canChoose)return;
+    await leaveChoiceWrite('fn_leave_choice_action',{p_op:state.ctx.op,p_case:m.caseId,p_action:'choose',p_revision:m.revision,p_choice:chosen.value,p_basis:m.basisRevision,p_reason:null});return;
+   }
+   if(a==='offer'){if(!state.admin?.isOwner)return;leaveChoiceModal('建立年度確認單','<div class="ui-field"><label class="ui-label">計算基準版本</label><input class="ui-input" id="leave-choice-basis" maxlength="100"></div><div class="ui-field"><label class="ui-label">給員工看的基準說明</label><textarea class="ui-textarea" id="leave-choice-label" maxlength="1000"></textarea><p class="ui-help">此說明會讓員工看到，不要填內部備註。建立確認單不代表已核准金額。</p></div>','save-offer',`data-emp="${leaveChoiceEsc(el.dataset.emp)}"`);return;}
+   if(a==='save-offer'){if(!state.admin?.isOwner)return;const basis=document.getElementById('leave-choice-basis').value.trim(),label=document.getElementById('leave-choice-label').value.trim();if(!basis||!label){showToast('請填寫基準版本與說明');return;}await leaveChoiceWrite('fn_leave_choice_offer',{p_op:state.ctx.op,p_emp:el.dataset.emp,p_year:state.my.year,p_basis:basis,p_label:label});return;}
+   if(a==='return'){if(!state.admin?.isOwner)return;leaveChoiceModal('退回重選','<label class="ui-label">退回原因（員工會看到）</label><textarea class="ui-textarea" id="leave-choice-reason" maxlength="2000"></textarea><p class="ui-help">退回後舊選擇失效；員工須於12/31前重選，未重選依預設折薪。</p>','save-return',`data-case="${leaveChoiceEsc(el.dataset.case)}" data-revision="${Number(el.dataset.revision)}"`);return;}
+   if(a==='save-return'){if(!state.admin?.isOwner)return;const reason=document.getElementById('leave-choice-reason').value.trim();if(!reason){showToast('請填寫原因');return;}await leaveChoiceWrite('fn_leave_choice_action',{p_op:state.ctx.op,p_case:el.dataset.case,p_action:'return',p_revision:Number(el.dataset.revision),p_choice:null,p_basis:null,p_reason:reason});}
+  }catch(e){showToast(leaveChoiceError(e));}
+ });
+}
+
+/*LEAVE-CHOICE-V4:END*/
 PAGES.coach_notifications=async function(){
   const today=ymd(TODAY); const month=today.slice(0,7);
   const[reqs,bookings,att,_cos]=await Promise.all([
@@ -69128,7 +69453,7 @@ PAGES.coach_notifications=async function(){
           <div style="font-size:12px;color:var(--t2);margin-top:2px;">${n.sub}</div></div>
       </div></div>`).join('')
     : `<div class="card" style="padding:40px 20px;text-align:center;"><div style="font-size:14px;color:var(--t2);">目前沒有待處理的事項</div></div>`;
-  C.innerHTML=head('NOTIFY','通知','集中管理待辦事項')+(items.length?`<div class="card">${list}</div>`:list);
+  C.innerHTML=head('NOTIFY','通知','集中管理待辦事項')+(leaveFinanceEnabled()?`<div class="ui-card"><button class="ui-btn ui-btn--primary" onclick="navTo('staff_leave_finance_notes')">特休結算通知</button></div>`:'')+(leaveChoiceEnabled()?`<div class="ui-card"><button class="ui-btn ui-btn--primary" onclick="navTo('staff_leave_choices')">我的特休・通知與待辦</button></div>`:'')+(items.length?`<div class="card">${list}</div>`:list);
 };
 // ══════ 教練：通知（集中待辦）END ══════
 function toggleTlStop(id){ const el=document.getElementById('tl-d-'+id); if(el) el.classList.toggle('tl-open'); }
@@ -81826,7 +82151,7 @@ PAGES.admin_notifications=async function(){
         <div style="color:var(--t3);">›</div>
       </div>`).join('')
     : `<div class="card" style="padding:40px 20px;text-align:center;"><div style="font-size:14px;color:var(--t2);">目前沒有待處理的事項</div></div>`;
-  C.innerHTML=head('NOTIFY','通知','重要待辦事項')+list;
+  C.innerHTML=head('NOTIFY','通知','重要待辦事項')+(leaveChoiceEnabled()?`<div class="ui-card"><button class="ui-btn ui-btn--primary" onclick="navTo('staff_leave_choices')">特休確認與管理追蹤</button></div>`:'')+list;
 };
 // ══════ 教練：我的出勤（唯讀月曆班表，只顯示自己的班）══════
 //  連動真實 shifts 資料；每格第一列班別代號、第二列當日上班時數。
