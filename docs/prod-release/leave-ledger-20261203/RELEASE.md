@@ -1,6 +1,6 @@
 # 特休來源帳本正式發布 261203.1125
 
-狀態：資料庫已安裝、已按業主明確授權逐人初始化並啟用；前端待本次提交部署。日期2026-12-03。
+狀態：資料庫與前端均已正式上線，版本261203.1125。日期2026-12-03。
 
 ## 範圍與結果
 - 29張新增表、116個最終函式、舊三張證據表保留，新增source_snapshot。正式原14位員工、658筆排班及原時數指紋不變。
@@ -28,3 +28,29 @@
 
 ## 仍保留的限制
 未知結轉來源、原僱傭關係法律處理、缺到職日與離職算式維持待查；只阻擋相關案件。cash↔carry及carry數量更正拒絕。更正差額只記帳，仍依人工薪資流程發放。真實年末日期案例沿原明確接受的補驗限制，SYNTH不稱真實年末。
+
+## Production verification (2026-12-03)
+
+三段工程結案，正式版 **261203.1125**。應用 `7063220`、Pages `47064090617` 成功；正式HTTP200與精簡成品SHA256 `28e2e28e4eaec6fef206da03d57eb68b55744c09b6a73b7fe45cc115b9b39525` 精確相符。正式員工登入頁載入無console error；未輸入正式密碼或以正式帳號做業務操作。
+
+Mode: on. Final counts (no employee identities):
+
+```json
+{
+  "audit": 0,
+  "scope": 7,
+  "ledger": 12,
+  "owners": 2,
+  "shifts": 658,
+  "choices": 0,
+  "consume": 0,
+  "sources": 5,
+  "failures": 0,
+  "completed": 7,
+  "employees": 14,
+  "corrections": 0,
+  "settlements": 0
+}
+```
+
+All seven managed/precision/audit checks passed; original employee and shift hashes unchanged. Final 116 function bodies/roles and 32 table RLS/API privileges match the tested v2 reference. PostgREST schema reloaded; new inbox RPC exists and anonymous access is denied with 42501.
