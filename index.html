@@ -16130,8 +16130,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261203.2351';
-const APP_VERSION_LABEL = 'v261203.2351';
+const APP_VERSION = '261203.2353';
+const APP_VERSION_LABEL = 'v261203.2353';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -65219,7 +65219,9 @@ async function submitGrant(){
   const unitPrice=plan.unit_price||0;
   /* 自訂銷售填的是整包總價（2026-08-21）；模板方案照舊由單價乘堂數推 */
   const listPrice=(plan.list_price!=null)?(Number(plan.list_price)||0):(unitPrice*plan.sessions_base);
-  const dealAmount=Number(document.getElementById('gt-amount').value)||listPrice; // 實際成交金額
+  const _dealRaw=document.getElementById('gt-amount').value, _dealNum=Number(_dealRaw);
+  /* 明確填 0＝零元銷售（業主確認）；不能用 || 把 0 改成牌價。空白仍沿用原牌價預設。 */
+  const dealAmount=_dealRaw.trim()!=='' && _dealNum===0 ? 0 : (_dealNum||listPrice);
   /* 2026-09-07：建約那條路沒有這個欄位了（付款方式留給櫃檯收款那一步決定，
      見 grFillApply 讀的 gr-method）。欄位不在就先給 cash，
      送簽之前 grantReqSetSign 會用櫃檯選的那個重生合約內文。 */
@@ -66378,7 +66380,12 @@ async function openGrantApprove(id){
      所以標題列改成講合約金額（真正要對的那個數字），定價只在**不一樣**時才附註；
      收款資訊那一格整個拿掉，那一區從此只剩「收款方式」，與使用者的說法一致
      （「這裡只調整收款方式」）。 */
-  const _lp=Number(P.listPrice)||0, _dl=Number(P.dealAmount)||_lp;
+  const _lp=Number(P.listPrice)||0;
+  /* 合法的 $0 合約金額（全額加贈／招待）不能被 || 換成定價（2026-12-03）：
+     0 與 "0" 都是有效數字；空白／null／undefined／負數／非數字才視為「沒填」而沿用定價
+     （與下方隱藏欄 gr-amt 的挑值規則一致）。 */
+  const _dlRaw=P.dealAmount, _dlNum=Number(_dlRaw);
+  const _dl=(_dlRaw!=null && String(_dlRaw).trim()!=='' && Number.isFinite(_dlNum) && _dlNum>=0) ? _dlNum : _lp;
   const _ctAmtLine=`合約金額 $${_dl.toLocaleString()}`
     + ((_lp && _lp!==_dl) ? `（定價 $${_lp.toLocaleString()}）` : '');
   const _signOpen  = !!(c && !c.signed_at);
