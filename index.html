@@ -16130,8 +16130,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261203.2353';
-const APP_VERSION_LABEL = 'v261203.2353';
+const APP_VERSION = '261204.0855';
+const APP_VERSION_LABEL = 'v261204.0855';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -51535,6 +51535,7 @@ async function doSaleUndo(kind,id){ return onceAct('undo:'+kind+':'+id, ()=>_doS
 async function _doSaleUndo(kind,id){
   const done=cxBusy('退回中…');
   const _undoPurIds=(kind==='pur')?[id]:[];   // 有開發票的話，退回時要跟著作廢（2026-08-11）
+  let _legacyUndo=false, _legacyStage='';
   try{
     if(kind==='tk'){
       const tk=await dbGet('member_tickets',id);
@@ -51557,36 +51558,42 @@ async function _doSaleUndo(kind,id){
         }
       }
       /* 舊票（部署前建立、沒有結帳紀錄）：用過折抵券的不自動還券（沒有精確紀錄，備註搜尋會錯退他人），請人工調整 */
-      try{
-        const _pu=((await dbGetAll('purchases').catch(()=>[]))||[]).filter(pp=>pp&&pp.ticket_id===id);
-        if(_pu.some(pp=>/折抵券×\d+/.test(String(pp.note||'')))){
-          done(); showToast('這張票用過折抵券，沒有精確的扣券紀錄，系統不自動還券。請先到會員票券以〔調整折抵券〕處理，再回來退回。', 9000); return; }
-      }catch(_){}
+      _legacyUndo=true;
+      /* 必要資料先讀齊；讀取失敗不是空清單，任何一步失敗都不能繼續作廢。
+         這仍是前端多步寫入，先前成功的操作不會因後續 throw 而回滾。 */
+      _legacyStage='讀取收款紀錄';
+      const purs=await dbGetAll('purchases');
+      if(!Array.isArray(purs)) throw new Error('收款紀錄讀取不完整');
+      const _pu=purs.filter(pp=>pp&&pp.ticket_id===id);
+      if(_pu.some(pp=>/折抵券×\d+/.test(String(pp.note||'')))){
+        done(); showToast('這張票用過折抵券，沒有精確的扣券紀錄，系統不自動還券。請先到會員票券以〔調整折抵券〕處理，再回來退回。', 9000); return; }
+      _legacyStage='讀取合約';
+      const cs=await dbGetAll('contracts');
+      if(!Array.isArray(cs)) throw new Error('合約讀取不完整');
+      _legacyStage='讀取發放紀錄';
+      const rs=await dbGetAll('ticket_grant_requests');
+      if(!Array.isArray(rs)) throw new Error('發放紀錄讀取不完整');
       // ② 購買紀錄刪掉（誤植不該留在營收裡）
-      try{
-        const purs=(await dbGetAll('purchases').catch(()=>[]))||[];
-        for(const pp of purs) if(pp && pp.ticket_id===id){ _undoPurIds.push(pp.id); await dbDel('purchases',pp.id); }
-      }catch(e){ console.error('刪購買紀錄失敗',e); }
+      _legacyStage='退回收款紀錄';
+      for(const pp of purs) if(pp && pp.ticket_id===id){ _undoPurIds.push(pp.id); await dbDel('purchases',pp.id); }
       // ③ 合約作廢
-      try{
-        const cs=(await dbGetAll('contracts').catch(()=>[]))||[];
-        for(const c of cs) if(c && c.ticket_id===id) await dbDel('contracts',c.id);
-      }catch(_){}
+      _legacyStage='處理合約';
+      for(const c of cs) if(c && c.ticket_id===id) await dbDel('contracts',c.id);
       // ④ 審核紀錄標成已退回（有走審核那條才有）
-      try{
-        const rs=(await dbGetAll('ticket_grant_requests').catch(()=>[]))||[];
-        for(const r of rs) if(r && r.ticket_id===id && r.status==='issued'){
-          r.status='cancelled'; r.cancel_reason='當天整筆退回（輸入錯誤）';
-          r.reviewed_by=SESSION.id; r.reviewed_at=new Date().toISOString();
-          await dbPut('ticket_grant_requests',r);
-        }
-      }catch(_){}
+      _legacyStage='更新發放紀錄';
+      for(const r of rs) if(r && r.ticket_id===id && r.status==='issued'){
+        r.status='cancelled'; r.cancel_reason='當天整筆退回（輸入錯誤）';
+        r.reviewed_by=SESSION.id; r.reviewed_at=new Date().toISOString();
+        await dbPut('ticket_grant_requests',r);
+      }
       // ⑤ 票券本身：留著但作廢，帳本看得到來龍去脈
+      _legacyStage='記錄票券異動';
       await logTicket(id,'adjust',0,null,SESSION.id,'售票整筆退回（當天，輸入錯誤）');
       tk.status='refunded'; tk.sessions_remaining=0;
       tk.note=String(tk.note||'').trim()
         ? String(tk.note).trim()+`\n${ymd(TODAY)} 售票整筆退回（輸入錯誤）`
         : `${ymd(TODAY)} 售票整筆退回（輸入錯誤）`;
+      _legacyStage='更新票券';
       await dbPut('member_tickets',tk);
       dbCacheClear(['member_tickets','ticket_logs','purchases','contracts','ticket_grant_requests']);
     }else{
@@ -51633,11 +51640,21 @@ async function _doSaleUndo(kind,id){
     try{
       for(const pid of (_undoPurIds||[])) await invVoidForPurchase(pid, '銷售退回');
       if((_undoPurIds||[]).length) dbCacheClear(['invoices']);
-    }catch(e){ console.error('發票作廢失敗',e); }
+    }catch(e){ console.error('發票作廢失敗',e);
+      if(_legacyUndo){
+        done(); showToast('票券與收款退回已處理，發票狀態未確認。請核對原交易與發票，不要重複退回。', 10000); return;
+      }
+    }
     closeModal();
     showToast('已整筆退回');
     navTo(CUR_PAGE);
-  }catch(e){ done(); showToast('退回失敗：'+((e&&e.message)||e)); }
+  }catch(e){ done();
+    if(_legacyUndo){
+      dbCacheClear(['member_tickets','ticket_logs','purchases','contracts','ticket_grant_requests']);
+      showToast('退回未完成，請核對原交易；可能已有部分操作完成，請勿直接重試。'
+        +(_legacyStage?'（'+_legacyStage+'）':'')+' '+((e&&e.message)||e), 12000);
+    }else showToast('退回失敗：'+((e&&e.message)||e));
+  }
 }
 /* 最左邊那張直式卡：新約／續約／分期／抽獎（2026-08-24 使用者定案：
    「最左邊獨立一欄直式卡片 新約 續約 分期 抽獎」）——
