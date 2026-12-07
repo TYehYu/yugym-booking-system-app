@@ -16130,8 +16130,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261204.0855';
-const APP_VERSION_LABEL = 'v261204.0855';
+const APP_VERSION = '261206.2200';
+const APP_VERSION_LABEL = 'v261206.2200';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -19508,7 +19508,7 @@ async function staffSignIn(acct, pw, err, opts){
   if(!c){ try{ await sb.auth.signOut(); }catch(_){}
     if(err){ err.textContent='查無員工資料'; err.style.display='block'; } return true; }
   if(c.status!=='active'){ try{ await sb.auth.signOut(); }catch(_){}
-    if(err){ err.textContent='帳號尚未啟用，請聯繫管理員'; err.style.display='block'; } return true; }
+    if(err){ err.textContent=(c.status==='leave'?'舊留停帳號暫停登入，請聯繫業主':'帳號尚未啟用，請聯繫管理員'); err.style.display='block'; } return true; }
   void _quiet;
   // 首次登入：須改密碼+完善資料
   if(c.must_setup){
@@ -20401,6 +20401,7 @@ function verUpStart(){
   }
 }
 function enterApp(){
+  try{ HR08.onEnter(); }catch(_){}   /* HR08：進場即向後端確認留停狀態並啟動定時檢查 */
   document.getElementById('login-screen').classList.add('hidden');
   const app=document.getElementById('app-screen');
   app.classList.remove('hidden');
@@ -20698,6 +20699,7 @@ const ADMIN_NAV2=[
   {key:'g_supervisor', label:'班表', sup:true, fd:true, sub:[
     {label:'排班表', page:'coach_shifts', fd:true},
     {label:'教練值班時段', page:'coach_duty_week', fd:true},
+    {label:'留停待核事項', page:'hr08_review', mgr:true},   /* HR08：業主與主管；櫃檯不顯示，實際授權由後端判定 */
   ]},
 ];
 // 舊群組 key → 新群組（navTo/外部呼叫點相容用；勿刪，全檔多處仍傳舊 key）
@@ -21027,7 +21029,7 @@ function visibleGroups(){
        但**店長教練也是教練**，limited 這條會把它一起濾掉。
        用 wpEnabled() 判：櫃檯不是 teachable 所以照樣看不到，店長教練看得到。 */
     .filter(g=>!limited||g.fd||g.sup||(g.key==='g_train'&&wpEnabled())).map(g=>{
-    if(!limited||g.sup) return g;
+    if(!limited||g.sup) return (isFd&&g.sup)?Object.assign({},g,{sub:g.sub.filter(x=>!x.mgr)}):g;
     /* ⚠ 同上：g_train 的子項目也沒有 fd，不放行的話 sub 會被濾空、整組又被下面那行丟掉。
        這是同一個 bug 的第二半 —— 只改上面那條過濾，店長教練仍然看不到。 */
     if(g.key==='g_train') return g;
@@ -21367,6 +21369,7 @@ function openMoreMenu(){
        底部看得到了，選單裡再放一次就是同一個入口兩條路。 */
     items+=`<div class="more-sep"></div>`;
   }
+  if(role==='admin'||(role==='coach'&&SESSION.is_manager)) items+=`<button class="more-item" onclick="closeModal();navTo('hr08_review')">${moreIc('staff')}留停待核事項</button>`;   /* HR08（手機入口；授權由後端判定） */
   if(role==='coach') items+=`<button class="more-item" onclick="closeModal();openCoachProfile()">${moreIc('profile')}個人資料</button>`;
   if(role==='member') items+=`<button class="more-item" onclick="closeModal();openFamilyShare()">${moreIc('family')}家庭成員</button>`;   // 家庭共享（2026-07-29）
   items+=`<button class="more-item" onclick="closeModal();acctPhotoPick()">${moreIc('camera')}上傳大頭照</button>`;   // 本人大頭貼（2026-08-12；0822 改名）
@@ -21556,6 +21559,7 @@ function inkApply(){ try{ document.body.classList.toggle('ink', inkOn()); }catch
 window.addEventListener('resize', ()=>{ try{ inkApply(); }catch(_){} });
 window.addEventListener('orientationchange', ()=>{ setTimeout(()=>{ try{ inkApply(); }catch(_){} },200); });
 function navTo(key, gkey){
+  if(typeof HR08!=='undefined'&&HR08.navGuard&&!HR08.navGuard(key)) return;   /* HR08：留停員工只能進本人頁；既有 session 也會受限（見 HR08 模組） */
   inkApply();
   /* 課表抽屜的頂列是露出來的（見 #tl-sheet 那條 top 規則），所以換頁點得到 ——
      換頁就把它收掉，否則舊的課表會浮在新頁面上。 */
@@ -50611,7 +50615,7 @@ function normEmp(v){
   if(v==='workstudy') return 'intern';      // 工讀
   return v||'full_time';
 }
-const STAFF_STATUS={active:'在職',unpaid_leave:'留職停薪',inactive:'已停用',resigned:'已停用'};
+const STAFF_STATUS={active:'在職',leave:'舊留停（待處理）',unpaid_leave:'舊留停（待處理）',inactive:'已停用',resigned:'已停用'};   /* HR08：status=leave 是舊留停（入口已停用，資料庫沒有 unpaid_leave 這個值）；新留停看 HR08 事件 */
 // ── 薪資制度模板（依員工類型，統一五大區塊）──
 // 五大項：base_salary 底薪 / 教練課費(pt_mode tier|flat) / pt_bonus 達標獎金 / group_per_head 團課人頭 / duty_hourly 值班時薪
 const SALARY_TPL_DEFAULT = {
@@ -52409,7 +52413,7 @@ function calcSalary(emp, ptDone, groupHeads, dutyHours, leave, classOverlap, ext
     grossPay, netPay,
     total: grossPay }; // total 維持＝應發，相容既有顯示
 }
-const STAFF_STATUS_TAG={active:'tag-ok',unpaid_leave:'tag-warn',inactive:'tag-danger',resigned:'tag-danger'};
+const STAFF_STATUS_TAG={active:'tag-ok',leave:'tag-warn',unpaid_leave:'tag-warn',inactive:'tag-danger',resigned:'tag-danger'};
 // 可編輯排班：管理員、店長(is_manager)——主管旗標只影響津貼（2026-07-27）
 let _canEditShifts=false;
 async function checkCanEditShifts(){
@@ -54773,7 +54777,7 @@ function stSetMonth(v){
 const STAFF_HUB={mode:'directory',query:'',type:'',status:'active',rows:[],attendance:[],requests:[],loaded:false};
 function staffHubType(e){ return PAY_LABEL[stEtNow(e,stMonthCur())]||'未設定'; }
 function staffHubJob(e){ return jobTitleTx(e.job_title)||(e.role==='front_desk'?'櫃檯':e.can_teach!==false?'教練':'行政'); }
-function staffHubStatus(e){ return e.invite_status==='pending'?'待設定':e.status==='active'?'在職':e.status==='unpaid_leave'?'留停':'已停用'; }
+function staffHubStatus(e){ return e.invite_status==='pending'?'待設定':e.status==='active'?'在職':(e.status==='leave'||e.status==='unpaid_leave')?'舊留停（待處理）':'已停用'; }   /* HR08：修正舊版把 status=leave 顯示成「已停用」；HR08 事件留停見員工詳情→任用與年資 */
 function staffHubTenure(hire,asOf){
   const a=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(hire||'')),b=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(asOf||''));
   if(!a||!b||String(hire)>String(asOf)) return '—';
@@ -54988,7 +54992,7 @@ async function staffHubProfile(id,tab){
   const attr=staffHubAttr(e.id),tabs=[['employment','任用與年資'],['attendance','出勤與休假'],['salary','薪資'],['insurance','勞健保']];
   const field=(label,value)=>`<div class="sh-field"><span>${label}</span><strong>${escH(value==null||value===''?'未設定':String(value))}</strong></div>`;
   let content='';
-  if(tab==='employment')content=field('職務',staffHubJob(e))+field('任用類型',staffHubType(e))+field('系統權限',{admin:'管理員',coach:'教練帳號',front_desk:'櫃檯帳號'}[e.role])+field('到職日',e.hire_date)+field('年資',staffHubTenure(e.hire_date,ymd(TODAY)))+field('在職狀態',staffHubStatus(e));
+  if(tab==='employment')content=field('職務',staffHubJob(e))+field('任用類型',staffHubType(e))+field('系統權限',{admin:'管理員',coach:'教練帳號',front_desk:'櫃檯帳號'}[e.role])+field('到職日',e.hire_date)+field('年資',staffHubTenure(e.hire_date,ymd(TODAY)))+field('在職狀態',staffHubStatus(e))+'<div id="hr08-owner-panel" class="hr08-panel"><div class="hr08-muted">讀取留停狀態…</div></div>';
   if(tab==='attendance'){
     /* 特休併進這裡（2026-11-25）：原本是員工管理的獨立「特休」頁籤。帳戶算法不變（annualLeaveAccount），編輯走原本的 openLeaveEdit。 */
     let leave=field('特休','—');
@@ -55010,6 +55014,7 @@ async function staffHubProfile(id,tab){
   if(tab==='insurance')content=field('投保級距',e.insured_grade)+field('勞保狀態',{enrolled:'投保中',withdrawn:'已退保'}[e.labor_insurance_status]||'未設定')+field('健保狀態',{enrolled:'投保中',withdrawn:'已退保'}[e.health_insurance_status]||'未設定');
   if(leaveFinanceEnabled()&&_profileOwner!==leaveOwner())return;
   showModal(`<div class="ui-modal"></div><section class="staff-v2 sh-profile"><div class="sh-profile-head">${staffHubIcon('people')}<div><h2>${escH(e.name||'員工檔案')}</h2><p>${escH(staffHubJob(e))} · ${escH(staffHubType(e))}</p></div></div><div class="ui-tabs sh-profile-tabs" role="tablist" aria-label="員工檔案">${tabs.map(([k,l])=>`<button class="ui-tab" role="tab" aria-selected="${tab===k}" onclick="staffHubProfile(${attr},'${k}')">${l}</button>`).join('')}</div><div class="sh-profile-body">${content}</div><div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">關閉</button><button class="ui-btn ui-btn--primary" onclick="closeModal();openPersonProfile('employee',${attr})">完整資料與編輯</button></div></section>`);
+  if(tab==='employment'){ try{ HR08.mountOwner(e.id,e.name); }catch(_){} }
 }
 
 /* 本月統計（教練課／團課／續約／工時／實領薪資）——原本寫在 renderStaffList 裡，
@@ -55128,7 +55133,7 @@ async function renderStaffList(){
     if(c.invite_status==='pending') return 'pending';
     if(c.must_setup) return 'setup';
     if(c.status==='inactive'||c.status==='resigned') return 'inactive';
-    if(c.status==='unpaid_leave') return 'unpaid_leave';
+    if(c.status==='unpaid_leave'||c.status==='leave') return 'unpaid_leave';
     return 'active';
   };
   const statusBadge=c=>{
@@ -57816,7 +57821,8 @@ function ppFieldEdit(f){
   }
   let ctrl;
   if(f.type==='select'){
-    const opts = f.optsKey ? (PP.ctx[f.optsKey]||[]) : (f.opts||[]);
+    let opts = f.optsKey ? (PP.ctx[f.optsKey]||[]) : (f.opts||[]);
+    if(f.id==='status' && String(d.status)!=='leave') opts=opts.filter(([v])=>v!=='leave');   /* HR08：舊留停入口停用——只有本來就是舊留停的人才保留這個選項（避免編輯時被改成在職） */
     ctrl=`<select class="pp-in" id="${id}">${opts.map(([v,t])=>
       `<option value="${v}"${String(d[f.id]||'')===String(v)?' selected':''}>${t}</option>`).join('')}</select>`;
   }else if(f.type==='checkbox'){
@@ -61253,7 +61259,7 @@ async function _openStaffEdit_deprecated(id){
     <div class="form-row"><label>在職狀態</label>
       <select id="se-status">
         <option value="active" ${c.status==='active'?'selected':''}>在職</option>
-        <option value="unpaid_leave" ${c.status==='unpaid_leave'?'selected':''}>留職停薪</option>
+        ${(c.status==='leave'||c.status==='unpaid_leave')?`<option value="${c.status}" selected>舊留停（入口已停用，不可新設）</option>`:''}
         <option value="inactive" ${(c.status==='inactive'||c.status==='resigned')?'selected':''}>已停用</option>
       </select>
     </div>
@@ -61284,6 +61290,7 @@ function inviteLink(token){
 function copyInvite(token){copyText(inviteLink(token));}
 /* 快捷切換員工狀態（在職 active / 留職停薪 unpaid_leave / 已停用 inactive） */
 async function setStaffStatus(id,status){
+  if(status==='unpaid_leave'||status==='leave'){ showToast('舊留停入口已停用；留職停薪請由老闆在員工詳情→任用與年資辦理'); return; }   /* HR08 */
   const c=await dbGet('coaches',id);
   if(!c){showToast('找不到員工');return;}
   // 安全防呆：不可停用「唯一的在職管理員」，否則將無人能進入後台
@@ -67630,7 +67637,7 @@ PAGES.coach_today=async function(){
   const today=ymd(TODAY);
   const me=allStaff.find(c=>c.id===SESSION.id)||{};
   // 緊急修復橫幅（保留）
-  const noAdmin = !allStaff.some(s=>s.role==='admin');
+  const noAdmin = !allStaff.some(s=>s.role==='admin') && HR08.adminListTrusted(allStaff);   /* HR08：受限（留停）員工讀不到管理員列，不可誤報「沒有管理員」 */
   const fixBanner = noAdmin ? `<div class="card" style="border:2px solid var(--gold);background:#fbf6ea;">
     <div style="font-weight:600;color:var(--green);margin-bottom:6px;">⚠ 系統目前沒有管理員</div>
     <div style="font-size:12.5px;color:var(--t2);line-height:1.8;margin-bottom:12px;">偵測到目前沒有任何管理員帳號。你可以將目前登入的帳號（${SESSION.name||SESSION.id}）設為管理員，以恢復後台管理權限。</div>
@@ -69845,6 +69852,7 @@ function coachDashShowDay(ds, bookings, shifts, memMap){
 async function emergencySelfAdmin(){
  try{
   const all=await dbGetAll('coaches');
+  if(!HR08.adminListTrusted(all)){ showToast('無法確認系統是否真的沒有管理員（目前帳號讀不到完整員工名單），已取消。請聯絡業主。'); return; }   /* HR08 */
   if(all.some(s=>s.role==='admin')){ showToast('系統已有管理員，無需修復'); navTo('coach_today'); return; }
   const me=await dbGet('coaches',SESSION.id);
   if(!me){ showToast('找不到目前帳號資料'); return; }
@@ -84438,5 +84446,276 @@ if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); });
 }
 </script>
+<style id="hr08-style">
+.hr08-panel{margin-top:14px;padding:14px;border:1px solid #deddd5;border-radius:12px;background:#fbfaf6}
+.hr08-panel h3{margin:0 0 8px;font-size:15px;color:#245b46}
+.hr08-muted{color:#6b6b60;font-size:12.5px;line-height:1.7}
+.hr08-warn{background:#fbf6ea;border:1px solid #d9b96a;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.7;margin:8px 0}
+.hr08-err{background:#fdf0ee;border:1px solid #d98b80;border-radius:8px;padding:8px 10px;font-size:13px;color:#8a2a1c;margin:8px 0}
+.hr08-ok{background:#edf6f0;border:1px solid #8fc3a2;border-radius:8px;padding:8px 10px;font-size:13px;color:#1f5a3a;margin:8px 0}
+.hr08-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.hr08-badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;background:#e8e6dc;color:#444}
+.hr08-badge.warn{background:#f6e7c1;color:#7a5a10}.hr08-badge.ok{background:#d8eddf;color:#1f5a3a}.hr08-badge.off{background:#ececec;color:#777}
+.hr08-form{border:1px dashed #b8b6a8;border-radius:10px;padding:10px;margin:8px 0;background:#fff}
+.hr08-form label{display:block;font-size:12.5px;color:#555;margin:8px 0 3px}
+.hr08-form input,.hr08-form select,.hr08-form textarea{width:100%;box-sizing:border-box;padding:8px;border:1px solid #cfcdc0;border-radius:8px;font:inherit;font-size:14px}
+.hr08-form textarea{min-height:64px}
+.hr08-tw{overflow-x:auto}.hr08-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.hr08-tbl th,.hr08-tbl td{border-bottom:1px solid #e6e4da;padding:6px 8px;text-align:left;vertical-align:top}
+.hr08-case{border:1px solid #deddd5;border-radius:10px;padding:10px;margin:10px 0;background:#fff}
+.hr08-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;margin:8px 0}
+.hr08-item{border:1px solid #e6e4da;border-radius:8px;padding:8px;font-size:12.5px}
+.hr08-btn{padding:8px 14px;border-radius:8px;border:1px solid #245b46;background:#fff;color:#245b46;font:inherit;font-size:13.5px;cursor:pointer;min-height:38px}
+.hr08-btn.primary{background:#245b46;color:#fff}.hr08-btn[disabled]{opacity:.5;cursor:not-allowed}
+#hr08-bar{display:none;position:sticky;top:0;z-index:30;background:#f4f2ea;border-bottom:1px solid #deddd5;padding:8px 10px;overflow-x:auto;white-space:nowrap}
+body.hr08-restricted #hr08-bar{display:block}
+#hr08-bar button{margin-right:6px}
+#hr08-bar button.on{background:#245b46;color:#fff}
+body.hr08-restricted #sidenav,body.hr08-restricted #bottom-nav,body.hr08-restricted #mc-sidebar,body.hr08-restricted #acct-profile,body.hr08-restricted #acct-punchfix,body.hr08-restricted #acct-preview,body.hr08-restricted #acct-changepw,body.hr08-restricted #acct-leave-choice{display:none!important}
+@media (max-width:640px){.hr08-items{grid-template-columns:1fr}.hr08-btn{min-height:44px}}
+</style>
+<script id="hr08-module">
+/* ═══ HR08 留職停薪前端（2026-12-06 候選；後端契約見 RPC_CONTRACT.md）═══
+   原則：畫面隱藏不算守門——所有寫入都由後端 RPC 判定（42501 HR08.FORBIDDEN）；本檔只負責呈現後端結果。
+   讀取失敗一律顯示錯誤與重試，不顯示成空資料；寫入逾時／未知結果用同一個 p_op 重送，不重複。 */
+const HR08={
+  st:null, loaded:false, restricted:false, lastErr:null, tab:'home', _timer:null, _lastChk:0, _chkBusy:false, _gen:0, busy:{}, cur:null, mgr:null,
+  PH:{none:'在職（無留停）',scheduled:'留停待生效',on_leave:'留停中',awaiting_return_confirmation:'預計復職日已過・待確認實際復職',return_scheduled:'復職待生效',returned:'已復職'},
+  KIND:{start:'留停開始',extend:'留停展延',return:'實際復職'},
+  MODS:{schedule:'班表與支援',attendance:'出勤紀錄',coach_booking:'課程與預約',payroll:'薪資',seniority_leave:'年資與特休',insurance:'勞健保'},
+  OUT:{pending:'待核',no_change:'核對無需更正',corrected:'已更正'},
+  MGR_MODS:['schedule','attendance','coach_booking'],
+  esc(s){ return escH(s==null?'':String(s)); },
+  errText(e){
+    const m=String((e&&e.message)||e||''), c=e&&e.code;
+    if(/permission denied for function/i.test(m)) return '系統維護中，暫停辦理（唯讀頁面仍可使用）。';
+    const mm=/^HR08\.([A-Z_0-9]+):\s*([\s\S]*)$/.exec(m);
+    if(mm){ if(mm[1]==='VERSION_CONFLICT') return '資料已被更新，請重新整理後再試。（'+mm[2]+'）';
+      if(mm[1]==='FORBIDDEN') return '後端判定：你沒有這項操作的授權。（'+mm[2]+'）'; return mm[2]||mm[1]; }
+    if(c==='42501') return '沒有權限。'; return m||'操作失敗';
+  },
+  async call(fn,args){
+    try{
+      const r=await Promise.race([sb.rpc(fn,args||{}), new Promise((_,rej)=>setTimeout(()=>rej(new Error('__timeout')),20000))]);
+      if(r.error&&!r.error.code&&/failed to fetch|networkerror|load failed|network request failed|aborterror/i.test(String(r.error.message||''))) return {ok:false,unknown:true,msg:'連線逾時或中斷，結果未知。請按「重新送出」（系統沿用同一個識別碼，不會重複辦理），或重新整理後確認目前狀態。'};
+      if(r.error) return {ok:false,error:r.error,msg:HR08.errText(r.error),forbidden:/HR08\.FORBIDDEN|HR08\.NOT_STAFF/.test(r.error.message||'')||r.error.code==='42501'};
+      return {ok:true,data:r.data};
+    }catch(e){ return {ok:false,unknown:true,msg:'連線逾時或中斷，結果未知。請按「重新送出」（系統沿用同一個識別碼，不會重複辦理），或重新整理後確認目前狀態。'}; }
+  },
+  op(intent){ const k='hr08op:'+intent; let v=sessionStorage.getItem(k); if(!v){ v='ui-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10); sessionStorage.setItem(k,v); } return v; },
+  opDone(intent){ sessionStorage.removeItem('hr08op:'+intent); },
+  /* 寫入共用流程：防重複送出、未知結果保留 op、成功／明確失敗清除 op */
+  async write(key,btn,fn,args,intent){
+    if(HR08.busy[key]) return null; HR08.busy[key]=true; const old=btn?btn.textContent:''; if(btn){ btn.disabled=true; btn.textContent='處理中…'; }
+    try{
+      const r=await HR08.call(fn,Object.assign({p_op:HR08.op(intent)},args));
+      if(!r.unknown) HR08.opDone(intent);
+      return r;
+    } finally { HR08.busy[key]=false; if(btn){ btn.disabled=false; btn.textContent=old; } }
+  },
+  d(v){ return v?String(v).slice(0,10):'—'; },
+  /* ── 既有 session 的限制：進場、定時、換頁、回到分頁時都會向後端確認 ── */
+  onEnter(){
+    if(!SESSION||SESSION.role==='member') return;
+    clearInterval(HR08._timer); HR08._timer=setInterval(()=>{ if(!document.hidden) HR08.check(); },30000);
+    if(!HR08._vis){ HR08._vis=true; document.addEventListener('visibilitychange',()=>{ if(!document.hidden) HR08.check(true); }); }
+    HR08.check(true);
+  },
+  async check(force){
+    if(!SESSION||SESSION.role==='member'||HR08._chkBusy) return;
+    const now=Date.now(); if(!force&&now-HR08._lastChk<5000) return; HR08._chkBusy=true; HR08._lastChk=now;
+    try{
+      const r=await HR08.call('hr08_my_status',{});
+      if(r.ok){ const prev=HR08.restricted; HR08.st=r.data; HR08.loaded=true; HR08.lastErr=null; const nowR=!!(r.data&&r.data.work_blocked);
+        if(nowR&&!prev) HR08.enterRestricted(); else if(!nowR&&prev){ showToast('留停限制已解除，重新載入…'); setTimeout(()=>location.reload(),600); } }
+      else if(r.error&&/HR08\.NOT_ACTIVE/.test(r.error.message||'')){ showToast('此帳號已停用，將登出'); setTimeout(()=>{ try{ doLogout(); }catch(_){ location.reload(); } },800); }
+      else HR08.lastErr=r.msg;
+    } finally { HR08._chkBusy=false; }
+  },
+  navGuard(key){
+    if(!SESSION||SESSION.role==='member') return true;
+    if(!HR08.restricted){ HR08.check(); return true; }
+    if(key==='staff_leave_choices'||key==='hr08_self') return true;
+    HR08.showRestricted(HR08.tab||'home'); return false;
+  },
+  adminListTrusted(list){ return !!(HR08.loaded&&HR08.st&&!HR08.st.work_blocked&&Array.isArray(list)&&list.length>=2); },
+  /* ── 留停員工受限介面（D20 六項）── */
+  /* 年度選擇（R07）頁只有在該頁實際存在於此版本時才列出；未發布的人事模組不顯示成可用（D20＋共同要求） */
+  TABS_ALL:[['home','人事與年資'],['salary','薪資紀錄'],['attendance','出勤紀錄'],['leave','特休'],['choice','年度選擇'],['notif','通知']],
+  get TABS(){ return HR08.TABS_ALL.filter(([k])=>k!=='choice'||(typeof PAGES!=='undefined'&&typeof PAGES.staff_leave_choices==='function')); },
+  enterRestricted(){
+    HR08.restricted=true; document.body.classList.add('hr08-restricted'); HR08.ensureBar();
+    try{ closeModal(); }catch(_){}
+    HR08.showRestricted(HR08.tab||'home');
+    /* 進場時既有頁面可能晚一步才畫完而蓋掉本人頁；受限期間每秒確認一次內容仍是本人頁（只讀 DOM，不打後端） */
+    if(!HR08._wd) HR08._wd=setInterval(()=>{ try{ if(HR08.restricted&&CUR_PAGE==='hr08_self'&&!C.querySelector('.hr08-panel')) HR08.showRestricted(HR08.tab||'home'); }catch(_){} },1000);
+  },
+  ensureBar(){
+    let b=document.getElementById('hr08-bar');
+    if(!b){ b=document.createElement('div'); b.id='hr08-bar'; C.parentNode.insertBefore(b,C); }
+    b.innerHTML=HR08.TABS.map(([k,t])=>`<button class="hr08-btn${HR08.tab===k?' on':''}" onclick="HR08.showRestricted('${k}')">${t}</button>`).join('');
+  },
+  async showRestricted(tab){
+    HR08.tab=tab; HR08.ensureBar(); CUR_PAGE='hr08_self';
+    if(tab==='choice'){ CUR_PAGE='staff_leave_choices'; try{ await PAGES.staff_leave_choices(); }catch(e){ C.innerHTML=HR08.errBox('年度選擇讀取失敗：'+HR08.errText(e),"HR08.showRestricted('choice')"); } return; }
+    const gen=++HR08._gen; C.innerHTML='<div class="hr08-panel"><div class="hr08-muted">讀取中…</div></div>';
+    const intro=`<div class="hr08-warn">你目前處於<b>留職停薪</b>，只開放查閱本人資料。預計復職日只是提醒，<b>不會自動恢復工作權限</b>；實際復職須由老闆辦理。</div>`;
+    let html;
+    try{ html=await HR08.restrictedPage(tab); }catch(e){ html=HR08.errBox('讀取失敗：'+e.message,`HR08.showRestricted('${tab}')`); }
+    if(gen!==HR08._gen) return; C.innerHTML=`<div class="hr08-panel">${intro}${html}</div>`;
+  },
+  errBox(msg,retry){ return `<div class="hr08-err">${HR08.esc(msg)}</div>${retry?`<button class="hr08-btn" onclick="${retry}">重新讀取</button>`:''}`; },
+  async need(fn,args){ const r=await HR08.call(fn,args||{}); if(!r.ok) throw new Error(r.msg); return r.data; },
+  async restrictedPage(tab){
+    if(tab==='home'){
+      const [st,pf]=await Promise.all([HR08.need('hr08_my_status'),HR08.need('hr08_my_profile')]);
+      const f=(l,v)=>`<div class="sh-field"><span>${l}</span><strong>${HR08.esc(v==null||v===''?'未設定':v)}</strong></div>`;
+      let tenure='—'; try{ tenure=pf.hire_date?staffHubTenure(pf.hire_date,ymd(TODAY)):'未設定到職日'; }catch(_){}
+      const ev=(st.events||[]).map(e=>`<tr><td>${HR08.esc(HR08.KIND[e.kind]||e.kind)}</td><td>${HR08.d(e.effective_from)}</td><td>${HR08.d(e.expected_return)}</td><td>${HR08.d(e.actual_return)}</td></tr>`).join('');
+      return `<h3>本人人事資料</h3>${f('姓名',pf.name)}${f('職稱',pf.job_title)}${f('到職日',pf.hire_date)}${f('年資（含留停期間）',tenure)}${f('目前狀態',HR08.PH[st.phase]||st.phase)}${f('營運日期',st.today)}
+        <h3 style="margin-top:14px">留停紀錄</h3>${ev?`<div class="hr08-tw"><table class="hr08-tbl"><tr><th>事項</th><th>生效日</th><th>預計復職</th><th>實際復職</th></tr>${ev}</table></div>`:'<div class="hr08-muted">沒有留停事件。</div>'}`;
+    }
+    if(tab==='salary'){
+      const rows=await HR08.need('hr08_my_salary'); const n=v=>v==null?'—':Number(v).toLocaleString();
+      return `<h3>本人薪資紀錄</h3>${rows.length?`<div class="hr08-tw"><table class="hr08-tbl"><tr><th>月份</th><th>實領</th><th>私人課</th><th>團課</th><th>值班</th><th>續約</th><th>備註</th></tr>${rows.map(r=>`<tr><td>${HR08.esc(r.ym)}</td><td>${n(r.net)}</td><td>${n(r.pt)}</td><td>${n(r.grp)}</td><td>${n(r.duty)}</td><td>${n(r.renew)}</td><td>${HR08.esc(r.note||'')}</td></tr>`).join('')}</table></div>`:'<div class="hr08-muted">目前沒有薪資紀錄（查詢成功，確實沒有資料）。</div>'}`;
+    }
+    if(tab==='attendance'){
+      const to=ymd(TODAY), fromD=new Date(TODAY); fromD.setDate(fromD.getDate()-90); const from=ymd(fromD);
+      const rows=await HR08.need('hr08_my_attendance',{p_from:from,p_to:to});
+      return `<h3>本人出勤紀錄（近 90 天：${from} ～ ${to}）</h3>${rows.length?`<div class="hr08-tw"><table class="hr08-tbl"><tr><th>日期</th><th>上班</th><th>下班</th><th>工時</th><th>備註</th></tr>${rows.map(r=>`<tr><td>${HR08.esc(r.date)}</td><td>${HR08.esc(r.clock_in||'—')}</td><td>${HR08.esc(r.clock_out||'—')}</td><td>${HR08.esc(r.work_hours==null?'—':r.work_hours)}</td><td>${HR08.esc(r.note||'')}</td></tr>`).join('')}</table></div>`:'<div class="hr08-muted">這段期間沒有出勤紀錄（查詢成功，確實沒有資料）。</div>'}`;
+    }
+    if(tab==='leave'){
+      const s=await HR08.need('hr08_my_leave_summary'); const f=(l,v)=>`<div class="sh-field"><span>${l}</span><strong>${HR08.esc(v==null?'—':v)}</strong></div>`;
+      return `<h3>本人特休資料</h3>${f('帳戶年度',s.al_account_year)}${f('本年度應給（小時）',s.annual_leave_total)}${f('已用（小時）',s.annual_leave_used)}${f('結轉（小時）',s.al_carry_hours)}${f('已賺（小時）',s.al_earned_hours)}${f('最近結算年度',s.al_settled_year)}<div class="hr08-muted" style="margin-top:8px">符合資格的年度選擇請至「年度選擇」。</div>`;
+    }
+    if(tab==='notif'){
+      const {data,error}=await sb.from('notifications').select('id,title,body,read,created_at').eq('recipient_id',SESSION.id).order('created_at',{ascending:false}).limit(60);
+      if(error) throw new Error(HR08.errText(error));
+      const un=(data||[]).filter(n=>!n.read).length;
+      return `<h3>本人通知（未讀 ${un}）</h3>${un?`<button class="hr08-btn" onclick="HR08.markRead(null,this)">全部標為已讀</button>`:''}${(data||[]).length?(data||[]).map(n=>`<div class="hr08-case"><b>${HR08.esc(n.title||'通知')}</b> <span class="hr08-muted">${HR08.d(n.created_at)}</span><div class="hr08-muted">${HR08.esc(n.body||'')}</div>${n.read?'<span class="hr08-badge off">已讀</span>':`<button class="hr08-btn" onclick="HR08.markRead('${HR08.esc(n.id)}',this)">標為已讀</button>`}</div>`).join(''):'<div class="hr08-muted">沒有通知（查詢成功，確實沒有資料）。</div>'}`;
+    }
+    return '';
+  },
+  async markRead(id,btn){
+    if(btn){ btn.disabled=true; }
+    let q=sb.from('notifications').update({read:true}).eq('recipient_id',SESSION.id); q=id?q.eq('id',id):q.eq('read',false);
+    const {error}=await q; if(error){ showToast('標示已讀失敗：'+HR08.errText(error)); if(btn) btn.disabled=false; return; }
+    HR08.showRestricted('notif');
+  },
+  /* ── 業主：員工詳情→任用與年資 ── */
+  async mountOwner(empId,empName){
+    if(empName){ window._hr08names=window._hr08names||{}; window._hr08names[empId]=empName; }   /* 姓名取自已在畫面上的員工資料，不另外查詢、不擴大任何人的讀取範圍 */
+    const box=document.getElementById('hr08-owner-panel'); if(!box) return; const gen=++HR08._gen;
+    box.innerHTML='<div class="hr08-muted">讀取留停狀態…</div>';
+    const r=await HR08.call('hr08_leave_state',{p_employee:empId}); if(gen!==HR08._gen||!document.getElementById('hr08-owner-panel')) return;
+    if(!r.ok){
+      box.innerHTML=r.forbidden?`<h3>留職停薪</h3><div class="hr08-muted">留停辦理、展延與復職僅限受控老闆；你的帳號未獲後端授權（由伺服器判定，不是畫面隱藏）。</div>`
+        :`<h3>留職停薪</h3>${HR08.errBox('讀取留停狀態失敗：'+r.msg,`HR08.mountOwner('${HR08.esc(empId)}')`)}`;
+      return; }
+    HR08.cur={emp:empId,state:r.data}; HR08.renderOwner();
+    HR08.loadReviews(empId);
+  },
+  renderOwner(){
+    const {emp,state:s}=HR08.cur, box=document.getElementById('hr08-owner-panel'); if(!box) return; const ph=s.phase;
+    const canStart=(ph==='none'||ph==='returned')&&!s.legacy_leave, canExt=['scheduled','on_leave','awaiting_return_confirmation'].includes(ph), canRet=canExt;
+    const ev=(s.events||[]).map(e=>`<tr><td>${e.seq}</td><td>${HR08.esc(HR08.KIND[e.kind]||e.kind)}</td><td>${HR08.d(e.effective_from)}</td><td>${HR08.d(e.expected_return)}</td><td>${HR08.d(e.actual_return)}</td><td>${HR08.esc(e.reason||'')}</td><td>${HR08.d(e.recorded_at)}</td></tr>`).join('');
+    box.innerHTML=`<h3>留職停薪（HR08）</h3>
+      <div class="hr08-row"><span>目前有效任用：</span><span class="hr08-badge ${s.event_blocked?'warn':'ok'}">${HR08.esc(HR08.PH[ph]||ph)}</span><span class="hr08-badge ${s.work_blocked?'warn':'ok'}">工作權限：${s.work_blocked?'受限':'正常'}</span><span class="hr08-muted">營運日期 ${HR08.esc(s.today)}・版本 ${s.version}</span></div>
+      ${s.legacy_leave?`<div class="hr08-warn">此員工是<b>舊「留職停薪」狀態</b>（舊入口已停用）。不可在此辦理新留停；歷史確認前不會自動轉換或恢復工作權限。</div>`:''}
+      ${ph==='awaiting_return_confirmation'?`<div class="hr08-warn">預計復職日已過。<b>預計復職日不等於實際復職</b>，系統不會自動復職；確認後請辦理「實際復職」。</div>`:''}
+      ${ph==='return_scheduled'?`<div class="hr08-warn">已登錄未來的實際復職日，到期後工作權限才恢復。</div>`:''}
+      <div class="hr08-row"><button class="hr08-btn primary" ${canStart?'':'disabled'} onclick="HR08.openForm('start')">辦理留停</button><button class="hr08-btn" ${canExt?'':'disabled'} onclick="HR08.openForm('extend')">留停展延</button><button class="hr08-btn" ${canRet?'':'disabled'} onclick="HR08.openForm('return')">實際復職</button></div>
+      <div id="hr08-form"></div><div id="hr08-msg"></div>
+      <h3 style="margin-top:14px">留停歷史紀錄</h3>${ev?`<div class="hr08-tw"><table class="hr08-tbl"><tr><th>#</th><th>事項</th><th>生效日</th><th>預計復職</th><th>實際復職</th><th>原因</th><th>登錄時間</th></tr>${ev}</table></div>`:'<div class="hr08-muted">沒有留停事件。</div>'}
+      <h3 style="margin-top:14px">回溯待核事項（六項）</h3><div id="hr08-reviews"><div class="hr08-muted">讀取中…</div></div>`;
+  },
+  openForm(kind){
+    const s=HR08.cur.state, f=document.getElementById('hr08-form'), today=s.today;
+    const reason='<label>原因（必填，最多 500 字）</label><textarea id="hr08-f-reason" maxlength="500"></textarea>';
+    const body={
+      start:`<label>留停生效日（可回溯，不得早於到職日）</label><input type="date" id="hr08-f-a">
+             <label>預計復職日（選填，只是提醒，不會自動復職）</label><input type="date" id="hr08-f-b">${reason}`,
+      extend:`<label>新的預計復職日（必須晚於目前預計日）</label><input type="date" id="hr08-f-a">${reason}`,
+      return:`<label>實際復職日（不得晚於 ${HR08.esc(today)}）</label><input type="date" id="hr08-f-a" max="${HR08.esc(today)}">${reason}`}[kind];
+    f.innerHTML=`<div class="hr08-form"><b>${HR08.KIND[kind]}</b>${body}<div class="hr08-row"><button class="hr08-btn primary" id="hr08-f-go" onclick="HR08.submit('${kind}')">確認送出</button><button class="hr08-btn" onclick="document.getElementById('hr08-form').innerHTML=''">取消</button></div></div>`;
+  },
+  async submit(kind){
+    const {emp,state:s}=HR08.cur, v=id=>(document.getElementById(id)||{}).value||'', a=v('hr08-f-a'), b=v('hr08-f-b'), reason=v('hr08-f-reason').trim(), msg=document.getElementById('hr08-msg');
+    const bad=t=>{ msg.innerHTML=`<div class="hr08-err">${HR08.esc(t)}</div>`; };
+    if(!a) return bad(kind==='start'?'請填生效日':kind==='extend'?'請填新的預計復職日':'請填實際復職日');
+    if(!reason) return bad('原因為必填'); if(reason.length>500) return bad('原因不可超過 500 字');
+    if(kind==='return'&&a>s.today) return bad('實際復職日不得晚於營運日期 '+s.today);
+    const fn={start:'hr08_leave_start',extend:'hr08_leave_extend',return:'hr08_leave_return'}[kind];
+    const args={start:{p_employee:emp,p_effective_from:a,p_expected_return:b||null,p_reason:reason,p_expected_version:s.version},
+                extend:{p_employee:emp,p_new_expected_return:a,p_reason:reason,p_expected_version:s.version},
+                return:{p_employee:emp,p_actual_return:a,p_reason:reason,p_expected_version:s.version}}[kind];
+    const r=await HR08.write('own:'+emp,document.getElementById('hr08-f-go'),fn,args,[kind,emp,a,b,reason,s.version].join('|')); if(!r) return;
+    if(r.ok){ HR08.cur.state=r.data.state||s; HR08.renderOwner(); const m=document.getElementById('hr08-msg'); if(m) m.innerHTML=`<div class="hr08-ok">已完成：${HR08.esc(HR08.KIND[kind])}${r.data.replayed?'（同一操作已於先前完成，未重複辦理）':''}</div>`; HR08.mountOwner(emp); HR08.loadReviews(emp); }
+    else { msg.innerHTML=`<div class="hr08-err">${HR08.esc(r.msg)}</div>`; if(r.error&&/VERSION_CONFLICT/.test(r.error.message||'')) HR08.mountOwner(emp); }
+  },
+  /* ── 待核事項（業主：六項、結案、重新開案；主管：三項）── */
+  async loadReviews(empId,target,status){
+    const el=document.getElementById(target||'hr08-reviews'); if(!el) return;
+    const r=await HR08.call('hr08_review_list',{p_employee:empId||null,p_status:status||'all'});
+    if(!r.ok){ el.innerHTML=r.forbidden?'<div class="hr08-muted">待核事項僅限業主或主管（由後端判定）。</div>':HR08.errBox('讀取待核事項失敗：'+r.msg,`HR08.loadReviews(${empId?`'${HR08.esc(empId)}'`:'null'},'${target||'hr08-reviews'}','${status||'all'}')`); return; }
+    const d=r.data||{}; HR08.mgr=d.viewer; const cases=d.cases||[];
+    el.innerHTML=(d.viewer==='manager'?'<div class="hr08-muted">主管範圍：班表、出勤、課程與預約三項（管理範圍內員工）。</div>':'')+
+      (cases.length?cases.map(c=>HR08.caseHtml(c,d.viewer)).join(''):'<div class="hr08-muted">沒有待核事項（查詢成功，確實沒有資料）。</div>');
+  },
+  caseHtml(c,viewer){
+    const allDone=(c.items||[]).every(i=>i.status!=='pending'), id=c.case_id;
+    const items=(c.items||[]).map(i=>{
+      const lastTxt=i.last&&typeof i.last==='object'?[i.last.outcome&&HR08.OUT[i.last.outcome],i.last.reason,i.last.basis,i.last.correction_ref&&('更正依據：'+i.last.correction_ref)].filter(Boolean).join('・'):'';
+      const mine=viewer==='boss'||HR08.MGR_MODS.includes(i.module);
+      return `<div class="hr08-item"><b>${HR08.esc(HR08.MODS[i.module]||i.module)}</b> <span class="hr08-badge ${i.status==='pending'?'warn':'ok'}">${HR08.esc(HR08.OUT[i.status]||i.status)}</span>
+        ${lastTxt?`<div class="hr08-muted">${HR08.esc(lastTxt)}</div>`:''}
+        ${!c.closed&&mine?`<div class="hr08-row"><button class="hr08-btn" onclick="HR08.openRec(${id},'${i.module}')">${i.status==='pending'?'核對':'重新核對'}</button></div><div id="hr08-rec-${id}-${i.module}"></div>`:''}</div>`; }).join('');
+    const emp=(typeof window._hr08names==='object'&&window._hr08names[c.employee_id])||('員工（編號 '+c.employee_id+'）');
+    return `<div class="hr08-case"><div class="hr08-row"><b>${HR08.esc(emp)}</b><span>${HR08.esc(HR08.KIND[c.event_kind]||c.event_kind)}（${HR08.d(c.period_from)}～${HR08.d(c.period_to)}）</span><span class="hr08-muted">登錄 ${HR08.d(c.registered_on)}</span><span class="hr08-badge ${c.closed?'ok':'warn'}">${c.closed?'已結案':'進行中'}</span>${c.reopen_count?`<span class="hr08-badge">重開 ${c.reopen_count} 次</span>`:''}</div>
+      <div class="hr08-muted">${viewer==='boss'?'人工核對：系統不會自動更正班表、薪資或勞健保；完成後請在此記錄結果。':'人工核對：系統不會自動更正；完成後請在此記錄你負責範圍的結果。'}</div><div class="hr08-items">${items}</div>
+      ${viewer==='boss'?(c.closed?`<div class="hr08-row"><button class="hr08-btn" onclick="HR08.openReopen(${id})">重新開案</button></div><div id="hr08-ro-${id}"></div>`
+        :`<div class="hr08-row"><button class="hr08-btn primary" ${allDone?'':'disabled'} onclick="HR08.openClose(${id})">結案</button>${allDone?'':'<span class="hr08-muted">仍有待核項目，不可結案</span>'}</div><div id="hr08-cl-${id}"></div>`):''}
+      <div id="hr08-cm-${id}"></div></div>`;
+  },
+  openRec(cid,mod){
+    const box=document.getElementById(`hr08-rec-${cid}-${mod}`); if(!box) return;
+    box.innerHTML=`<div class="hr08-form"><label>結果</label><select id="hr08-ro-o-${cid}-${mod}" onchange="document.getElementById('hr08-ro-c-${cid}-${mod}').style.display=this.value==='corrected'?'block':'none'"><option value="no_change">核對無需更正</option><option value="corrected">已更正</option></select>
+      <label>原因（必填）</label><textarea id="hr08-ro-r-${cid}-${mod}" maxlength="500"></textarea><label>核對依據（必填）</label><textarea id="hr08-ro-b-${cid}-${mod}" maxlength="500"></textarea>
+      <div id="hr08-ro-c-${cid}-${mod}" style="display:none"><label>更正依據編號／文件（已更正必填）</label><input id="hr08-ro-x-${cid}-${mod}"></div>
+      <div class="hr08-row"><button class="hr08-btn primary" onclick="HR08.doRec(${cid},'${mod}',this)">送出</button></div></div>`;
+  },
+  async doRec(cid,mod,btn){
+    const g=p=>(document.getElementById(`hr08-ro-${p}-${cid}-${mod}`)||{}).value||'', o=g('o'), reason=g('r').trim(), basis=g('b').trim(), corr=g('x').trim(), cm=document.getElementById('hr08-cm-'+cid);
+    const bad=t=>{ cm.innerHTML=`<div class="hr08-err">${HR08.esc(t)}</div>`; };
+    if(!reason||!basis) return bad('原因與核對依據皆為必填'); if(o==='corrected'&&!corr) return bad('選擇「已更正」須填更正依據');
+    const r=await HR08.write('rec:'+cid+mod,btn,'hr08_review_record',{p_case:cid,p_module:mod,p_outcome:o,p_reason:reason,p_basis:basis,p_correction_ref:o==='corrected'?corr:null},['rec',cid,mod,o,reason,basis,corr].join('|')); if(!r) return;
+    if(r.ok) HR08.reloadReviews(); else bad(r.msg);
+  },
+  openClose(cid){ const b=document.getElementById('hr08-cl-'+cid); b.innerHTML=`<div class="hr08-form"><label>結案原因（必填）</label><textarea id="hr08-cl-r-${cid}" maxlength="500"></textarea><div class="hr08-row"><button class="hr08-btn primary" onclick="HR08.doClose(${cid},this)">確認結案</button></div></div>`; },
+  async doClose(cid,btn){
+    const reason=(document.getElementById('hr08-cl-r-'+cid)||{}).value.trim(), cm=document.getElementById('hr08-cm-'+cid); if(!reason){ cm.innerHTML='<div class="hr08-err">結案原因為必填</div>'; return; }
+    const r=await HR08.write('close:'+cid,btn,'hr08_review_close',{p_case:cid,p_reason:reason},['close',cid,reason].join('|')); if(!r) return;
+    if(r.ok) HR08.reloadReviews(); else cm.innerHTML=`<div class="hr08-err">${HR08.esc(r.msg)}</div>`;
+  },
+  openReopen(cid){ const b=document.getElementById('hr08-ro-'+cid); b.innerHTML=`<div class="hr08-form"><label>重新開案的項目（至少一項）</label>${Object.keys(HR08.MODS).map(m=>`<label style="display:inline-block;margin-right:10px"><input type="checkbox" style="width:auto" class="hr08-rop-${cid}" value="${m}"> ${HR08.MODS[m]}</label>`).join('')}<label>原因（必填）</label><textarea id="hr08-rop-r-${cid}" maxlength="500"></textarea><div class="hr08-row"><button class="hr08-btn primary" onclick="HR08.doReopen(${cid},this)">確認重新開案</button></div></div>`; },
+  async doReopen(cid,btn){
+    const items=[...document.querySelectorAll('.hr08-rop-'+cid+':checked')].map(x=>x.value), reason=(document.getElementById('hr08-rop-r-'+cid)||{}).value.trim(), cm=document.getElementById('hr08-cm-'+cid);
+    if(!items.length||!reason){ cm.innerHTML='<div class="hr08-err">請至少勾選一項並填寫原因</div>'; return; }
+    const r=await HR08.write('reopen:'+cid,btn,'hr08_review_reopen',{p_case:cid,p_items:items,p_reason:reason},['reopen',cid,items.join(','),reason].join('|')); if(!r) return;
+    if(r.ok) HR08.reloadReviews(); else cm.innerHTML=`<div class="hr08-err">${HR08.esc(r.msg)}</div>`;
+  },
+  reloadReviews(){ if(document.getElementById('hr08-reviews')&&HR08.cur) HR08.loadReviews(HR08.cur.emp); if(document.getElementById('hr08-mgr-list')) HR08.mgrLoad(); },
+  mgrLoad(){ return HR08.loadReviews(null,'hr08-mgr-list',(document.getElementById('hr08-mgr-st')||{}).value||'open'); }
+};
+/* 主管／業主：班表群組內的「留停待核事項」頁（員工管理整頁不開放；後端只回授權範圍） */
+PAGES.hr08_review=async function(){
+  if(!(SESSION.role==='admin'||SESSION.is_manager)){ C.innerHTML='<div class="card"><div class="empty" style="padding:36px;"><div class="em-t">無權限</div></div></div>'; return; }
+  try{ const all=await dbGetAll('coaches'); window._hr08names=Object.fromEntries((all||[]).map(e=>[e.id,e.name||e.id])); }catch(_){ window._hr08names={}; }
+  C.innerHTML=`<div class="hr08-panel"><h3>留停待核事項</h3><div class="hr08-row"><label>狀態</label><select id="hr08-mgr-st" onchange="HR08.mgrLoad()" style="width:auto"><option value="open">進行中</option><option value="closed">已結案</option><option value="all">全部</option></select></div><div id="hr08-mgr-list"><div class="hr08-muted">讀取中…</div></div></div>`;
+  HR08.mgrLoad();
+};
+PAGES.hr08_self=async function(){ HR08.showRestricted(HR08.tab||'home'); };
+</script>
+
 </body>
 </html>
