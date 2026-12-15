@@ -16157,8 +16157,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261209.1040';
-const APP_VERSION_LABEL = 'v261209.1040';
+const APP_VERSION = '261215.1405';
+const APP_VERSION_LABEL = 'v261215.1405';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -17239,12 +17239,17 @@ async function invCfg(){
   })();
   return _invCfgP;
 }
-async function invCall(action, data){
+async function invCall(action, data, extra){
   try{
-    const r=await sb.functions.invoke('ecpay-invoice',{body:{action, data}});
-    if(r&&r.error) return {ok:false, msg:'連線失敗：'+((r.error&&r.error.message)||r.error)};
-    return (r&&r.data)||{ok:false,msg:'沒有回應'};
-  }catch(e){ return {ok:false, msg:String((e&&e.message)||e)}; }
+    const r=await sb.functions.invoke('ecpay-invoice',{body:Object.assign({action, data},extra||{})});
+    if(r&&r.error){
+      let detail=null;
+      try{ const response=r.error.context; if(response&&typeof response.clone==='function') detail=await response.clone().json(); }catch(_){}
+      if(detail&&detail.ok===false) return detail;
+      return {ok:false,code:'INV.TRANSPORT_UNKNOWN',msg:'連線結果未確認，請核對原操作，勿重複開立'};
+    }
+    return (r&&r.data)||{ok:false,code:'INV.TRANSPORT_UNKNOWN',msg:'沒有回應，請核對原操作，勿重複開立'};
+  }catch(e){ return {ok:false,code:'INV.TRANSPORT_UNKNOWN',msg:'連線結果未確認，請核對原操作，勿重複開立'}; }
 }
 /* 兩種開法（2026-09-15 使用者定案：「我們也不用捐贈的選項」「但我們也沒有紙本可以開」）——
    ・存載具＝客人自己的手機條碼（CarrierType=3），中獎由財政部通知
@@ -51890,6 +51895,12 @@ async function openInvMakeup(purId){
   if(amt<=0){ showToast('金額是 0，不用開發票'); return; }
   const cfg=await invCfg();
   if(!cfg.on){ showToast('電子發票目前沒有啟用'+(cfg.why?('：'+cfg.why):''), 6000); return; }
+  const status=await invCall('makeup_lite_status', {}, {purchase_id:purId});
+  if(!status||status.ok!==true||!status.op){ showToast('無法確認原開票狀態，未送出：'+((status&&(status.msg||status.code))||'請主管核對'),8000); return; }
+  if(status.op.state!=='none'){
+    try{ dbCacheClear(['purchases','invoices']); }catch(_){}
+    showToast(status.op.state==='succeeded' ? ('這一筆已開立：'+(status.op.invoice_number||'請核對原發票')) : '這筆收款已有開票操作，請主管核對，勿重新開立',9000); return;
+  }
   const mem=pur.member_id?await dbGet('members',pur.member_id).catch(()=>null):null;
   window._invMkPur=purId;
   window._invGateBtn='invmk-go';
@@ -51924,20 +51935,25 @@ async function _doInvMakeup(){
     if(pur.invoice_number){ showToast('這一筆已經開過發票：'+pur.invoice_number); return; }
     const mem=pur.member_id?await dbGet('members',pur.member_id).catch(()=>null):null;
     const amt=Math.round(Number(pur.deal_amount)||0);
-    /* ⚠ 回傳的是 invoices 那一列（status / invoice_number），不是 invCall 的 {ok,msg}——
-         成功與失敗的提示 invIssueForPurchase 自己已經跳過了，這裡不要再跳一次。 */
-    const row=await invIssueForPurchase(pur, mem, f,
-      [{name:(pur.plan_name||'消費'), amt}], {category:'makeup'});
-    if(row && row.status==='issued'){
+    
+
+    const cfgL=await invCfg();
+    if(!cfgL.on){ showToast('電子發票目前沒有啟用',6000); return; }
+    const dL=invPayload(Object.assign({},pur,{deal_amount:amt}),mem,f,[{name:(pur.plan_name||'消費'),amt}]);
+    const rL=await invCall('makeup_lite_issue',dL,{purchase_id:purId,amount:amt});
+    try{ dbCacheClear(['purchases','invoices']); }catch(_){}
+    if(rL&&rL.ok===true&&rL.op&&rL.op.state==='succeeded'&&/^[A-Z]{2}[0-9]{8}$/.test(rL.op.invoice_number||'')){
+      showToast('發票已開立 '+rL.op.invoice_number+(cfgL.test?'（測試）':''));
       closeModal();
-      dbCacheClear(['purchases','invoices']);
-      try{ window._calStepping=true; navTo(CUR_PAGE, CUR_GROUP); }catch(_){}
-    }else if(!row){
-      showToast('沒有開立（發票服務未啟用或金額為 0）', 6000);
+      try{ window._calStepping=true; navTo(CUR_PAGE,CUR_GROUP); }catch(_){}
+    }else{
+      showToast('發票結果未完成或尚未確認：'+((rL&&(rL.msg||rL.code))||'請主管核對')+'，請勿重複開立',9000);
+      closeModal();
     }
-    /* 失敗（status==='failed'）時視窗留著：櫃檯可以改載具／信箱再按一次，
-       那一列也已經寫進 invoices，之後在〔電子發票〕按「重開」也找得到。 */
-  }catch(e){ console.error('補開發票失敗',e); showToast('補開失敗：'+((e&&e.message)||e), 7000); }
+
+    
+
+  }catch(e){ showToast('補開結果未確認，請主管核對原操作，勿重複開立',9000); closeModal(); }
   finally{ const b=document.getElementById('invmk-go'); if(b){ b.disabled=false; b.textContent='確認開立'; } }
 }
 /* 把小浮層擺到「被點的那張卡片左邊」，並讓縮放原點落在卡片那一側
@@ -60296,7 +60312,7 @@ async function ppLoadCtx(){
            ⚠ 分期常常隔好幾個月才收下一期，沒有日期就看不出「第 2 期是什麼時候收的」。 */
         const _range=p.source==='installment'?/分期收款・開通 \d+ 堂（第 (\d+)–(\d+) 期）/.exec(String(p.note||'')):null;
         _invs.push({no:p.invoice_number||null, amt:Number(p.deal_amount)||0, pm:p.payment_method||'',
-          at:p.created_at||'',
+          at:p.created_at||'', pur:p.id,
           vn:_vm?Number(_vm[1]):0, va:_vm?Number(String(_vm[2]).replace(/,/g,'')):0,
           cu:Number(p.credit_used)||0, lp:Number(p.list_price)||0});
         if(_range) Object.assign(_invs[_invs.length-1],{periodFrom:Number(_range[1]),periodTo:Number(_range[2])});
@@ -76730,7 +76746,9 @@ function tkMoneyHtml(t){
          期數沒有消失：每一列的發票／沒開發票 title 仍寫著「第 N 期」。 */
       const _iv= v && v.no
         ? `<span class="rev-invno" title="${_multi?`第 ${_period} 期發票`:'發票號碼'}">${v.no}</span>`
-        : `<span class="rev-noinv" title="${_multi?`第 ${_period} 期`:'這一筆'}沒有開立電子發票">沒開發票</span>`;
+        : ((v&&v.pur&&/^[\w-]+$/.test(String(v.pur))&&Number(v.amt)>0&&isDeskLike())
+          ? `<span class="rev-noinv" role="button" tabindex="0" style="cursor:pointer;text-decoration:underline;" title="這筆原收款尚無發票，點此核對補開" onclick="event.stopPropagation();openInvMakeup('${v.pur}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();openInvMakeup('${v.pur}')}">沒開發票</span>`
+          : `<span class="rev-noinv" title="這一筆沒有可操作的原收款或開票權限">沒開發票</span>`);
       /* ⚠ 沒有付款方式時也要輸出一個空格子：多期時整組是三欄 grid，
          少一格會讓後面的欄位整列往左位移（第三期的金額會跑到付款方式那一欄）。 */
       const _pt=_pv?`<span class="tk-pay${_pv==='匯款'?' tk-pay-tr':''}">${_pv}</span>`
