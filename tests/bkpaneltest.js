@@ -44,6 +44,18 @@ async function behavior(){
   seat[1]('b1');    await seat[0]('b1','attend','m1');
   ok('行為：簽到送出前已改看別張 → 完成後不叫回舊卡', back[0]===true);
   ok('行為：沒換卡 → 照常回原卡', back[1]===false);
+  /* D-R1：交易途中主動關卡 → 不叫回；視窗開著時不算主動關卡；提早 return 不留記號 */
+  const w3={}, seen=[]; let modal=false, mid=null, collapsed=0;
+  const [seat3,close3]=new Function('window','toggleGroupAttend','showToast','collapseBkCard','document',
+    grab('function ashBackDrop(','\n}\n')+grab('function bkUserClose(','\n}\n')+'function ashBackArm(b){window._ashBack={id:b};}'+grab('async function ashSeatAct(','\n}\n')+';return [ashSeatAct,bkUserClose];')
+    (w3,async()=>{ mid(); seen.push(w3._ashBack&&w3._ashBack.moved); },()=>{},()=>{collapsed++;},{getElementById:()=>modal?{}:null});
+  mid=()=>close3(); await seat3('b1','attend','m1');
+  ok('行為：交易中主動關卡 → 回呼看到「已離開」', seen[0]===true && collapsed===1);
+  ok('行為：沒走到回卡的記號不殘留', w3._ashBack===null);
+  w3._bkpWant='b1'; modal=true; await seat3('b1','attend','m1');
+  ok('行為：視窗開著時的關卡動作不算離開', seen[1]===false);
+  ok('靜態：✕／遮罩／Esc 走 bkUserClose',
+    (s.match(/bkUserClose\(\);" aria-label="關閉"/g)||[]).length===2 && s.includes('class="mtp-back" onclick="bkUserClose()"') && s.includes(") bkUserClose();\n  });"));
 }
 behavior().then(()=>{
 console.log(`bkpanel：${pass} 過／${fail} 敗`); process.exit(fail?1:0);

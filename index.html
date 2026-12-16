@@ -16561,8 +16561,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261217.0130';
-const APP_VERSION_LABEL = 'v261217.0130';
+const APP_VERSION = '261217.0135';
+const APP_VERSION_LABEL = 'v261217.0135';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -25849,7 +25849,7 @@ async function _groupCancelSeat(bid,seatKey){
         ? `<li>補課券<b>效期不變</b>，請在效期內重新預約</li>`
         : `<li>想保留補課權益請改用「請假」：${tkChip('eat','本堂照扣')}＋補課券 14 天</li>`}
     </ul>
-    <div class="modal-foot"><button class="btn btn-ghost" onclick="openBookingDetail('${bid}')">返回</button>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal();openBookingDetail('${bid}')">返回</button>
       <button class="btn btn-green" onclick="doGroupCancelSeat('${bid}','${sk}','${_gcsCtxId}')">確定取消此名額・退回票券</button></div>`);
   try{ cxSafeFocus(); }catch(_){}
 }
@@ -33636,7 +33636,7 @@ function initCalDrag(){
         const _card = ev && ev.closest ? ev.closest('.cal-ev') : ev;
         if(_card && _card.classList && _card.classList.contains('cal-ev-std')
            && !_card.classList.contains('bk-masked') && !_card.classList.contains('cal-ev-view')){
-          if(_card.classList.contains('cal-ev-active')||_card.classList.contains('cal-ev-expanded')) collapseBkCard(); else { bkTapBounce(_card); expandBkCard(_card, _bid); }
+          if(_card.classList.contains('cal-ev-active')||_card.classList.contains('cal-ev-expanded')) bkUserClose(); else { bkTapBounce(_card); expandBkCard(_card, _bid); }
         } else {
           openBookingDetail(_bid);
         }
@@ -34455,6 +34455,13 @@ function ashBackDrop(bid){
   if(moved && !window._ashBusy){ window._ashBack=null; return; }
   s.moved=moved;
 }
+/* D06-R02-D-R1：使用者主動關卡（✕／點遮罩或卡外／Esc／再點同一張）。已送出的交易照跑、提示照出，
+   只是完成後不把這張卡叫回來。程式自己收卡（要開轉正／調課視窗等）仍用 collapseBkCard()。
+   視窗還開著時不算主動關卡（那時的 Esc／點擊是在操作視窗，返回鈕仍要回課卡）。 */
+function bkUserClose(){
+  if(!document.getElementById('modal-bg')) ashBackDrop(null);
+  collapseBkCard();
+}
 function ashBackArm(bid){ window._ashBack={id:String(bid), el:window._expandedBkEl||null, ts:Date.now()}; }
 /* 「這堂的日期已經過了」——補簽只對過去的課提供（今天以後的是「簽到」）。
    日期字串直接比會被 2026-8-5 這種沒補零的舊資料咬到，一律先過 parseYmd。 */
@@ -34473,7 +34480,11 @@ async function ashSeatAct(bid, act, seatKey){
     else if(act==='cancel') await groupCancelSeat(bid, seatKey);
     else if(act==='attend') await toggleGroupAttend(bid, seatKey);
   }catch(e){ window._ashBack=null; showToast('操作失敗：'+((e&&e.message)||e)); }
-  finally{ window._ashBusy--; }
+  finally{
+    window._ashBusy--;
+    /* D-R1：途中已關卡／改看別張、而這次動作沒有走到回卡（提早 return）→ 記號不留給下一次 */
+    if(!window._ashBusy && act!=='cancel' && window._ashBack && window._ashBack.moved) window._ashBack=null;
+  }
 }
 /* 標題卡＝點一下跳視窗編輯（2026-08-20 使用者定案）——
    「把標題卡改成按了跳視窗可以編輯的方式，這樣標題卡會比較乾淨，不會有虛線或按鈕。」
@@ -41450,7 +41461,7 @@ function recurringResultMsg(r){
 function onTcardClick(e,id){
   const el=e&&e.currentTarget;
   if(!el){ openBookingDetail(id); return; }
-  if(el.classList.contains('cal-ev-active')){ collapseBkCard(); return; }
+  if(el.classList.contains('cal-ev-active')){ bkUserClose(); return; }
   if(e.stopPropagation) e.stopPropagation();
   expandBkCard(el,id);
 }
@@ -41463,7 +41474,7 @@ function onEvClick(e,id){
   const el = e && e.currentTarget;
   if(el && el.classList && el.classList.contains('cal-ev-std')
      && !el.classList.contains('bk-masked') && !el.classList.contains('cal-ev-view')){
-    if(el.classList.contains('cal-ev-active') || el.classList.contains('cal-ev-expanded')){ collapseBkCard(); return; }
+    if(el.classList.contains('cal-ev-active') || el.classList.contains('cal-ev-expanded')){ bkUserClose(); return; }
     if(e.stopPropagation) e.stopPropagation();
     bkTapBounce(el);
     expandBkCard(el, id);
@@ -42198,7 +42209,7 @@ async function bkCardPop(el, b, btns, acts){
           ${/* 右上角關閉（2026-09-14 使用者：桌機跟手機版都要）——
                ⚠ 一定要 stopPropagation：整張標題卡綁著 ashEditAsk（點一下開「調整課程」），
                  不擋的話按 ✕ 會關掉課卡又立刻彈出調整視窗。 */''}
-          <button type="button" class="mtp-x ash-x" onclick="event.stopPropagation();collapseBkCard();" aria-label="關閉">✕</button></div>
+          <button type="button" class="mtp-x ash-x" onclick="event.stopPropagation();bkUserClose();" aria-label="關閉">✕</button></div>
         ${/* 教練請假標移到右下角、教練名左邊（2026-08-20 使用者指示，與首頁課卡一致） */''}
         <div class="ash-meta"><span class="ash-mdate"><b>${String(b.date).slice(5).replace('-','/').replace(/^0/,'')}</b>（${wd}）</span><span class="ash-dot">・</span><span>${_dur} 分</span>${bkIsCoachLeave(b)?'<span class="admh-lvtag ash-lvtag">教練請假</span>':''}${_coachTxt}</div>
         ${isMobileLayout()?`<div class="ash-fdrow"><button type="button" class="ash-fdbtn" onclick="event.stopPropagation();bkFullDetailOpen('${b.id}',this)">完整明細</button></div>`:''}
@@ -42219,10 +42230,10 @@ async function bkCardPop(el, b, btns, acts){
              桌機跟手機版都要」）—— 這是**桌機**那張（手機走上面的 .ash-crs 分支）。
              ⚠ 這張標題卡本身沒有 onclick，但還是擋一下冒泡：外層 .mtp-back 會關閉，
                日後若有人替這張卡加上點擊行為，這顆才不會跟著觸發。 */''}
-        <button type="button" class="mtp-x" onclick="event.stopPropagation();collapseBkCard();" aria-label="關閉">✕</button>
+        <button type="button" class="mtp-x" onclick="event.stopPropagation();bkUserClose();" aria-label="關閉">✕</button>
       </div>`;
   }
-  host.innerHTML=`<div class="mtp-back" onclick="collapseBkCard()"></div>
+  host.innerHTML=`<div class="mtp-back" onclick="bkUserClose()"></div>
     <div class="mtp" id="bkp-box">
       ${_cardHtml}
       ${/* 換票的其他方案就展開在這裡（2026-08-29 使用者指定的位置：
@@ -43641,7 +43652,8 @@ function _bkOutsideClose(e){
     L=Math.min(L,br.left); T=Math.min(T,br.top); R=Math.max(R,br.right); B=Math.max(B,br.bottom); });
   const PAD=8;
   if(e.clientX>=L-PAD && e.clientX<=R+PAD && e.clientY>=T-PAD && e.clientY<=B+PAD) return;
-  collapseBkCard();
+  /* 點在視窗裡不算「關掉課卡」（視窗的返回鈕要能回到課卡） */
+  if(e.target && e.target.closest && e.target.closest('#modal-bg')) collapseBkCard(); else bkUserClose();
 }
 /* D06-R02-B：開卡序號。每收一次卡就跳號，晚到的舊開卡流程比對不符就整段放棄。 */
 window._bkpSeq=0;
@@ -43686,7 +43698,7 @@ if(!window._bkEscBound){
   window._bkEscBound = true;
   document.addEventListener('keydown', e=>{
     if(e.key!=='Escape') return;
-    if(window._expandedBkEl || document.querySelector('.cal-ev-expanded, .cal-ev-active')) collapseBkCard();
+    if(window._expandedBkEl || document.querySelector('.cal-ev-expanded, .cal-ev-active')) bkUserClose();
   });
 }
 /* 邊緣感知：卡片放大/展開後若超出視窗右緣/下緣，用負 margin 推回可視範圍（往左／往上展開）。
@@ -43824,7 +43836,7 @@ async function openCourseCard(id, el){
      2026-08-22 二修：expandBkCard 不再把別人的課退回明細視窗，一律開簡易課卡；
      動作鈕由 staff／own 自然關掉（使用者：「可以看簡易課卡的內容 但僅此而已」）。 */
   if(el && typeof expandBkCard==='function'){
-    if(el.classList && el.classList.contains('cal-ev-active')){ collapseBkCard(); return; }
+    if(el.classList && el.classList.contains('cal-ev-active')){ bkUserClose(); return; }
     window._admCalCtx=true;   /* 行事曆情境旗標——expandBkCard 進場即消化 */
     expandBkCard(el, id); return;
   }
