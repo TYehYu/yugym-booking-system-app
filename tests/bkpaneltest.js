@@ -5,7 +5,6 @@ let pass=0, fail=0;
 const ok=(n,c)=>{ if(c)pass++; else{fail++; console.log('✗ '+n);} };
 const fn=name=>{ const a=s.indexOf('async function '+name+'('); return a<0?'':s.slice(a,s.indexOf('\n}\n',a)); };
 ok('收卡跳號', /function collapseBkCard\(\)\{\n  window\._bkpSeq\+\+;/.test(s));
-ok('openCourseCard 讀完先比對序號', /_seq=\+\+window\._bkpSeq;[\s\S]{0,160}await dbGet[\s\S]{0,60}_seq!==window\._bkpSeq/.test(fn('openCourseCard')));
 ok('expandBkCard 兩條開卡路徑都帶序號', /seq:_seq, pending:true/.test(fn('expandBkCard')) && /acts\.seq=_seq/.test(fn('expandBkCard')));
 const pop=fn('bkCardPop');
 ok('掛上畫面前再比對一次', pop.indexOf('_seq!==window._bkpSeq) return;   /* D06-R02-B：等資料')>0 && pop.indexOf('_seq!==window._bkpSeq) return;   /* D06-R02-B：等資料')<pop.indexOf('document.body.appendChild(host)'));
@@ -28,4 +27,24 @@ const run=(busy,bid)=>{ const window={_ashBack:{id:'b1'},_ashBusy:busy}; new Fun
 ok('沒有在途交易：改看別張就清旗標', run(0,'b2')===null);
 ok('交易在途：只記號', run(1,'b2').moved===true);
 ok('重開同一張：不作廢', run(1,'b1').moved===false);
+/* R2：直接驗行為（不靠字串距離） */
+async function behavior(){
+  const grab=(h,e)=>{ const a=s.indexOf(h); return s.slice(a, s.indexOf(e,a)+e.length); };
+  const window={_bkpSeq:0}, opened=[];
+  const gate={}; const dbGet=(t,id)=>new Promise(r=>{ gate[id]=()=>r({id}); });
+  const open=new Function('window','dbGet','SESSION','bkIsMasked','isMobileLayout','expandBkCard','openBookingDetail','showToast','collapseBkCard',
+    grab('async function openCourseCard(','\n}\n')+';return openCourseCard;')(window,dbGet,null,()=>false,()=>false,(el,id)=>opened.push(id),()=>{},()=>{},()=>{});
+  const el={classList:{contains:()=>false}};
+  const p1=open('slow',el), p2=open('fast',el); gate.fast(); await p2; gate.slow(); await p1;
+  ok('行為：後點先回、先點後回，只開後點那張', opened.join()==='fast');
+  const w2={}; const back=[];
+  const seat=new Function('window','toggleGroupAttend','showToast',
+    grab('function ashBackDrop(','\n}\n')+'function ashBackArm(b){window._ashBack={id:b};}'+grab('async function ashSeatAct(','\n}\n')+';return [ashSeatAct,ashBackDrop];')(w2,async()=>back.push(w2._ashBack&&w2._ashBack.moved),()=>{});
+  seat[1]('other'); await seat[0]('b1','attend','m1');
+  seat[1]('b1');    await seat[0]('b1','attend','m1');
+  ok('行為：簽到送出前已改看別張 → 完成後不叫回舊卡', back[0]===true);
+  ok('行為：沒換卡 → 照常回原卡', back[1]===false);
+}
+behavior().then(()=>{
 console.log(`bkpanel：${pass} 過／${fail} 敗`); process.exit(fail?1:0);
+});

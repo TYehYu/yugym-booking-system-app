@@ -12469,6 +12469,14 @@ body{background:linear-gradient(155deg,#F7F4EC 0%,#F1F2E7 42%,#E6EDE1 100%);back
   /* 面板會裁掉往左右浮出的代課名單，改排在面板內 */
   #bk-card-pop.admh-pop.bkp-panel .evc-roster.evr-up{position:static;margin:0;order:-1;}
   @media (prefers-reduced-motion: reduce){ #bk-card-pop.admh-pop.bkp-side .mtp{animation:none;} }
+  /* R2：夠寬時真正並排——頁面讓出面板寬度，週曆每天保有可讀寬度，不夠就橫向捲 */
+  @media(min-width:1100px){
+    body.bkp-dock{--bkpw:clamp(408px,32vw,560px);}
+    body.bkp-dock #app-screen{padding-right:var(--bkpw);box-sizing:border-box;}
+    body.bkp-dock .cal-body-wrap{overflow-x:auto;}
+    body.bkp-dock .cal-body-wrap .cal-body.cal-7d{min-width:820px;}
+    body.bkp-dock #bk-card-pop.admh-pop.bkp-side .mtp{width:var(--bkpw);}
+  }
 
   @media(max-width:600px){   /* ← 手機專屬區塊接回來 */
   /* 管理員底部導覽改品牌綠底（2026-08-19 十一修；只影響 admin） */
@@ -16553,8 +16561,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261217.0100';
-const APP_VERSION_LABEL = 'v261217.0100';
+const APP_VERSION = '261217.0130';
+const APP_VERSION_LABEL = 'v261217.0130';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -34441,6 +34449,7 @@ async function amvRunRecur(b, d, t, rc){
 /* R1：使用者改開別張卡／離開頁面時，作廢「做完回課卡」旗標。
    交易還在途中（_ashBusy）只做記號，讓晚到的回呼安靜結束；沒有在途交易就直接清掉。 */
 function ashBackDrop(bid){
+  window._bkpWant=(bid==null)?null:String(bid);   /* 使用者最後想看的卡（null＝已離開頁面） */
   const s=window._ashBack; if(!s) return;
   const moved=String(bid)!==s.id;
   if(moved && !window._ashBusy){ window._ashBack=null; return; }
@@ -34457,6 +34466,8 @@ function bkDatePast(b){
 async function ashSeatAct(bid, act, seatKey){
   ashBackArm(bid);
   window._ashBusy=(window._ashBusy||0)+1;
+  /* R2：簽到鈕會先過 bkAttGate（非同步）才走到這裡，期間可能已改看別張／換頁 */
+  if(window._bkpWant!==undefined) ashBackDrop(window._bkpWant);
   try{
     if(act==='leave') await groupToggleLeave(bid, seatKey);
     else if(act==='cancel') await groupCancelSeat(bid, seatKey);
@@ -42223,6 +42234,7 @@ async function bkCardPop(el, b, btns, acts){
   /* D06-R02-B：員工簡易課卡改為面板。桌機靠右、手機全頁；版面依開啟當下的 isMobileLayout()。 */
   const _panel=_admSheet ? (isMobileLayout()?'bkp-page':'bkp-side') : '';
   if(_panel) host.classList.add('bkp-panel',_panel);
+  if(document.body&&document.body.classList) document.body.classList.toggle('bkp-dock',_panel==='bkp-side');
   d03Visual.popup(host,_d03Source); // revalidate original anchor owner/generation before styling
   document.body.appendChild(host);
   bkAttSchedule();   // 有時間未到的出席圓鈕 → 排到點自動顯示（見 evoAttBtn）
@@ -43633,9 +43645,14 @@ function _bkOutsideClose(e){
 }
 /* D06-R02-B：開卡序號。每收一次卡就跳號，晚到的舊開卡流程比對不符就整段放棄。 */
 window._bkpSeq=0;
+/* R2：收卡後稍等再解除並排——換卡時新卡已掛 .evc-hold，版面就不會先彈回再擠一次 */
+function bkDockSync(){
+  if(!document.querySelector('#bk-card-pop.bkp-side, .evc-hold')) document.body.classList.remove('bkp-dock');
+}
 function collapseBkCard(){
   window._bkpSeq++;
-  bkCardPopClose(true);   // 2026-07-29：一併關閉課卡彈出面板（2026-08-21：收起來播反向縮放）
+  bkCardPopClose(true);
+  setTimeout(()=>{ try{ bkDockSync(); }catch(_){} },250);   // 2026-07-29：一併關閉課卡彈出面板（2026-08-21：收起來播反向縮放）
   // 自癒：參照遺失（歷史上發生過：儲存失敗後參照被提前清空）也要能收 ——
   // 掃 DOM 上所有展開/編輯/orbit 狀態的卡一併清理，確保永遠關得掉。
   const els = new Set();
