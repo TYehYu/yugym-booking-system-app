@@ -12453,6 +12453,21 @@ body{background:linear-gradient(155deg,#F7F4EC 0%,#F1F2E7 42%,#E6EDE1 100%);back
   }
   @keyframes admhSheetPop{from{transform:translate(-50%,-46%) scale(.97);opacity:0;}}
 
+  /* ══ D06-R02-B：簡易課卡操作面板 ══
+     沿用 .modal-side 的寬度、陰影與滑入動畫。遮罩改全透明（仍攔點擊＝點外側關閉）。
+     多帶一個 .bkp-panel 是為了蓋過上面 .admh-pop 與手機區塊的同名規則。 */
+  #bk-card-pop.admh-pop.bkp-panel .mtp-back{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;}
+  #bk-card-pop.admh-pop.bkp-panel .mtp{top:0;bottom:0;right:0;transform:none;max-height:none;height:100%;height:100dvh;
+    justify-content:flex-start;background:var(--surface-3);overflow:hidden;overscroll-behavior:contain;box-sizing:border-box;}
+  #bk-card-pop.admh-pop.bkp-side .mtp{left:auto;width:min(560px,94vw);max-width:none;padding:16px 16px 14px;
+    box-shadow:-12px 0 40px rgba(20,18,14,.25);animation:mSideIn .3s cubic-bezier(.22,.9,.3,1);}
+  #bk-card-pop.admh-pop.bkp-page .mtp{left:0;width:100%;max-width:none;
+    padding:calc(10px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));animation:none;}
+  #bk-card-pop.admh-pop.bkp-panel .ash-mems{flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;}
+  /* 面板會裁掉往左右浮出的代課名單，改排在面板內 */
+  #bk-card-pop.admh-pop.bkp-panel .evc-roster.evr-up{position:static;margin:0;order:-1;}
+  @media (prefers-reduced-motion: reduce){ #bk-card-pop.admh-pop.bkp-side .mtp{animation:none;} }
+
   @media(max-width:600px){   /* ← 手機專屬區塊接回來 */
   /* 管理員底部導覽改品牌綠底（2026-08-19 十一修；只影響 admin） */
   .role-admin .bottom-nav{background:var(--green);border-top:1px solid var(--green);}
@@ -16536,8 +16551,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261216.2235';
-const APP_VERSION_LABEL = 'v261216.2235';
+const APP_VERSION = '261217.0030';
+const APP_VERSION_LABEL = 'v261217.0030';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -41447,6 +41462,7 @@ function ashCardMode(){
 async function expandBkCard(el, id){
   const _calCtxFlag=!!window._admCalCtx; window._admCalCtx=false;   /* 進場即取用並清掉（await 之前，避免時序洞） */
   collapseBkCard();
+  const _seq=window._bkpSeq;   /* D06-R02-B */
   /* ══ 翻面定住要在**第一個 await 之前**（2026-10-28 二修）═══════════════
      一修把「停在 B 面」綁在 .cal-ev-active 上，但那個 class 是在
      `await dbGet('bookings', id)` **之後**才加的 —— 中間隔著一次網路往返，
@@ -41458,6 +41474,7 @@ async function expandBkCard(el, id){
      ⚠ 下面每一條提早 return 的路都要記得清掉它（不然卡片會一直停在 B 面）。 */
   if(el) el.classList.add('evc-hold');
   const b = await dbGet('bookings', id);
+  if(_seq!==window._bkpSeq) return;
   if(!b){ if(el) el.classList.remove('evc-hold'); openBookingDetail(id); return; }
   /* 課卡互動權限（2026-08-21 使用者定案：「所有教練都可以看到簡易課卡 但是只有管理員
      能夠全課卡互動 非管理員的教練只能互動自己的課卡」）——
@@ -41612,6 +41629,7 @@ async function expandBkCard(el, id){
         window._mvProbe={id:String(id), need:true};
       }
     }
+    if(_seq!==window._bkpSeq) return;   /* D06-R02-B */
     if(el){ el.style.marginLeft=''; el.style.marginTop=''; el.classList.add('cal-ev-active'); }
     /* 待簽約／待分期保留：取消還在下方那一列，會員卡不重複給圓鈕（2026-08-20）。
        2026-08-21：acts 補齊，讓標題卡的「調整課程」也給得出刪除課卡
@@ -41625,8 +41643,9 @@ async function expandBkCard(el, id){
          editable 本身維持 false —— 它還管著代課與團課人數，那兩件事沒有要一起開。 */
     const _pendVenue=((staff||own) && !closed && String(b.date)>=ymd(TODAY) && !bkIsCoachLeave(b))
       ? (bkIsSelf(b)?'self':'any') : null;
-    await bkCardPop(el, b, btns, {pending:true, staff, own, canCancel, closed, isGroup, editable:false,
+    await bkCardPop(el, b, btns, {seq:_seq, pending:true, staff, own, canCancel, closed, isGroup, editable:false,
       venue:_pendVenue});
+    if(_seq!==window._bkpSeq) return;
     window._expandedBkEl = el;
     /* 〔調課〕背景補入（2026-10-08，作法照抄下面抽獎鈕那一段）——
        ⚠ 補之前要確認「還是同一張卡」：使用者可能已經收起來或點到別張了。 */
@@ -41737,8 +41756,11 @@ async function expandBkCard(el, id){
   /* el＝被點的那張課卡（行事曆用來標示與定位）。從課卡上的動作做完要「回到課卡」時
      不一定拿得到它（首頁課卡那條路本來就沒有錨點），沒有就純粹重開面板 —— 原本
      沒有防呆，null 會在這裡丟例外，回課卡失敗、使用者被丟進預約明細（2026-08-20 使用者回報）。 */
-  if(el){ el.style.marginLeft=''; el.style.marginTop=''; el.classList.add('cal-ev-active'); }
+  if(_seq!==window._bkpSeq) return;   /* D06-R02-B */
+    if(el){ el.style.marginLeft=''; el.style.marginTop=''; el.classList.add('cal-ev-active'); }
+  if(acts) acts.seq=_seq;
   await bkCardPop(el, b, btns, acts);
+  if(_seq!==window._bkpSeq) return;
   window._expandedBkEl = el;
   /* 抽獎鈕（2026-07-25 功能）改為背景補入（2026-07-26 使用者回報卡頓）：
      原本為了判斷資格，展開前 await 整表 bookings＋purchases（數千筆），
@@ -41804,6 +41826,9 @@ async function bkNameMaps(strict=false){
 }
 async function bkCardPop(el, b, btns, acts){
   const _d03Source=d03Visual.source(el); // capture actual anchor BEFORE asynchronous reads
+  /* D06-R02-B：由 expandBkCard 帶入序號；直接呼叫者（openCourseCard）自己跳一號。 */
+  const _seq=(acts&&acts.seq!=null)?acts.seq:++window._bkpSeq;
+  if(_seq!==window._bkpSeq) return;
   bkCardPopClose();
   const cc=(typeof bkCC==='function')?bkCC(b):'pt';
   const col={pt:'#1f6f54',friendly:'#23508a',group:'#9a5a1e',self:'#6a655c',trial:'#6e3a86',massage:'#2f8f83'}[cc]||'#1f6f54';
@@ -42179,6 +42204,10 @@ async function bkCardPop(el, b, btns, acts){
       <div id="ash-swapwrap" class="ash-swapwrap"></div>
       ${btns?`<div class="mtp-orbs">${btns}</div>`:''}
     </div>`;
+  if(_seq!==window._bkpSeq) return;   /* D06-R02-B：等資料期間已關卡／改開別張 */
+  /* D06-R02-B：員工簡易課卡改為面板。桌機靠右、手機全頁；版面依開啟當下的 isMobileLayout()。 */
+  const _panel=_admSheet ? (isMobileLayout()?'bkp-page':'bkp-side') : '';
+  if(_panel) host.classList.add('bkp-panel',_panel);
   d03Visual.popup(host,_d03Source); // revalidate original anchor owner/generation before styling
   document.body.appendChild(host);
   bkAttSchedule();   // 有時間未到的出席圓鈕 → 排到點自動顯示（見 evoAttBtn）
@@ -42189,7 +42218,7 @@ async function bkCardPop(el, b, btns, acts){
      於是面板被定位到 (0,0)。脫離 DOM 或量到空矩形時，一律退回置中（CSS 預設）。 */
   const _elOk = !!(el && el.isConnected && el.getBoundingClientRect
                    && (el.getBoundingClientRect().width||el.getBoundingClientRect().height));
-  if(!isMobileLayout() && _elOk){
+  if(!_panel && !isMobileLayout() && _elOk){
     const r=el.getBoundingClientRect(), bw=box.offsetWidth, bh=box.offsetHeight, pad=10;
     let left=r.left+r.width/2-bw/2;
     left=Math.max(pad,Math.min(left,window.innerWidth-bw-pad));
@@ -43587,7 +43616,10 @@ function _bkOutsideClose(e){
   if(e.clientX>=L-PAD && e.clientX<=R+PAD && e.clientY>=T-PAD && e.clientY<=B+PAD) return;
   collapseBkCard();
 }
+/* D06-R02-B：開卡序號。每收一次卡就跳號，晚到的舊開卡流程比對不符就整段放棄。 */
+window._bkpSeq=0;
 function collapseBkCard(){
+  window._bkpSeq++;
   bkCardPopClose(true);   // 2026-07-29：一併關閉課卡彈出面板（2026-08-21：收起來播反向縮放）
   // 自癒：參照遺失（歷史上發生過：儲存失敗後參照被提前清空）也要能收 ——
   // 掃 DOM 上所有展開/編輯/orbit 狀態的卡一併清理，確保永遠關得掉。
@@ -43733,7 +43765,9 @@ async function bkInlineEditSave(id){
 }
 // 課卡點擊分流：教練 → 訓練課表；管理員/櫃台 → 預約明細
 async function openCourseCard(id, el){
+  const _seq=++window._bkpSeq;   /* D06-R02-B：連點時只認最後一次 */
   const b=await dbGet('bookings',id);
+  if(_seq!==window._bkpSeq) return;
   if(!b){showToast('找不到課程');return;}
   /* 課卡互動權限（2026-08-21 使用者定案：「所有教練都可以看到簡易課卡 但是只有管理員
      能夠全課卡互動 非管理員的教練只能互動自己的課卡」）——
