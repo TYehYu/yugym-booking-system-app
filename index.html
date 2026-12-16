@@ -16486,8 +16486,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261216.1510';
-const APP_VERSION_LABEL = 'v261216.1510';
+const APP_VERSION = '261216.1600';
+const APP_VERSION_LABEL = 'v261216.1600';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -23933,7 +23933,22 @@ async function listUsableTickets(member_id,type_id,bookDate,bookTime){
 /* 手機課卡的付款提醒：分頁讀齊相關票券與團課會員的後續課卡。
    不使用整店 bookings 快取，也不以選定日 ±3 天代替完整歷史。
    count 與回傳筆數不一致、資料中途改變或看不到畫面上的預約，一律交由畫面停用提醒。 */
-async function dbCalendarLastBkRows(tickets, visible, typeMap){
+/* 「最後一堂」查詢的共用閘門：整個分頁同時最多 3 個請求（跨重畫計算）。
+   畫面已換掉的查詢：排隊中的不送出，飛行中的中止（只中止這一類，不碰其他 API）。 */
+const CAL_LB_MAX=3; let _calLbBusy=0; const _calLbWait=[], _calLbFlying=new Set();
+function calLbAbortStale(){ _calLbFlying.forEach(f=>{ if(f.isStale()) f.ctl.abort(); }); }
+async function calLbRun(makeRequest, isStale){
+  while(_calLbBusy>=CAL_LB_MAX) await new Promise(r=>_calLbWait.push(r));
+  _calLbBusy++; let f=null;
+  try{
+    if(isStale()) throw new Error('CAL.STALE');
+    f={isStale, ctl:new AbortController()}; _calLbFlying.add(f);
+    return await makeRequest(f.ctl.signal);
+  }finally{ if(f) _calLbFlying.delete(f); _calLbBusy--; const w=_calLbWait.shift(); if(w) w(); }
+}
+async function dbCalendarLastBkRows(tickets, visible, typeMap, isStale){
+  const stale=isStale||(()=>false);
+  calLbAbortStale();
   const active=(visible||[]).filter(b=>b&&b.status!=='cancelled');
   const seeds=new Set(active.map(b=>b.ticket_id).filter(Boolean));
   const groups=new Set((tickets||[]).filter(t=>seeds.has(t.id))
@@ -23941,15 +23956,19 @@ async function dbCalendarLastBkRows(tickets, visible, typeMap){
   const ids=[...new Set([...seeds,...(tickets||[])
     .filter(t=>groups.has(t.member_id+'|'+tkRenewGroup(t,typeMap))).map(t=>t.id)])];
   const groupBk=active.filter(b=>bkIsGroup(b));
-  const mids=[...new Set(groupBk.flatMap(b=>Array.isArray(b.member_ids)?b.member_ids:(b.member_id?[b.member_id]:[])))];
+  /* BUG-1216-03：學員清單的取法與 computeLastBkMarks 一致（空陣列退回 member_id） */
+  const midsOf=b=>((Array.isArray(b.member_ids)&&b.member_ids.length)?b.member_ids:(b.member_id?[b.member_id]:[])).filter(Boolean);
+  const mids=[...new Set(groupBk.flatMap(midsOf))];
   const minDate=groupBk.map(b=>b.date).filter(Boolean).sort()[0];
   const fields='id,ticket_id,member_id,member_ids,category,date,start_time,status,coach_leave';
   const rows=new Map();
   async function read(makeQuery){
-    const pageSize=500, seen=new Set(); let total=null, readCount=0;
+    const pageSize=500, seen=new Set(), out=[]; let total=null, readCount=0;
     for(let from=0;;from+=pageSize){
-      const {data,error,count}=await makeQuery(sb.from('bookings').select(fields,{count:'exact'}))
-        .order('id').range(from,from+pageSize-1);
+      const {data,error,count}=await calLbRun(signal=>{
+        const q=makeQuery(sb.from('bookings').select(fields,{count:'exact'})).order('id').range(from,from+pageSize-1);
+        return q.abortSignal?q.abortSignal(signal):q; }, stale);
+      if(stale()) throw new Error('CAL.STALE');
       if(error) throw dbFriendlyError(error,'bookings','讀取');
       if(!Array.isArray(data)||!Number.isInteger(count)||count<0) throw new Error('CAL.HISTORY_INCOMPLETE');
       if(total===null) total=count;
@@ -23957,26 +23976,37 @@ async function dbCalendarLastBkRows(tickets, visible, typeMap){
       readCount+=data.length;
       for(const b of data){
         if(!b||!b.id||seen.has(b.id)||(rows.has(b.id)&&JSON.stringify(rows.get(b.id))!==JSON.stringify(b))) throw new Error('CAL.HISTORY_CHANGED');
-        seen.add(b.id); rows.set(b.id,b);
+        seen.add(b.id); rows.set(b.id,b); out.push(b);
       }
       if(readCount===total) break;
       if(data.length!==pageSize||readCount>total) throw new Error('CAL.HISTORY_INCOMPLETE');
     }
+    return out;
   }
   // 每批限制網址長度；其他同類票也要讀，避免漏掉會員下一張票的後續課。
+  const jobs=[];   /* PERF-C1：批次有限平行（上限 3）；結果仍照批次順序合併，任一批失敗整體失敗 */
   for(let i=0;i<ids.length;i+=50){
     const batch=ids.slice(i,i+50);
-    await read(q=>q.in('ticket_id',batch));
+    jobs.push(()=>read(q=>q.in('ticket_id',batch)));
   }
   // member_ids 為 jsonb；只查當前團課會員及最早可見課之後，不下載整店歷史。
   for(let i=0;i<mids.length;i+=20){
     const filters=mids.slice(i,i+20).map(id=>'member_ids.cs.'+JSON.stringify([id]));
     filters.push(...mids.slice(i,i+20).map(id=>'member_id.eq.'+JSON.stringify(id)));
-    await read(q=>q.gte('date',minDate).or(filters.join(',')));
+    jobs.push(()=>read(q=>q.gte('date',minDate).or(filters.join(','))));
   }
-  const required=active.filter(b=>b.ticket_id||bkIsGroup(b));
+  const results=new Array(jobs.length); let next=0, failed=null;
+  await Promise.all(Array.from({length:Math.min(3,jobs.length)},async()=>{
+    while(next<jobs.length&&!failed){ const k=next++;
+      try{ results[k]=await jobs[k](); }catch(e){ failed=failed||e; } }
+  }));
+  if(failed) throw failed;
+  const ordered=new Map(); results.forEach(list=>list.forEach(b=>{ if(!ordered.has(b.id)) ordered.set(b.id,b); }));
+  /* 完整性只要求「查詢條件撈得到」的課：沒有票券也沒有任何學員的團課本來就不會被查到，
+     以前把它算進來，一堂空團課就讓整週提醒清空（BUG-1216-03）。 */
+  const required=active.filter(b=>b.ticket_id||(bkIsGroup(b)&&midsOf(b).length));
   if(required.some(b=>!rows.has(b.id))) throw new Error('CAL.HISTORY_INCOMPLETE');
-  return [...rows.values()];
+  return [...ordered.values()];
 }
 async function _tkRowsIn(table, col, vals, sel){
   const out=[], CH=150, v=[...new Set((vals||[]).map(String).filter(Boolean))];
@@ -35802,6 +35832,7 @@ async function renderCoachAgenda(){
     else try{ window._ttCache=await dbGetAll('ticket_types'); }catch(_){ window._ttCache=[]; }
   }
   /* 課卡右上角的繳費／續約提醒（2026-07-29 使用者指示：手機端也要有，判準與桌機同一支） */
+  let _markFail=false;   /* 提醒讀不到 ≠ 沒有提醒 */
   try{
     const _tkPk=dbPeek('member_tickets');
     const _tkAll=_tkPk ? _tkPk.data : await dbGetAll('member_tickets');
@@ -35810,7 +35841,8 @@ async function renderCoachAgenda(){
     const _tkT0=performance.now();
     try{
       const _lastBkMarkSrc=await dbCalendarLastBkRows(_tkAll, bookings,
-        Object.fromEntries((window._ttCache||[]).map(t=>[t.id,t])));
+        Object.fromEntries((window._ttCache||[]).map(t=>[t.id,t])),
+        ()=>window._cagAgendaGen!==_myAgendaGen);
       if(window._cagAgendaGen!==_myAgendaGen) return;
       _calDiag('agenda:lastbk-fullrows-ok',
         { rowCount:_lastBkMarkSrc.length, ms:Math.round(performance.now()-_tkT0) });
@@ -35820,10 +35852,12 @@ async function renderCoachAgenda(){
       _calDiag('agenda:lastbk-fullrows-error',
         { msg:(e&&e.message)||String(e), ms:Math.round(performance.now()-_tkT0) });
       // 查詢失敗／空資料／分頁缺漏不可退回當週判斷，也不可沿用上一天的警示。
+      _markFail=true;
       computeLastBkMarks([], [], {});
     }
   }catch(_){
     if(window._cagAgendaGen!==_myAgendaGen) return;
+    _markFail=true;
     window._installLastBk={}; window._renewLastBk={};
     window._renewDoneBk={}; window._renewNoBk={}; window._bkSeq={};
   }
@@ -36189,6 +36223,13 @@ async function renderCoachAgenda(){
   </div>`;
 
   // 定位：頂列固定，本容器填滿其下方到底部導覽
+  if(_markFail){ try{
+    const n=document.createElement('button'); n.type='button'; n.id='cag-marknote';
+    n.textContent='續約／收款提醒讀取失敗，點此重讀';
+    n.style.cssText='position:fixed;left:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:60;border:0;border-radius:999px;padding:8px 14px;font-size:12px;background:#7A1F16;color:#fff';
+    n.onclick=()=>{ renderCoachAgenda(); };
+    document.getElementById('cag-wrap').appendChild(n);
+  }catch(_){} }
   cagPositionWrap();
   cagFitCoachTags(host);   // 窄課卡教練標籤：放不下全名才換縮寫（只加 class）
   if(document.fonts&&document.fonts.ready) document.fonts.ready.then(()=>{ if(host.isConnected) cagFitCoachTags(host); });
