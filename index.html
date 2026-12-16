@@ -16486,8 +16486,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261216.1600';
-const APP_VERSION_LABEL = 'v261216.1600';
+const APP_VERSION = '261216.1925';
+const APP_VERSION_LABEL = 'v261216.1925';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -18834,15 +18834,15 @@ async function mtkOverAsk(tkId, bkId){
   if(hold.length>total){
     why=`這張票 <b>${total}</b> 堂，實際卻掛著 <b>${hold.length}</b> 筆預約 —— 多出來的 <b>${hold.length-total}</b> 堂沒有票可扣。`;
     fix=_others.length
-      ? `這位會員另外還有 <b>${_oSum}</b> 堂可以用（${_others.map(x=>(x.plan_name||'票券')).slice(0,2).join('、')}${_others.length>2?' 等':''}）—— 按「更換票券」把這一堂換過去。`
+      ? `這位會員另外還有 <b>${_oSum}</b> 堂可以用（${_others.map(x=>(x.plan_name||'票券')).slice(0,2).join('、')}${_others.length>2?' 等':''}）—— 更換票券功能暫停使用，如有需求請聯繫管理人員。`
       : (_isAdmin?`用下面的「校正這張票」把歸屬與餘額整理好。`:`請管理員用票券卡上的「校正」處理。`);
   }else if(rem>0){
     why=`這張票<b>還有 ${rem} 堂</b>，只是這一堂沒有綁上去 —— 多半是排課當下選錯票，或建立時票還沒發。`;
-    fix=`按「更換票券」把它綁回這張票就好。`;
+    fix=`更換票券功能暫停使用，如有需求請聯繫管理人員。`;
   }else if(_others.length){
     why=`這張票 <b>${total}</b> 堂已經用完，但這位會員<b>還有 ${_oSum} 堂</b>可以用`
        +`（${_others.map(x=>(x.plan_name||'票券')).slice(0,2).join('、')}${_others.length>2?' 等':''}）。`;
-    fix=`按「更換票券」把這一堂換過去就好。`;
+    fix=`更換票券功能暫停使用，如有需求請聯繫管理人員。`;
   }else{
     why=`這張票 <b>${total}</b> 堂已經全部有主（見下方清單），這一堂是排在票用完之後的。`;
     fix=`會員續約時系統會主動問要不要補扣這一堂，<b>不用現在處理</b>；若這堂不上了就直接取消。`;
@@ -39936,7 +39936,12 @@ function grpRowDel(i){
    手機沒有 hover，原因不能只寫在 title；點下去講清楚，並直接說出路。
    鄭雅芳案例：兩張教練課票剛好都排滿（34/34、10/10），系統找不到「還有堂數的票」，
    按鈕原本就整顆消失，櫃檯只會覺得系統壞了。 */
+/* BUG-1216-04-S1：更換票券暫停使用（老闆裁定 2026-12-16），暖灰森林 R02 改版時重做。
+   舊流程「先扣新、改預約、再退舊」中途被帳本防線擋下會留下多扣，所以四個入口一律先擋。 */
+const BK_TKCHG_OFF_MSG='更換票券功能暫停使用，如有需求請聯繫管理人員。';
+function bkTkChgOff(){ showToast(BK_TKCHG_OFF_MSG); return true; }
 function ashSwapToggle(mid){
+  if(bkTkChgOff()) return;
   const S=window._ashSwap; const box=document.getElementById('ash-swapwrap');
   if(!S || !box) return;
   const btns=document.querySelectorAll('.ash-mswap');
@@ -39962,6 +39967,7 @@ function ashSwapToggle(mid){
   btns.forEach(x=>{ if((x.getAttribute('onclick')||'').indexOf(`'${mid}'`)>=0) x.classList.add('on'); });
 }
 function ashSwapGo(tkid){
+  if(bkTkChgOff()) return;
   const S=window._ashSwap; if(!S||!S.bid) return;
   /* ⚠ 這個旗標平常由 openBkTicketChange 設；繞過那個視窗就得自己設，
      不然換完會掉進已經退役的預約明細（0826 就修過同一個坑）。 */
@@ -44948,6 +44954,7 @@ async function saveBookingNote(id){
    與 openVenueChange 同一套：從簡易課卡進來的人期待回到剛剛那張清單，
    而不是被丟進已經退役的預約明細。其餘呼叫端不帶參數，行為不變。 */
 async function openBkTicketChange(id, backTo){
+  if(bkTkChgOff()) return;
   /* backTo（2026-08-26 三修，使用者：「跳出的視窗按返回會跑回調整課程的視窗，
      這邊應該設計關閉的按鈕就好」）：
        'close' → 只給一顆「關閉」（從會員卡的票券名稱進來；那條路沒有上一層可回）
@@ -45009,6 +45016,7 @@ async function onceAct(key, fn){
 
 async function doBkTicketChange(id,newTkId){ return onceAct('tkchg:'+id, ()=>_doBkTicketChange(id,newTkId)); }
 async function _doBkTicketChange(id,newTkId){
+  if(bkTkChgOff()) return;
  try{
   const b=await dbGet('bookings',id); if(!b){showToast('找不到預約');return;}
   if(b.status!=='booked'){ showToast('已簽到的預約要先取消簽到才能換票券'); return; }
