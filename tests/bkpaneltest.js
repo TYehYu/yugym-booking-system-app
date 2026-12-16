@@ -5,7 +5,7 @@ let pass=0, fail=0;
 const ok=(n,c)=>{ if(c)pass++; else{fail++; console.log('✗ '+n);} };
 const fn=name=>{ const a=s.indexOf('async function '+name+'('); return a<0?'':s.slice(a,s.indexOf('\n}\n',a)); };
 ok('收卡跳號', /function collapseBkCard\(\)\{\n  window\._bkpSeq\+\+;/.test(s));
-ok('openCourseCard 讀完先比對序號', /_seq=\+\+window\._bkpSeq;[\s\S]{0,80}await dbGet[\s\S]{0,60}_seq!==window\._bkpSeq/.test(fn('openCourseCard')));
+ok('openCourseCard 讀完先比對序號', /_seq=\+\+window\._bkpSeq;[\s\S]{0,160}await dbGet[\s\S]{0,60}_seq!==window\._bkpSeq/.test(fn('openCourseCard')));
 ok('expandBkCard 兩條開卡路徑都帶序號', /seq:_seq, pending:true/.test(fn('expandBkCard')) && /acts\.seq=_seq/.test(fn('expandBkCard')));
 const pop=fn('bkCardPop');
 ok('掛上畫面前再比對一次', pop.indexOf('_seq!==window._bkpSeq) return;   /* D06-R02-B：等資料')>0 && pop.indexOf('_seq!==window._bkpSeq) return;   /* D06-R02-B：等資料')<pop.indexOf('document.body.appendChild(host)'));
@@ -15,4 +15,17 @@ ok('面板透明底不模糊', /\.bkp-panel \.mtp-back\{background:transparent;b
 ok('桌機寬度同 modal-side', /\.bkp-side \.mtp\{left:auto;width:min\(560px,94vw\)/.test(s));
 const sm=s.slice(s.indexOf('function showModal(html){'), s.indexOf('function closeModal()'));
 ok('showModal 未改', sm.length>0 && !/bkp/.test(sm));
+/* R1 */
+ok('桌機底層不攔截點擊', /\.bkp-side \.mtp-back\{pointer-events:none;\}/.test(s));
+ok('手機底層仍攔截', !/\.bkp-page \.mtp-back\{pointer-events/.test(s) && !/\.bkp-panel \.mtp-back\{[^}]*pointer-events/.test(s));
+ok('舊流程不寫共用狀態', (pop.match(/if\(_seq===window\._bkpSeq\) window\._ash(Acts|Swap)=/g)||[]).length===2);
+ok('換頁收卡', /if\(key!==CUR_PAGE\)\{[^\n]*collapseBkCard\(\); ashBackDrop\(null\)/.test(s));
+ok('移走後不叫回舊卡', /if\(_back&&_back\.moved\) return;/.test(s));
+ok('更換課程寫完，換卡就不重開', /if\(_s0===window\._bkpSeq\) await expandBkCard/.test(s));
+/* ashBackDrop 行為 */
+const src=s.slice(s.indexOf('function ashBackDrop('), s.indexOf('function ashBackArm('));
+const run=(busy,bid)=>{ const window={_ashBack:{id:'b1'},_ashBusy:busy}; new Function('window',src+';ashBackDrop('+JSON.stringify(bid)+')')(window); return window._ashBack; };
+ok('沒有在途交易：改看別張就清旗標', run(0,'b2')===null);
+ok('交易在途：只記號', run(1,'b2').moved===true);
+ok('重開同一張：不作廢', run(1,'b1').moved===false);
 console.log(`bkpanel：${pass} 過／${fail} 敗`); process.exit(fail?1:0);

@@ -12459,6 +12459,8 @@ body{background:linear-gradient(155deg,#F7F4EC 0%,#F1F2E7 42%,#E6EDE1 100%);back
   #bk-card-pop.admh-pop.bkp-panel .mtp-back{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;}
   #bk-card-pop.admh-pop.bkp-panel .mtp{top:0;bottom:0;right:0;transform:none;max-height:none;height:100%;height:100dvh;
     justify-content:flex-start;background:var(--surface-3);overflow:hidden;overscroll-behavior:contain;box-sizing:border-box;}
+  /* R1：桌機底層不攔截點擊與捲動，左側行事曆照常操作（確認窗另有自己的遮罩） */
+  #bk-card-pop.admh-pop.bkp-side .mtp-back{pointer-events:none;}
   #bk-card-pop.admh-pop.bkp-side .mtp{left:auto;width:min(560px,94vw);max-width:none;padding:16px 16px 14px;
     box-shadow:-12px 0 40px rgba(20,18,14,.25);animation:mSideIn .3s cubic-bezier(.22,.9,.3,1);}
   #bk-card-pop.admh-pop.bkp-page .mtp{left:0;width:100%;max-width:none;
@@ -16551,8 +16553,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261217.0030';
-const APP_VERSION_LABEL = 'v261217.0030';
+const APP_VERSION = '261217.0100';
+const APP_VERSION_LABEL = 'v261217.0100';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -21994,6 +21996,8 @@ function navTo(key, gkey){
   if(document.getElementById('tl-sheet')){ try{ closeTrainingLog(); }catch(_){} }
   try{ setTimeout(bkAttSchedule,0); }catch(_){}   // 切頁：舊畫面的等待按鈕不在了就清計時器
   if(key==='more_menu'){ openMoreMenu(); return; }
+  /* R1：換頁就收掉課卡（含載入中的）並作廢回卡旗標；本次就要換頁，不需要收卡時的原頁重繪 */
+  try{ if(key!==CUR_PAGE){ if(window._rosterDirty){ window._rosterDirty=false; window._calDataCache=null; dbCacheClear(['bookings']); } collapseBkCard(); ashBackDrop(null); } }catch(_){}
   /* 教練首頁 V2 的外框樣式（2026-08-21）：頂列米色、底部導覽品牌綠、小管家收進帳號選單。
      這三樣都在頁面之外的外框上，改 CSS 會連教練本人一起改到 —— 所以掛一個 body class，
      只有「管理員預覽教練視角 ＋ 停在教練首頁」時才成立。放在 navTo 開頭：每次換頁都會
@@ -34434,6 +34438,14 @@ async function amvRunRecur(b, d, t, rc){
    （那是給明細用的收尾）。從課卡按的人應該留在課卡，所以先立一支一次性旗標，
    openBookingDetail 開頭看到就改成重開課卡。用完即丟，另加兩分鐘保險：
    萬一使用者中途把確認視窗關掉、旗標沒被消化，也不會一直攔截之後的「明細」。 */
+/* R1：使用者改開別張卡／離開頁面時，作廢「做完回課卡」旗標。
+   交易還在途中（_ashBusy）只做記號，讓晚到的回呼安靜結束；沒有在途交易就直接清掉。 */
+function ashBackDrop(bid){
+  const s=window._ashBack; if(!s) return;
+  const moved=String(bid)!==s.id;
+  if(moved && !window._ashBusy){ window._ashBack=null; return; }
+  s.moved=moved;
+}
 function ashBackArm(bid){ window._ashBack={id:String(bid), el:window._expandedBkEl||null, ts:Date.now()}; }
 /* 「這堂的日期已經過了」——補簽只對過去的課提供（今天以後的是「簽到」）。
    日期字串直接比會被 2026-8-5 這種沒補零的舊資料咬到，一律先過 parseYmd。 */
@@ -34444,11 +34456,13 @@ function bkDatePast(b){
 }
 async function ashSeatAct(bid, act, seatKey){
   ashBackArm(bid);
+  window._ashBusy=(window._ashBusy||0)+1;
   try{
     if(act==='leave') await groupToggleLeave(bid, seatKey);
     else if(act==='cancel') await groupCancelSeat(bid, seatKey);
     else if(act==='attend') await toggleGroupAttend(bid, seatKey);
   }catch(e){ window._ashBack=null; showToast('操作失敗：'+((e&&e.message)||e)); }
+  finally{ window._ashBusy--; }
 }
 /* 標題卡＝點一下跳視窗編輯（2026-08-20 使用者定案）——
    「把標題卡改成按了跳視窗可以編輯的方式，這樣標題卡會比較乾淨，不會有虛線或按鈕。」
@@ -41463,6 +41477,7 @@ async function expandBkCard(el, id){
   const _calCtxFlag=!!window._admCalCtx; window._admCalCtx=false;   /* 進場即取用並清掉（await 之前，避免時序洞） */
   collapseBkCard();
   const _seq=window._bkpSeq;   /* D06-R02-B */
+  if(typeof ashBackDrop==='function') ashBackDrop(id);
   /* ══ 翻面定住要在**第一個 await 之前**（2026-10-28 二修）═══════════════
      一修把「停在 B 面」綁在 .cal-ev-active 上，但那個 class 是在
      `await dbGet('bookings', id)` **之後**才加的 —— 中間隔著一次網路往返，
@@ -41626,7 +41641,7 @@ async function expandBkCard(el, id){
              bkMoveCandidates 要整表 bookings＋member_tickets，展開前等它＝整組按鈕慢一拍。
              這就是 0726 抽獎鈕踩過的同一個坑（那段教訓寫在下面 bkCardPop 之後）。
              改成跟抽獎鈕同一套：卡片先畫出來，候選在背景算，有才把這一顆補進去。 */
-        window._mvProbe={id:String(id), need:true};
+        if(_seq===window._bkpSeq) window._mvProbe={id:String(id), need:true};
       }
     }
     if(_seq!==window._bkpSeq) return;   /* D06-R02-B */
@@ -41876,7 +41891,7 @@ async function bkCardPop(el, b, btns, acts){
     /* 卡面只放資訊、不放虛線與按鈕（2026-08-20 使用者定案）——
        所有課程層級的編輯集中到「點整張標題卡」跳出的視窗（ashEditAsk）。
        acts 掛在 window 上讓那支拿得到（跟 _expandedBkEl 同一套做法）。 */
-    window._ashActs=A;
+    if(_seq===window._bkpSeq) window._ashActs=A;
     /* 團課在場地旁邊標人數（2026-08-20 使用者指示）：口徑同名單視窗 ——
        有效名額＝總名額−請假（請假已釋出名額，0812 定案）；滿了標紅。 */
     const _seatTxt = (A.isGroup && typeof grpLiveHeads==='function') ? (()=>{
@@ -41948,7 +41963,7 @@ async function bkCardPop(el, b, btns, acts){
         }catch(_){ _swapN[r.mid]=0; _swapTk[r.mid]=[]; }
       }
     }
-    window._ashSwap={bid:b.id, tk:_swapTk, open:''};
+    if(_seq===window._bkpSeq) window._ashSwap={bid:b.id, tk:_swapTk, open:''};
     const _memCards=_rows.map(r=>{
       const onLeave = r.sk ? (_att[r.sk]==='leave') : false;
       const inHere  = r.sk ? (_att[r.sk]==='checked_in') : done;
@@ -43766,6 +43781,7 @@ async function bkInlineEditSave(id){
 // 課卡點擊分流：教練 → 訓練課表；管理員/櫃台 → 預約明細
 async function openCourseCard(id, el){
   const _seq=++window._bkpSeq;   /* D06-R02-B：連點時只認最後一次 */
+  if(typeof ashBackDrop==='function') ashBackDrop(id);
   const b=await dbGet('bookings',id);
   if(_seq!==window._bkpSeq) return;
   if(!b){showToast('找不到課程');return;}
@@ -43884,6 +43900,7 @@ async function ashCourseAsk(bid){
 }
 async function ashCourseSet(bid, tid){ return onceAct('ashcourse:'+bid, ()=>_ashCourseSet(bid, tid)); }
 async function _ashCourseSet(bid, tid){
+ const _s0=window._bkpSeq;
  try{
   const b=await dbGet('bookings',bid); if(!b){ showToast('找不到預約'); return; }
   const t=((await dbGetAll('ticket_types').catch(()=>[]))||[]).find(x=>x&&x.id===tid);
@@ -43901,7 +43918,7 @@ async function _ashCourseSet(bid, tid){
   dbCacheClear(['bookings']);
   showToast('已改成「'+(t.name||t.category)+'」');
   try{ navTo(CUR_PAGE); }catch(_){}
-  await expandBkCard(window._expandedBkEl||null, bid);
+  if(_s0===window._bkpSeq) await expandBkCard(window._expandedBkEl||null, bid);
  }catch(e){ showToast('更換失敗：'+((e&&e.message)||e)); }
 }
 /* 從簡易課卡開（2026-08-21）：立一次性旗標，setBkFamUser 收尾的 openBookingDetail
@@ -43958,6 +43975,7 @@ async function ashTkFamConfirm(tid, bid, name){
       <button class="btn btn-green" onclick="ashTkFamSet('${tid}','${bid}','${String(name||'').replace(/['"<>]/g,'')}')">確定更改</button></div>`);
 }
 async function ashTkFamSet(tid, bid, name){
+  window._ashBusy=(window._ashBusy||0)+1;
   try{
     const t=await dbGet('member_tickets',tid); if(!t) return;
     t.family_user=name||null;
@@ -43967,6 +43985,7 @@ async function ashTkFamSet(tid, bid, name){
     try{ navTo(CUR_PAGE); }catch(_){}
     openBookingDetail(bid);   // ashBackArm 已設，會回到那張簡易課卡
   }catch(e){ showToast('更改失敗：'+((e&&e.message)||e)); }
+  finally{ window._ashBusy--; }
 }
 async function openBkFamChange(bid, backTo){
   const b=await dbGet('bookings',bid); if(!b) return;
@@ -44292,6 +44311,7 @@ async function openBookingDetail(id){
   /* 從簡易課卡按的逐人動作做完要回課卡，不是進明細視窗（2026-08-20，見 ashSeatAct） */
   {
     const _back=(typeof ashBackTake==='function')?ashBackTake(id):null;
+    if(_back&&_back.moved) return;   /* R1：使用者已改看別張卡／離開頁面，不把舊卡叫回來 */
     if(_back){
       try{ closeModal(); }catch(_){}
       try{ collapseBkCard(); }catch(_){}
