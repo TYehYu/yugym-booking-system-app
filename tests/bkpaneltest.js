@@ -20,6 +20,16 @@ ok('手機底層仍攔截', !/\.bkp-page \.mtp-back\{pointer-events/.test(s) && 
 ok('舊流程不寫共用狀態', (pop.match(/if\(_seq===window\._bkpSeq\) window\._ash(Acts|Swap)=/g)||[]).length===2);
 ok('換頁收卡', /if\(key!==CUR_PAGE\)\{[^\n]*collapseBkCard\(\); ashBackDrop\(null\)/.test(s));
 ok('移走後不叫回舊卡（R3：改看別張即作廢其他操作的返回）', /function ashBackDrop\(bid\)\{ ashReturnInvalidate\(bid\); \}/.test(s) && /function ashReturnInvalidate\(id\)\{[\s\S]*?ashReturnEnd\(c\)/.test(s) && !/_back&&_back\.moved/.test(s));
+/* BUG-1217-02：版面防回歸——面板「並排」只能限預約管理（週曆 .cal-body-wrap）且空間夠；其他頁面一律浮動不推擠 */
+{ const css=s.slice(0, s.indexOf('</style>'));
+  const hits=[]; let i=-1; while((i=css.indexOf('padding-right:var(--bkpw)',i+1))>=0) hits.push(i);
+  ok('版面：dock 右內距至少有一條規則', hits.length>=1);
+  ok('版面：每條 dock 右內距都限定在含 .cal-body-wrap 的頁面（首頁等不擠壓）', hits.every(h=>{ const sel=css.slice(css.lastIndexOf('}',h)+1, css.lastIndexOf('{',h)); return /body\.bkp-dock/.test(sel) && sel.includes(':has(.cal-body-wrap)'); }));
+  ok('版面：dock 右內距只出現在 min-width≥1300px 的媒體查詢內（空間不足改浮動）', hits.every(h=>{ const m=[...css.slice(0,h).matchAll(/@media\s*\(min-width:\s*(\d+)px\)/g)].pop(); return m && +m[1]>=1300; }));
+  ok('版面：1300px 起並排時內容仍 ≥880px（0.68×1300，且面板寬 clamp(408,32vw,560)）', 1300-Math.max(408,Math.min(560,0.32*1300))>=880 && /--bkpw:clamp\(408px,32vw,560px\)/.test(css));
+  ok('版面：不得對 #app-screen 無條件加 dock 右內距', !/body\.bkp-dock #app-screen\{[^}]*padding-right/.test(css));
+  ok('版面：浮動模式仍有面板寬度（bkp-side .mtp 寬度＝--bkpw）', /body\.bkp-dock #bk-card-pop\.admh-pop\.bkp-side \.mtp\{width:var\(--bkpw\);\}/.test(css));
+  ok('版面：手機全頁面板規則未被 dock 影響', /#bk-card-pop\.admh-pop\.bkp-page \.mtp\{left:0;width:100%;max-width:none;/.test(css) && !/bkp-dock[^{]*bkp-page/.test(css)); }
 ok('更換課程寫完，換卡就不重開', /if\(_s0===window\._bkpSeq\) await expandBkCard/.test(s));
 /* R3：舊 _ashBack／moved／ashBackArm 已由逐操作 ashReturn* 取代，以下改驗新機制的行為（用 index.html 內的真函式） */
 const RET=s.slice(s.indexOf('const _ashReturns=new Map()'), s.indexOf('function ashReturnModal('));
