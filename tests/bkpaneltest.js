@@ -19,14 +19,26 @@ ok('桌機底層不攔截點擊', /\.bkp-side \.mtp-back\{pointer-events:none;\}
 ok('手機底層仍攔截', !/\.bkp-page \.mtp-back\{pointer-events/.test(s) && !/\.bkp-panel \.mtp-back\{[^}]*pointer-events/.test(s));
 ok('舊流程不寫共用狀態', (pop.match(/if\(_seq===window\._bkpSeq\) window\._ash(Acts|Swap)=/g)||[]).length===2);
 ok('換頁收卡', /if\(key!==CUR_PAGE\)\{[^\n]*collapseBkCard\(\); ashBackDrop\(null\)/.test(s));
-ok('移走後不叫回舊卡', /if\(_back&&_back\.moved\) return;/.test(s));
+ok('移走後不叫回舊卡（R3：改看別張即作廢其他操作的返回）', /function ashBackDrop\(bid\)\{ ashReturnInvalidate\(bid\); \}/.test(s) && /function ashReturnInvalidate\(id\)\{[\s\S]*?ashReturnEnd\(c\)/.test(s) && !/_back&&_back\.moved/.test(s));
 ok('更換課程寫完，換卡就不重開', /if\(_s0===window\._bkpSeq\) await expandBkCard/.test(s));
-/* ashBackDrop 行為 */
-const src=s.slice(s.indexOf('function ashBackDrop('), s.indexOf('function ashBackArm('));
-const run=(busy,bid)=>{ const window={_ashBack:{id:'b1'},_ashBusy:busy}; new Function('window',src+';ashBackDrop('+JSON.stringify(bid)+')')(window); return window._ashBack; };
-ok('沒有在途交易：改看別張就清旗標', run(0,'b2')===null);
-ok('交易在途：只記號', run(1,'b2').moved===true);
-ok('重開同一張：不作廢', run(1,'b1').moved===false);
+/* R3：舊 _ashBack／moved／ashBackArm 已由逐操作 ashReturn* 取代，以下改驗新機制的行為（用 index.html 內的真函式） */
+const RET=s.slice(s.indexOf('const _ashReturns=new Map()'), s.indexOf('function ashReturnModal('));
+const DROP=s.slice(s.indexOf('function ashBackDrop('), s.indexOf('/* D06-R02-D-R3：前端操作專屬返回'));
+ok('抽出的新機制程式存在', RET.includes('function ashReturnOwns(')&&RET.includes('function ashReturnInvalidate(')&&DROP.includes('function bkUserClose('));
+const mk=(env)=>{ env=env||{}; const w={}; const st={modal:false,collapsed:0,seat:null};
+  const M={dataset:{}}; const doc={getElementById:id=>id==='modal-bg'&&st.modal?M:null};
+  const f=new Function('window','document','SESSION','CUR_PAGE','toggleGroupAttend','groupToggleLeave','groupCancelSeat','collapseBkCard','ashReturnUI',
+    RET+DROP+grab2('async function ashSeatAct(')+';return {ashReturnBegin,ashReturnOwns,ashReturnInvalidate,ashReturnEnd,ashBackDrop,bkUserClose,ashSeatAct,rets:_ashReturns};');
+  const sess={id:'u1',role:'front_desk',is_manager:false};
+  const api=f(w,doc,sess,'g_dashboard',env.attend||(async()=>{}),async()=>{},async()=>{},()=>{st.collapsed++;},()=>({showToast:()=>{}}));
+  return {api,st,sess}; };
+function grab2(h){ const a=s.indexOf(h); return s.slice(a, s.indexOf('\n}\n',a)+3); }
+{ const {api}=mk(); const a=api.ashReturnBegin('b1');
+  ok('沒有其他動作：返回仍有效', api.ashReturnOwns(a)===true);
+  api.ashBackDrop('b1'); ok('重開同一張：不作廢', api.ashReturnOwns(a)===true);
+  api.ashBackDrop('b2'); ok('改看別張：舊操作的返回作廢', api.ashReturnOwns(a)===false && api.rets.size===0); }
+{ const {api}=mk(); const a=api.ashReturnBegin('b1'); api.ashBackDrop(null);
+  ok('主動關卡（null）：全部返回作廢', api.ashReturnOwns(a)===false); }
 /* R2：直接驗行為（不靠字串距離） */
 async function behavior(){
   const grab=(h,e)=>{ const a=s.indexOf(h); return s.slice(a, s.indexOf(e,a)+e.length); };
@@ -37,23 +49,24 @@ async function behavior(){
   const el={classList:{contains:()=>false}};
   const p1=open('slow',el), p2=open('fast',el); gate.fast(); await p2; gate.slow(); await p1;
   ok('行為：後點先回、先點後回，只開後點那張', opened.join()==='fast');
-  const w2={}; const back=[];
-  const seat=new Function('window','toggleGroupAttend','showToast',
-    grab('function ashBackDrop(','\n}\n')+'function ashBackArm(b){window._ashBack={id:b};}'+grab('async function ashSeatAct(','\n}\n')+';return [ashSeatAct,ashBackDrop];')(w2,async()=>back.push(w2._ashBack&&w2._ashBack.moved),()=>{});
-  seat[1]('other'); await seat[0]('b1','attend','m1');
-  seat[1]('b1');    await seat[0]('b1','attend','m1');
-  ok('行為：簽到送出前已改看別張 → 完成後不叫回舊卡', back[0]===true);
-  ok('行為：沒換卡 → 照常回原卡', back[1]===false);
-  /* D-R1：交易途中主動關卡 → 不叫回；視窗開著時不算主動關卡；提早 return 不留記號 */
-  const w3={}, seen=[]; let modal=false, mid=null, collapsed=0;
-  const [seat3,close3]=new Function('window','toggleGroupAttend','showToast','collapseBkCard','document',
-    grab('function ashBackDrop(','\n}\n')+grab('function bkUserClose(','\n}\n')+'function ashBackArm(b){window._ashBack={id:b};}'+grab('async function ashSeatAct(','\n}\n')+';return [ashSeatAct,bkUserClose];')
-    (w3,async()=>{ mid(); seen.push(w3._ashBack&&w3._ashBack.moved); },()=>{},()=>{collapsed++;},{getElementById:()=>modal?{}:null});
-  mid=()=>close3(); await seat3('b1','attend','m1');
-  ok('行為：交易中主動關卡 → 回呼看到「已離開」', seen[0]===true && collapsed===1);
-  ok('行為：沒走到回卡的記號不殘留', w3._ashBack===null);
-  w3._bkpWant='b1'; modal=true; await seat3('b1','attend','m1');
-  ok('行為：視窗開著時的關卡動作不算離開', seen[1]===false);
+  /* 簽到途中改看別張 → 完成後不叫回舊卡；沒換卡 → 照常回原卡（交易本身照跑） */
+  { let ran=0, owns=[]; let ctx;
+    ctx=mk({attend:async(b,sk,ui)=>{ ran++; ctx.api.ashBackDrop('other'); owns.push(ctx.api.ashReturnOwns(ui)); }});
+    await ctx.api.ashSeatAct('b1','attend','m1');
+    ok('行為：簽到送出前已改看別張 → 交易照跑、完成後不叫回舊卡', ran===1 && owns[0]===false);
+    let ran2=0, owns2=[]; const c2=mk({attend:async(b,sk,ui)=>{ ran2++; c2.api.ashBackDrop('b1'); owns2.push(c2.api.ashReturnOwns(ui)); }});
+    await c2.api.ashSeatAct('b1','attend','m1');
+    ok('行為：沒換卡（重開同一張）→ 照常回原卡', ran2===1 && owns2[0]===true); }
+  /* D-R1：交易途中主動關卡 → 不叫回；視窗開著時不算主動關卡；結束後不留記號 */
+  { let ctx, owns=[]; ctx=mk({attend:async(b,sk,ui)=>{ ctx.api.bkUserClose(); owns.push(ctx.api.ashReturnOwns(ui)); }});
+    await ctx.api.ashSeatAct('b1','attend','m1');
+    ok('行為：交易中主動關卡 → 回呼看到「已離開」且已收卡', owns[0]===false && ctx.st.collapsed===1);
+    ok('行為：交易結束後不殘留返回記號', ctx.api.rets.size===0);
+    let ctx3, owns3=[]; ctx3=mk({attend:async(b,sk,ui)=>{ ctx3.api.bkUserClose(); owns3.push(ctx3.api.ashReturnOwns(ui)); }});
+    ctx3.st.modal=true; await ctx3.api.ashSeatAct('b1','attend','m1');
+    ok('行為：視窗開著時的關卡動作不算離開', owns3[0]===true);
+    { const c=mk(); const a=c.api.ashReturnBegin('b1'); const before=c.api.ashReturnOwns(a); c.sess.id='u2';
+      ok('行為：換身分後，舊身分操作的返回作廢（晚到結果不重開）', before===true && c.api.ashReturnOwns(a)===false); } }
   ok('靜態：✕／遮罩／Esc 走 bkUserClose',
     (s.match(/bkUserClose\(\);" aria-label="關閉"/g)||[]).length===2 && s.includes('class="mtp-back" onclick="bkUserClose()"') && s.includes(") bkUserClose();\n  });"));
 }
