@@ -8,28 +8,24 @@ ok('收卡跳號', /function collapseBkCard\(\)\{\n  window\._bkpSeq\+\+;/.test(
 ok('expandBkCard 兩條開卡路徑都帶序號', /seq:_seq, pending:true/.test(fn('expandBkCard')) && /acts\.seq=_seq/.test(fn('expandBkCard')));
 const pop=fn('bkCardPop');
 ok('掛上畫面前再比對一次', pop.indexOf('_seq!==window._bkpSeq) return;   /* D06-R02-B：等資料')>0 && pop.indexOf('_seq!==window._bkpSeq) return;   /* D06-R02-B：等資料')<pop.indexOf('document.body.appendChild(host)'));
-ok('只有員工卡變面板', /_panel=_admSheet \?/.test(pop));
+ok('只有員工卡變面板', /const _panel=_admSheet;/.test(pop));
 ok('面板不沿用桌機錨點定位', /if\(!_panel && !isMobileLayout\(\) && _elOk\)/.test(pop));
-ok('面板透明底不模糊', /\.bkp-panel \.mtp-back\{background:transparent;backdrop-filter:none/.test(s));
-ok('桌機寬度同 modal-side', /\.bkp-side \.mtp\{left:auto;width:min\(560px,94vw\)/.test(s));
+const panelCSS=s.match(/\.bkp-panel \.mtp\{([^}]+)\}/)?.[1]||'';
+ok('淡遮罩、不模糊', /\.bkp-panel \.mtp-back\{background:rgba\(20,18,14,\.14\);backdrop-filter:none/.test(s));
 const sm=s.slice(s.indexOf('function showModal(html){'), s.indexOf('function closeModal()'));
 ok('showModal 未改', sm.length>0 && !/bkp/.test(sm));
-/* R1 */
-ok('桌機底層不攔截點擊', /\.bkp-side \.mtp-back\{pointer-events:none;\}/.test(s));
-ok('手機底層仍攔截', !/\.bkp-page \.mtp-back\{pointer-events/.test(s) && !/\.bkp-panel \.mtp-back\{[^}]*pointer-events/.test(s));
+ok('各裝置共用背景點擊契約', /bkBindCardBackdrop\(host, b.id\)/.test(pop) && !/bkp-back-pass/.test(s));
+ok('遮罩不會持續穿透底層', /back\.style\.pointerEvents='none';[\s\S]*?finally\{ back\.style\.pointerEvents=''; \}/.test(s) && !/\.bkp-panel \.mtp-back\{[^}]*pointer-events/.test(s));
 ok('舊流程不寫共用狀態', (pop.match(/if\(_seq===window\._bkpSeq\) window\._ash(Acts|Swap)=/g)||[]).length===2);
 ok('換頁收卡', /if\(key!==CUR_PAGE\)\{[^\n]*collapseBkCard\(\); ashBackDrop\(null\)/.test(s));
 ok('移走後不叫回舊卡（R3：改看別張即作廢其他操作的返回）', /function ashBackDrop\(bid\)\{ ashReturnInvalidate\(bid\); \}/.test(s) && /function ashReturnInvalidate\(id\)\{[\s\S]*?ashReturnEnd\(c\)/.test(s) && !/_back&&_back\.moved/.test(s));
-/* BUG-1217-02：版面防回歸——面板「並排」只能限預約管理（週曆 .cal-body-wrap）且空間夠；其他頁面一律浮動不推擠 */
-{ const css=s.slice(0, s.indexOf('</style>'));
-  const hits=[]; let i=-1; while((i=css.indexOf('padding-right:var(--bkpw)',i+1))>=0) hits.push(i);
-  ok('版面：dock 右內距至少有一條規則', hits.length>=1);
-  ok('版面：每條 dock 右內距都限定在含 .cal-body-wrap 的頁面（首頁等不擠壓）', hits.every(h=>{ const sel=css.slice(css.lastIndexOf('}',h)+1, css.lastIndexOf('{',h)); return /body\.bkp-dock/.test(sel) && sel.includes(':has(.cal-body-wrap)'); }));
-  ok('版面：dock 右內距只出現在 min-width≥1300px 的媒體查詢內（空間不足改浮動）', hits.every(h=>{ const m=[...css.slice(0,h).matchAll(/@media\s*\(min-width:\s*(\d+)px\)/g)].pop(); return m && +m[1]>=1300; }));
-  ok('版面：1300px 起並排時內容仍 ≥880px（0.68×1300，且面板寬 clamp(408,32vw,560)）', 1300-Math.max(408,Math.min(560,0.32*1300))>=880 && /--bkpw:clamp\(408px,32vw,560px\)/.test(css));
-  ok('版面：不得對 #app-screen 無條件加 dock 右內距', !/body\.bkp-dock #app-screen\{[^}]*padding-right/.test(css));
-  ok('版面：浮動模式仍有面板寬度（bkp-side .mtp 寬度＝--bkpw）', /body\.bkp-dock #bk-card-pop\.admh-pop\.bkp-side \.mtp\{width:var\(--bkpw\);\}/.test(css));
-  ok('版面：手機全頁面板規則未被 dock 影響', /#bk-card-pop\.admh-pop\.bkp-page \.mtp\{left:0;width:100%;max-width:none;/.test(css) && !/bkp-dock[^{]*bkp-page/.test(css)); }
+ok('置中且四周有空間', ['top:50%','left:50%','bottom:auto','right:auto','translate(-50%,-50%)','width:min(480px,calc(100% - 24px))'].every(v=>panelCSS.includes(v)));
+ok('短內容依內容高度', panelCSS.includes('height:auto'));
+ok('長內容在視窗內捲動', /max-height:calc\(100dvh/.test(panelCSS) && panelCSS.includes('overflow:auto') && panelCSS.includes('overscroll-behavior:contain'));
+ok('名單不另起捲動區', /\.bkp-panel \.ash-mems\{[^}]*overflow:visible/.test(s));
+ok('背景取消並排內距及相關樣式', !/bkp-dock|--bkpw|bkDockSync/.test(s));
+ok('保留右上角關閉', pop.includes('mtp-x') && /\.mtp-x\{position:absolute;right:9px;top:9px/.test(s));
+ok('狹窄視窗的圓鈕可換行', /\.bkp-panel \.mtp-orbs\{flex-wrap:wrap/.test(s));
 ok('更換課程寫完，換卡就不重開', /if\(_s0===window\._bkpSeq\) await expandBkCard/.test(s));
 /* R3：舊 _ashBack／moved／ashBackArm 已由逐操作 ashReturn* 取代，以下改驗新機制的行為（用 index.html 內的真函式） */
 const RET=s.slice(s.indexOf('const _ashReturns=new Map()'), s.indexOf('function ashReturnModal('));
