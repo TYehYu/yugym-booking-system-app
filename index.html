@@ -16823,11 +16823,27 @@ html[data-yugym-theme="night"] body.mc-mode .mc-tbtn.has-newver::after{box-shado
   .ui-final-home .uih-courses .tcard-std:has(.tcard-gift,.tcard-del) .uih-alerts:not(:empty) {bottom:33px;}
   body.ink .ui-final-home .uih-courses .tcard-std:has(.tcard-gift,.tcard-del):has(.uih-alerts:not(:empty)) .tcard-txt {padding-bottom:55px!important;}
 
-  /* 右欄內容決定雙欄高度；課量不能撐高左欄。沿用同一個橫／直捲動容器與教練黏頂。 */
-  .ui-final-home .uih-grid {align-items:stretch;}
-  .ui-final-home .uih-grid > .uih-main {contain:size; min-height:340px; grid-template-rows:auto auto minmax(0,1fr);}
-  .ui-final-home .uih-grid > .uih-side {display:flex; flex-direction:column;}
-  .ui-final-home .uih-side > .uih-panel:last-child {flex:1 0 auto; display:flex; flex-direction:column;}
+  /* 桌機首頁依可視區固定底線，內容多寡不再改變外框高度。 */
+  .ui-final-home .uih-grid {
+    align-items:stretch;grid-template-rows:minmax(0,1fr);
+    block-size:var(--uih-fixed-height,max(480px,calc(100dvh - 92px)));
+  }
+  .ui-final-home .uih-grid > .uih-main {contain:size;min-height:0;grid-template-rows:auto auto minmax(0,1fr);}
+  .ui-final-home .uih-grid > .uih-side {
+    display:flex;flex-direction:column;min-height:0;
+    overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:thin;
+  }
+  .ui-final-home .uih-side > .uih-panel {flex:0 0 auto;margin-bottom:0;}
+  .ui-final-home .uih-side > .uih-panel:last-child {margin-top:auto;display:flex;flex-direction:column;}
+  .ui-final-home .uih-duty-fixed {
+    box-sizing:border-box;block-size:clamp(144px,24dvh,184px);
+    display:flex;flex-direction:column;min-height:0;
+  }
+  .ui-final-home .uih-duty-fixed > h2 {flex:none;}
+  .ui-final-home .uih-duty-scroll {
+    flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;
+  }
+  .ui-final-home :is(.uih-side,.uih-duty-scroll):focus-visible {outline:2px solid var(--uih-focus);outline-offset:-2px;}
   .ui-final-home .uih-side .mc-alertleft {flex:1; display:flex; align-items:center;}
   .ui-final-home .uih-side .mc-alert2 {width:100%; align-items:stretch;}
   .ui-final-home .uih-side .mc-a2 {justify-content:center; text-align:center;}
@@ -17558,8 +17574,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261219.1601';
-const APP_VERSION_LABEL = 'v261219.1601';
+const APP_VERSION = '261219.1629';
+const APP_VERSION_LABEL = 'v261219.1629';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -27170,6 +27186,15 @@ function tcardPagerSync(){
      使用者要「課卡維持固定大小」，縮放會讓它隨教練人數忽大忽小。
      現在是面板收進視窗高度、內容放不下就自己內捲。 */
 function fitCoachCards(){
+  const home=document.querySelector('.ui-final-home .uih-grid');
+  if(home && !isMobileLayout() && window.matchMedia('(min-width:801px)').matches){
+    const top=home.getBoundingClientRect().top+(window.scrollY||0);
+    if(home.getBoundingClientRect().width>0){
+      const height=Math.max(480,Math.floor(window.innerHeight-top-14));
+      home.style.setProperty('--uih-fixed-height',height+'px');
+    }
+    return;
+  }
   const cc=document.querySelector('.mc-g5-mid .mc-coachcenter');
   if(!cc) return;
   const mid=cc.closest('.mc-g5-mid');
@@ -27196,7 +27221,7 @@ function fitCoachCards(){
    （原本是因為 zoom 二分法要量 7~9 遍，2026-08-21 縮放退場後仍保留這層節流） */
 let _fitTick=false;
 window.addEventListener('resize',()=>{
-  if(_fitTick || !document.querySelector('.mc-g5-mid .mc-coachcenter')) return;
+  if(_fitTick || !document.querySelector('.ui-final-home .uih-grid,.mc-g5-mid .mc-coachcenter')) return;
   _fitTick=true;
   requestAnimationFrame(()=>{ _fitTick=false; try{ fitCoachCards(); }catch(_){} });
 });
@@ -29318,7 +29343,7 @@ PAGES.g_dashboard=async function(){
                 :'<div class="empty">這天沒有課程</div>'}</div>
             </div>
           </section>
-          <aside class="uih-side" aria-label="營收、快捷操作、公告、值班與待辦">
+          <aside class="uih-side" tabindex="0" aria-label="營收、快捷操作、公告、值班與待辦">
             <section class="card uih-panel uih-revenue" aria-label="營收摘要">
               <div class="uih-revenue-main">
                 <h2 class="uih-title">${homeTitleIcon(OPS_TODO_IC.money)}${isTodayView?'今日營收':escH(_taskDateLbl)+'營收'}</h2>
@@ -29331,9 +29356,11 @@ PAGES.g_dashboard=async function(){
             </section>
             <section class="card uih-panel"><h2 class="uih-title">${homeTitleIcon(OPS_TODO_IC.arrow)}快捷操作</h2><div class="mc-quick-left">${quickCard}</div></section>
             ${verUpEnabled()&&wnUnseen().length?'<section class="card uih-panel uih-announce"><h2 class="uih-title">'+homeTitleIcon(ICONS.cal)+'公告</h2><button type="button" class="btn btn-ghost uih-ann" onclick="openWhatsNew({only:\'unseen\'})">查看未讀公告</button></section>':''}
-            <section class="card uih-panel"><h2 class="uih-title">${homeTitleIcon(OPS_TODO_IC.clock)}值班與任務${dutyTrust?'':`<span>· ${_dutyPeople.length}人</span>`}</h2>
-              ${dutyTrust?'<p class="uih-data-note" role="status">值班'+dutyTrust+'，名單僅供核對</p>':''}
-              <div class="mc-dutyplain">${dutyRingCard}</div></section>
+            <section class="card uih-panel uih-duty-fixed"><h2 class="uih-title">${homeTitleIcon(OPS_TODO_IC.clock)}值班與任務${dutyTrust?'':`<span>· ${_dutyPeople.length}人</span>`}</h2>
+              <div class="uih-duty-scroll" tabindex="0" role="region" aria-label="值班與任務內容，可上下捲動">
+                ${dutyTrust?'<p class="uih-data-note" role="status">值班'+dutyTrust+'，名單僅供核對</p>':''}
+                <div class="mc-dutyplain">${dutyRingCard}</div>
+              </div></section>
             <section class="card uih-panel"><h2 class="uih-title">${homeTitleIcon(OPS_TODO_IC.check)}待處理事項</h2>${remindersTrust?'<p class="uih-data-note" role="status">提醒'+remindersTrust+'，名單僅供核對</p>':''}${alertBox}</section>
           </aside>
         </div>
