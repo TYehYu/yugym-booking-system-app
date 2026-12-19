@@ -17914,8 +17914,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261219.2144';
-const APP_VERSION_LABEL = 'v261219.2144';
+const APP_VERSION = '261219.2202';
+const APP_VERSION_LABEL = 'v261219.2202';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -54112,7 +54112,7 @@ function instUndoSessions(pur, tk){
   const cur=Math.max(1, Number(inst&&inst.current)||1);
   return Math.max(0, Number(segs[cur-1])||0);
 }
-async function openSaleUndo(ref){
+async function openSaleUndo(ref, homeBack){
   if(!isDeskLike()){ showToast('僅管理員／櫃台可退回'); return; }
   const [kind,id]=String(ref||'').split(':');
   const _busy=uiBusy('檢查中…');
@@ -54159,23 +54159,41 @@ async function openSaleUndo(ref){
     }
   }catch(e){ blocked='讀取失敗：'+((e&&e.message)||e); }
   finally{ _busy(); }
+  if(homeBack && !homeBack.isCurrent()) return;
+  if(homeBack && !blocked && !_instTk) blocked='無法核對這一期的收款與票券，請返回明細重新檢查';
+  const backText=homeBack?'返回單筆明細':(blocked?'關閉':'返回');
+  const backAttrs=homeBack?'class="btn btn-ghost uihr-undo-back"':'class="btn btn-ghost" onclick="closeModal()"';
+  const showUndo=html=>{
+    showModal(html);
+    if(!homeBack) return;
+    const confirm=document.getElementById('modal-bg');
+    const back=confirm.querySelector('.uihr-undo-back');
+    back.addEventListener('click',()=>homeBack.restore(confirm));
+    confirm.addEventListener('keydown',e=>{
+      if(e.key!=='Escape') return;
+      e.preventDefault(); e.stopPropagation();
+      if(!back.disabled && !e.repeat) homeBack.restore(confirm);
+    });
+    back.focus({preventScroll:true});
+  };
   if(blocked){
-    showModal(`<div class="modal-title">不能直接退回</div>
+    showUndo(`<div class="modal-title">不能直接退回</div>
       <div style="background:#f7efe0;border:1.5px solid #e8d9b8;color:#8a5e28;border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.9;">${escH(blocked)}</div>
-      <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">關閉</button></div>`);
+      <div class="modal-foot"><button ${backAttrs}>${backText}</button></div>`);
     return;
   }
-  showModal(`<div class="modal-title">整筆退回</div>
+  const undoTitle=homeBack?'退回這一期收款':'整筆退回';
+  showUndo(`<div class="modal-title"${homeBack?' style="font-size:23px;font-weight:800"':''}>${undoTitle}</div>
     <div style="font-size:13.5px;color:var(--text);padding:2px 0 10px;">${escH(title)}</div>
-    <div class="mk-key">這不是退費，整筆會被清掉<small>給輸入錯誤用・限當天</small></div>
-    <ul class="mk-pts">
+    <div class="mk-key"${homeBack?' style="font-size:19px"':''}>${homeBack?'只更正本期收款，不會退款':'這不是退費，整筆會被清掉'}<small>${homeBack?'限當天更正；已開發票可能一併作廢':'給輸入錯誤用・限當天'}</small></div>
+    ${homeBack?`<p class="mk-pts" style="padding-left:0;font-size:16px;color:var(--text)">期數退回${_instN>0?`，收回 <strong style="font-size:19px">${_instN} 堂</strong>`:''}；已排課不變。</p>`:`<ul class="mk-pts">
       ${tk?'<li>票券作廢（會員看不到它）</li><li>購買紀錄刪除，今日營收少這一筆</li><li>折抵券還回去、合約作廢</li>'
           :(_instTk?`<li>收款紀錄刪除，今日營收少這一筆</li><li>這一期開通的 <b>${_instN}</b> 堂收回去（票券與已排的課都不動）</li><li>期數退回上一期，之後可以重收一次</li>`
                    :'<li>收款紀錄刪除，今日營收少這一筆</li>')}
       <li>真的要退費給客人請改走票券頁的退費流程，那邊會留下退款紀錄</li>
-    </ul>
-    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">返回</button>
-      <button class="btn btn-red" onclick="doSaleUndo('${kind}','${id}')">確定整筆退回 $${amt.toLocaleString()}</button></div>`);
+    </ul>`}
+    <div class="modal-foot"><button ${backAttrs}>${backText}</button>
+      <button class="btn btn-red" onclick="doSaleUndo('${kind}','${id}')">${homeBack?'確認退回':'確定'+undoTitle} ${homeBack?`<strong class="uihr-undo-amount" style="font-size:20px;margin-left:7px">$${amt.toLocaleString()}</strong>`:`$${amt.toLocaleString()}`}</button></div>`);
 }
 async function doSaleUndo(kind,id){ return onceAct('undo:'+kind+':'+id, ()=>_doSaleUndo(kind,id)); }
 async function _doSaleUndo(kind,id){
@@ -54463,10 +54481,56 @@ function revInsChip(r){
 function revRowFind(key){
   return (((window._gdRev||{}).rows)||[]).find(r=>revRowKey(r)===key)||null;
 }
+function homeRevUndoBack(key,r,button){
+  const bg=document.getElementById('modal-bg');
+  const panel=button&&button.closest('.uihr-row-detail:not([hidden])');
+  if(!bg||!panel||!bg.contains(panel)||panel._uihrKey!==key) return null;
+  const initialUser=SESSION;
+  const date=bg.dataset.uihrDate;
+  const list=bg.querySelector('.mc-revlist');
+  const top=list?list.scrollTop:0;
+  const detail=panel.querySelector('.uihr-detail-body');
+  const detailTop=detail?detail.scrollTop:0;
+  const rowJson=JSON.stringify(r);
+  const purchaseId=panel._uihrPurchase;
+  const sameRow=()=>!!SESSION&&SESSION===initialUser&&CUR_PAGE==='g_dashboard'&&
+    purchaseId===String(r.pur||'')&&(window._gdRev||{}).date===date&&JSON.stringify(revRowFind(key))===rowJson;
+  const openLatest=()=>{
+    const launch=document.querySelector('.ui-final-home .uih-revenue-open');
+    if(launch){
+      openTodayRevList(launch);
+      document.querySelector('#modal-bg .uihr-close')?.focus({preventScroll:true});
+    }
+  };
+  return {
+    isCurrent(){
+      if(!button.isConnected||panel.hidden||panel._uihrKey!==key||!bg.isConnected) return false;
+      if(sameRow()) return true;
+      closeModal();
+      if(SESSION===initialUser&&CUR_PAGE==='g_dashboard') openLatest();
+      showToast('營收明細已更新，請重新選擇收款紀錄');
+      return false;
+    },
+    restore(confirm){
+      if(!confirm.isConnected) return;
+      if(!sameRow()){
+        closeModal();
+        if(SESSION===initialUser&&CUR_PAGE==='g_dashboard') openLatest();
+        showToast('營收明細已更新，請重新選擇收款紀錄');
+        return;
+      }
+      ++_ashModalEpoch;
+      confirm.replaceWith(bg);
+      if(list) list.scrollTop=top;
+      if(detail) detail.scrollTop=detailTop;
+      button.focus({preventScroll:true});
+    }
+  };
+}
 /* 視窗裡的五顆鈕統一從這裡派工 —— 每顆都要先把側滑模式關掉，
    否則接著開的「更改業績歸屬」「修正付款方式」也會變成從右邊滑出來的滿高視窗，
    那些是短短的選擇題，置中彈窗才對（.modal-side 會沿用到 closeModal 為止）。 */
-function rvpAct(what, key){
+function rvpAct(what, key, trigger){
   const r=revRowFind(key); if(!r) return;
   window._modalSideUntilClose=false;
   if(what==='mem'){ closeModal(); revRowGo(r.mid, r.tk?(r.cls||'pt'):'other'); return; }
@@ -54480,7 +54544,10 @@ function rvpAct(what, key){
      實際要退的只有**這一期**：刪掉這筆收款、把開通堂數與期數收回去，票券本身不動。 */
   if(what==='undo'){
     const _instRow=(r.src==='installment' && r.pur);
-    openSaleUndo(_instRow?('pur:'+r.pur):(r.tk?('tk:'+r.tk):('pur:'+r.pur)));
+    const desktopInst=_instRow&&trigger&&trigger.closest('.uihr-row-detail');
+    const homeBack=desktopInst?homeRevUndoBack(key,r,trigger):null;
+    if(desktopInst&&(!homeBack||!homeBack.isCurrent())) return;
+    openSaleUndo(_instRow?('pur:'+r.pur):(r.tk?('tk:'+r.tk):('pur:'+r.pur)),homeBack);
     return;
   }
   if(what==='inv'){ openInvMakeup(r.pur); return; }
@@ -54600,7 +54667,7 @@ function revRowPanel(key, ev){
   /* 一顆鈕：能按就給 onclick，不能按就暗化＋把原因寫在副標
      （yugym-disabled-with-reason：不要隱藏，要讓人知道為什麼）。 */
   const btn=(what,title,sub,ok,why,cls)=>`<button class="rvp-btn${ok?'':' off'}${cls?' '+cls:''}"
-    ${ok?`onclick="rvpAct('${what}','${key}')"`:'disabled'} title="${esc(ok?sub:why)}">
+    ${ok?`onclick="rvpAct('${what}','${key}'${what==='undo'&&homePanel?',this':''})"`:'disabled'} title="${esc(ok?sub:why)}">
     <span class="rvp-btn-b"><span class="rvp-btn-t">${title}</span>
       <span class="rvp-btn-s">${esc(ok?sub:why)}</span></span>
     <span class="rvp-btn-go">›</span></button>`;
@@ -54616,6 +54683,13 @@ function revRowPanel(key, ev){
   window._modalSideUntilClose=false;
   const homeList=_listRow&&_listRow.closest('.uih-revenue-dialog');
   const homePanel=homeList&&homeList.parentElement.querySelector('.uihr-row-detail');
+  // 同一張票可能有數筆收款。既有鍵若不對應點到的那筆，不開啟錯誤的明細。
+  if(homePanel&&_listRow.dataset.uihrPurchase&&_listRow.dataset.uihrPurchase!==String(r.pur||'')){
+    closeHomeRevenueRow(homePanel.closest('.modal'));
+    _listRow.focus({preventScroll:true});
+    showToast('這筆分期無法核對收款紀錄，未開啟明細');
+    return;
+  }
   const _payText=_payLbl==='未記錄'?'未記錄付款方式':_payLbl;
   const _isLater=!!(r.src==='installment'&&r.pur);
   // 新舊視窗使用相同按鈕條件及 rvpAct 路徑；新版只改文案與排列。
@@ -54639,6 +54713,8 @@ function revRowPanel(key, ev){
     if(old) old.setAttribute('aria-expanded','false');
     const scroll=homeList.querySelector('.mc-revlist');
     homePanel._uihrBack={row:_listRow,scroll,top:scroll?scroll.scrollTop:0};
+    homePanel._uihrKey=key;
+    homePanel._uihrPurchase=String(r.pur||'');
     _listRow.setAttribute('aria-expanded','true');
     homePanel.innerHTML=`<div class="uihr-detail-head">
       <h3 id="uihr-detail-title" class="uihr-detail-title">單筆收款明細</h3>
@@ -54697,6 +54773,8 @@ function closeHomeRevenueRow(modal){
   panel.replaceChildren();
   const back=panel._uihrBack;
   panel._uihrBack=null;
+  panel._uihrKey=null;
+  panel._uihrPurchase=null;
   if(back){
     if(back.scroll) back.scroll.scrollTop=back.top;
     if(back.row.isConnected){back.row.setAttribute('aria-expanded','false');back.row.focus({preventScroll:true});}
@@ -54721,7 +54799,7 @@ function openTodayRevList(homeTrigger){
         ${/* 2026-09-21：與首頁卡片同一套 —— 整列開側滑小視窗（見 revRowPanel）。
              ⚠ 這裡本來要先 closeModal() 再跳頁；改成開視窗後不需要，
                showModal 會直接換掉目前這個彈窗的內容。 */''}
-        <div class="mc-rev-row${(r.lot||revRowKey(r))?' mc-rev-go':''}" ${r.lot?`onclick="lottoFixAsk('${r.lot}','rev')" title="改抽獎項目"`:(revRowKey(r)?`onclick="revRowPanel('${revRowKey(r)}',event)" aria-label="查看這一筆並處理"`:'')}${fromDesktopHome&&(r.lot||revRowKey(r))?` role="button" tabindex="0" ${!r.lot?'aria-expanded="false"':''} onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();if(!event.repeat)this.click();}"`:''}>
+        <div class="mc-rev-row${(r.lot||revRowKey(r))?' mc-rev-go':''}" ${fromDesktopHome&&r.src==='installment'&&r.pur?`data-uihr-purchase="${escH(r.pur)}"`:''} ${r.lot?`onclick="lottoFixAsk('${r.lot}','rev')" title="改抽獎項目"`:(revRowKey(r)?`onclick="revRowPanel('${revRowKey(r)}',event)" aria-label="查看這一筆並處理"`:'')}${fromDesktopHome&&(r.lot||revRowKey(r))?` role="button" tabindex="0" ${!r.lot?'aria-expanded="false"':''} onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();if(!event.repeat)this.click();}"`:''}>
           ${revKindCell(r,fromDesktopHome)}
           <div class="mc-rev-b">
             <div class="rv-r1"><span class="mc-rev-nm">${esc(r.nm)}</span>${fromDesktopHome?revInvChip(r):''}</div>
@@ -54745,6 +54823,7 @@ function openTodayRevList(homeTrigger){
     </section><aside class="uihr-row-detail" aria-labelledby="uihr-detail-title" hidden></aside>`);
     const m=document.querySelector('#modal-bg .modal');
     if(m){
+      m.parentElement.dataset.uihrDate=d.date;
       m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-labelledby','uihr-title');
       m.addEventListener('keydown',event=>{
         if(event.key==='Escape'&&closeHomeRevenueRow(m)){event.preventDefault();event.stopPropagation();}
