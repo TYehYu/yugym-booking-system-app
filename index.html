@@ -17909,8 +17909,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261219.1848';
-const APP_VERSION_LABEL = 'v261219.1848';
+const APP_VERSION = '261219.1952';
+const APP_VERSION_LABEL = 'v261219.1952';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -36820,7 +36820,10 @@ window.mountCompactCalendarToolbar=function(){
   const copy=btn.cloneNode(true);copy.querySelector('.cchip-n')?.remove();
   return [copy.textContent.trim(),btn.style.getPropertyValue('--cc').trim()];
  }));
- for(const card of document.querySelectorAll('.ycl-design [data-bid].cal-ev-std:not(.yslot,.bk-masked,.cal-ev-dark,.ev-cancelled,.ev-cancel)')){
+ const cards=[...document.querySelectorAll('.ycl-design [data-bid].cal-ev-std:not(.yslot,.bk-masked,.cal-ev-dark,.ev-cancelled,.ev-cancel)')];
+ // Read card geometry before any visual DOM/style writes to avoid one layout per card.
+ const widths=new Map(cards.filter(card=>card.querySelector('.evc-txt :is(.c-ab,.co-ab)')).map(card=>[card,card.getBoundingClientRect().width]));
+ for(const card of cards){
   const flip=card.querySelector('.evc-flip'), text=flip?.querySelector('.evc-txt');
   if(!text)continue;
   const s=sel=>text.querySelector(sel)?.textContent.trim()||'';
@@ -36852,7 +36855,7 @@ window.mountCompactCalendarToolbar=function(){
   const venue=card.classList.contains('ev-self')?(venues.includes('跑步機')?'跑步機':venues.includes('教室')?'教室':''):'';
   person.textContent=venue||coach|| (card.classList.contains('ev-self')?'自主訓練':card.classList.contains('ev-group')?'團體課':s('.br-v'));
   if(venue)person.classList.add('yslot-venue');
-  if(!venue&&coach&&card.getBoundingClientRect().width<52&&short)person.textContent=short;
+  if(!venue&&coach&&short&&widths.get(card)<52)person.textContent=short;
   node.append(person);
   const stem=coach.replace(/（代）/g,'');
   card.style.setProperty('--yslot-accent',shades.has(stem)?'color-mix(in oklab, '+shades.get(stem)+' 64%, #8a938a)':'#7f8b79');
@@ -36945,7 +36948,16 @@ PAGES.calendar=async function(){
   const hd = scoped
     ? head('SCHEDULE', SCOPE.name+' · 教學', subtitle)
     : '';
-  C.innerHTML = bc + hd + sb + (await renderCalendar(calOpts));
+  const calOwner=SESSION, calSeq=window._navSeqNo;
+  const isCurrent=()=>CUR_PAGE==='calendar'&&window._navSeqNo===calSeq&&SESSION===calOwner;
+  // On a cold desktop entry, acknowledge immediately instead of showing the previous page.
+  // Keep the current calendar during re-renders so filter/drag/scroll behavior is unchanged.
+  if(!C.querySelector('.cal-wrap')) C.innerHTML='<div class="empty" role="status">正在載入預約行事曆…</div>';
+  let calHtml;
+  try{ calHtml=await renderCalendar(calOpts); }
+  catch(e){ if(!isCurrent())return; throw e; }
+  if(!isCurrent())return;
+  C.innerHTML = bc + hd + sb + calHtml;
   d03Visual.mount(C.querySelector('.cal-wrap')); // D03: desktop calendar-owned surface only
   window.mountCompactCalendarToolbar();
   initCalDrag();
