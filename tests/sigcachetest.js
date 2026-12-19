@@ -27,7 +27,9 @@ function makeEnv(o){
     _dbCache:new Map(), _dbInflight:new Map(),
     DB_CACHE_TTL:20000, DB_CACHE_TTL_BY:{}, DB_SWR_MAX:600000, DB_FULL_MAX:21600000,
     occCacheClear:()=>{},
-    sb:{ rpc:async()=>{ log.push('sig'); if(state.rpcFail) return {error:{message:'no'},data:null};
+    /* 2026-12-19：tableSigs 會先問 fn_change_tick；這支測的是簽章校驗本身，所以假裝資料庫沒有那支函式（＝退回舊做法），
+       fn_change_tick 的路徑由 changeticktest 驗。 */
+    sb:{ rpc:async(n)=>{ if(n==='fn_change_tick') return {data:null,error:{code:'PGRST202'}}; log.push('sig'); if(state.rpcFail) return {error:{message:'no'},data:null};
                         await new Promise(r=>setTimeout(r,1)); return {data:{bookings:state.sig},error:null}; } },
     _dbGetAllFresh:async()=>{ log.push('data'); await new Promise(r=>setTimeout(r,1)); return state.rows.slice(); },
   };
@@ -35,7 +37,7 @@ function makeEnv(o){
      所以這裡放一個永遠放棄的 dbDeltaPatch（＝退回整表重抓），行為與第二批相同；
      增量補資料本身由 deltasynctest 驗。 */
   /* 0823：dbGetAll 現在會呼叫 dbWhy() 記錄快取決策（純量測）——沙箱補一個空的。 */
-  const code=['function cacheMarkDirty(){}', 'function dbWhy(){}', "let _dbDeltaWhy='';", grabFn('dbCacheClear'), 'let _sigPromise=null,_sigAt=0;\n'+grabFn('tableSigs'),
+  const code=['function cacheMarkDirty(){}', 'function dbWhy(){}', "let _dbDeltaWhy='';", grabFn('dbCacheClear'), 'let _sigPromise=null,_sigAt=0;\nlet _tickPromise=null,_tickAt=0,_tickOff=false,_sigsCache=null,_sigsTick=null;\n'+grabFn('changeTick')+'\n'+grabFn('tableSigs'),
     'async function dbDeltaPatch(){ return null; }', 'const DELTA_MAX=400;',
     /* 2026-10-02：dbGetAll 多了「快取筆數要與簽章相符」的自我檢查（見 cacherowstest），
        兩支小工具要一起帶進沙箱，否則 dbGetAll 一跑就 ReferenceError。 */

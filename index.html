@@ -17914,8 +17914,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261219.2006';
-const APP_VERSION_LABEL = 'v261219.2006';
+const APP_VERSION = '261219.2036';
+const APP_VERSION_LABEL = 'v261219.2036';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -17999,6 +17999,12 @@ const DB_FULL_MAX=21600000;
    docs/migrations/20261003_tlog_rls_speedup.sql —— 查詢逾時被 catch 吞掉）。
    而 0930 分頁漏列留下的快取，靠的是下面 cacheHydrate 的版本戳記清一次就好。 */
 let _sigPromise=null, _sigAt=0;   // 共用的表簽章請求（3 秒內同一次往返）
+/* 輕量變動檢查（2026-12-19 資料庫健檢）：fn_table_sigs 每次要把 33 張表逐列算雜湊（DB 端約 233ms），
+   而且是整個資料庫最主要的負擔。33 張表都有 trg_change_log 觸發器，任何新增／修改／刪除都會寫進 change_log，
+   所以先問 fn_change_tick（只看 change_log 的筆數與序號總和，約 1.4ms）：沒變＝33 張表都沒變，
+   直接沿用上一次的簽章；有變才打 fn_table_sigs。fn_change_sig（儀表板背景更新）也比照辦理。
+   ⚠ 資料庫還沒有 fn_change_tick 時（PGRST202／42883）自動退回舊做法，所以前端可以比 SQL 先上。 */
+let _tickPromise=null, _tickAt=0, _tickOff=false, _sigsCache=null, _sigsTick=null, _rsTick=null;
 const _dbInflight=new Map();   // 實體表名 → Promise（同時發出的請求共用一次往返）
 const DB_CACHE_TTL=20000;   // 2026-07-26：8s→20s（讀取畫面出現太頻繁）；本機寫入仍即時失效
 /* 少變動表拉長快取（2026-07-20 LAG 對策：每個 Supabase 往返約 0.5s，操作後全表重抓＝
@@ -18101,7 +18107,7 @@ function calSnapApply(key,row,del){
   else arr.push(row);
 }
 function dbCacheApply(store,row,del){
-  _sigPromise=null; _sigAt=0;                     // 簽章重新校驗（與 dbCacheClear 同）
+  _sigPromise=null; _sigAt=0; _tickPromise=null;  // 簽章重新校驗（與 dbCacheClear 同）
   const key=tbl(store);
   const _bk=()=>{ if(key==='bookings'){ try{ occCacheClear(); }catch(_){} } };
   try{ calSnapApply(key,row,del); }catch(_){}     // 見上：翻頁快照與 _dbCache 是兩份
@@ -18126,7 +18132,7 @@ function dbCacheApply(store,row,del){
 function dbCacheClear(store){
   /* 有寫入就把共用的簽章丟掉（2026-08-04）：不丟的話，下一次重抓會記到「寫入之前」
      的舊簽章，之後每次校驗都判定有變、白白多抓一輪。丟掉只是多打一支幾十 bytes 的 RPC。 */
-  _sigPromise=null; _sigAt=0;
+  _sigPromise=null; _sigAt=0; _tickPromise=null;
   /* 縮小版佔用表的記憶體不在 _dbCache 裡，要另外丟（2026-10-28）——
      不丟的話，剛簽到／剛取消的那一堂在 20 秒內還會被算成佔著位子。 */
   try{ tkCntMemoClear(); }catch(_){}
@@ -18324,24 +18330,51 @@ function dbPeek(store,maxAge){
    ・自己的寫入照舊 dbCacheClear() 立刻失效，跟簽章無關。
    ・RPC 掛掉／沒權限 → 拿不到簽章 → 一律照原本的方式重抓，行為與改版前相同。
    ・DB_SWR_MAX：快取太舊（超過 10 分鐘）就不玩簽章，老實重抓。 */
+function changeTick(){
+  if(_tickOff) return Promise.resolve(null);
+  if(_tickPromise && Date.now()-_tickAt<2000) return _tickPromise;   // tableSigs 與 remoteSigChanged 同時問時共用一支
+  _tickAt=Date.now();
+  const _t0=Date.now();
+  _tickPromise=sb.rpc('fn_change_tick')
+    .then(r=>{
+      try{ window._dbStat.push({表:'fn_change_tick', 列:0, kb:0, ms:Date.now()-_t0}); }catch(_){}
+      if(r && r.error){
+        const c=String(r.error.code||'');
+        if(c==='PGRST202'||c==='42883') _tickOff=true;   // 資料庫還沒有這支函式 → 這次開啟期間都走舊做法
+        return null;
+      }
+      return (r && typeof r.data==='string' && r.data) ? r.data : null;
+    })
+    .catch(()=>null);
+  return _tickPromise;
+}
 function tableSigs(){
   if(_sigPromise && Date.now()-_sigAt<3000) return _sigPromise;   // 同一次換頁共用一支
   _sigAt=Date.now();
   const _t0=Date.now();
-  _sigPromise=sb.rpc('fn_table_sigs')
-    .then(r=>{
-      /* ⚠ 2026-09-04：共用視窗要「從回來那一刻」起算，不是從送出那一刻。
-         這一支在使用者的網路上要 0.8～1.6 秒（DB 端只花 106ms，其餘全是往返），
-         而視窗是從送出算 3 秒 —— 回來時只剩 1.4 秒可以共用，稍晚一點的呼叫端
-         就又打了一支一模一樣的 RPC。0904 實測那一次：fn_table_sigs 1.6s ＋ 0.8s，
-         兩支加起來 2.4 秒，佔了「抓資料 4.7s」的一半，而且傳輸都是 0KB。
-         重設一次 _sigAt，等於回來之後還有完整 3 秒可以共用。
-         ⚠ 只是延長共用，不放寬正確性：簽章仍然先於資料取得，
-           而且任何自己的寫入都會 dbCacheClear，跟這個視窗無關。 */
-      _sigAt=Date.now();
-      try{ window._dbStat.push({表:'fn_table_sigs', 列:0, kb:0, ms:Date.now()-_t0}); }catch(_){} return r; })
-    .then(r=>(r && !r.error && r.data && typeof r.data==='object') ? r.data : null)
-    .catch(()=>null);
+  _sigPromise=changeTick().then(tick=>{
+    // 變動日誌沒變＝33 張表都沒變，直接沿用上一次的簽章（給複本，呼叫端改了也不影響快取）
+    if(tick && _sigsCache && tick===_sigsTick) return Object.assign({}, _sigsCache);
+    return sb.rpc('fn_table_sigs')
+      .then(r=>{
+        /* ⚠ 2026-09-04：共用視窗要「從回來那一刻」起算，不是從送出那一刻。
+           這一支在使用者的網路上要 0.8～1.6 秒（DB 端只花 106ms，其餘全是往返），
+           而視窗是從送出算 3 秒 —— 回來時只剩 1.4 秒可以共用，稍晚一點的呼叫端
+           就又打了一支一模一樣的 RPC。0904 實測那一次：fn_table_sigs 1.6s ＋ 0.8s，
+           兩支加起來 2.4 秒，佔了「抓資料 4.7s」的一半，而且傳輸都是 0KB。
+           重設一次 _sigAt，等於回來之後還有完整 3 秒可以共用。
+           ⚠ 只是延長共用，不放寬正確性：簽章仍然先於資料取得，
+             而且任何自己的寫入都會 dbCacheClear，跟這個視窗無關。 */
+        _sigAt=Date.now();
+        try{ window._dbStat.push({表:'fn_table_sigs', 列:0, kb:0, ms:Date.now()-_t0}); }catch(_){} return r; })
+      .then(r=>(r && !r.error && r.data && typeof r.data==='object') ? r.data : null)
+      .then(d=>{
+        // ⚠ 記的是「打 fn_table_sigs 之前」取得的 tick：中間若有人寫入，下次 tick 一定不同，只會多打一次，不會漏
+        if(d && tick){ _sigsCache=Object.assign({}, d); _sigsTick=tick; }
+        else { _sigsCache=null; _sigsTick=null; }
+        return d;
+      });
+  }).catch(()=>null);
   return _sigPromise;
 }
 /* ══ 跨工作階段保留快取（2026-08-04 讀取量優化第三批第二段）══════════════
@@ -30181,6 +30214,8 @@ async function dashManualRefresh(){
 let _sigWarned='';
 async function remoteSigChanged(){
   try{
+    const tick=await changeTick();
+    if(tick && _rsTick===tick && window._remoteSig!=null) return false;   // 變動日誌沒變，不必再算 fn_change_sig（2026-12-19）
     const {data,error}=await sb.rpc('fn_change_sig');
     if(error){
       const k=String(error.code||error.message||'err');
@@ -30190,6 +30225,7 @@ async function remoteSigChanged(){
     }
     if(!data) return false;
     _sigWarned='';
+    _rsTick=tick||null;
     if(window._remoteSig==null){ window._remoteSig=data; return false; }   // 首次只記錄
     if(window._remoteSig===data) return false;
     window._remoteSig=data;
