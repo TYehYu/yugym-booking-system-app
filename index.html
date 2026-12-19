@@ -17914,8 +17914,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261219.2006';
-const APP_VERSION_LABEL = 'v261219.2006';
+const APP_VERSION = '261219.2144';
+const APP_VERSION_LABEL = 'v261219.2144';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -38940,12 +38940,30 @@ function bkStep1bHtml(){
      不收的話，只是回去把時間改個半小時，回來就得從課程重新選一遍，
      那正是這次改版要消滅的「前面就白填寫了」。收在既有的 type_id／coach_id／member_id／rc
      這幾個鍵上，與步驟 2 的「‹ 上一步」共用同一份還原程式（bkRestoreStep1b）。 */
+function bkDesktopCountDraft(){
+  return (isDeskLike() || SESSION?.role==='coach') && !isMobileLayout() && window.matchMedia('(min-width:801px)').matches
+    && !!document.querySelector('#modal-bg .bk-create-title');
+}
+function bkMarkDesktopCountDraft(){
+  const el=document.getElementById('bk-count');
+  if(el && bkDesktopCountDraft()) el.setAttribute('data-bk-desktop-count','1');
+}
+function bkRememberDesktopCount(){
+  if(!bkDesktopCountDraft()) return;
+  _bkWizard.desktopManualCount=0;
+  const cnt=document.getElementById('bk-count');
+  if(_bkWizard.rc?.on && cnt?.dataset.touched==='1'){
+    const desired=Number(cnt.dataset.bkRestoredManualCount || cnt.value);
+    if(Number.isInteger(desired)&&desired>0) _bkWizard.desktopManualCount=desired;
+  }
+}
 function bkBackToStep1(){
   try{
     const v=id=>((document.getElementById(id)||{}).value||'');
     if(document.getElementById('bk-type')){
       Object.assign(_bkWizard,{ type_id:v('bk-type'), coach_id:v('bk-coach'),
         member_id:v('bk-mem-pre'), rc:(typeof readRecur==='function'?readRecur('bk'):null) });
+      bkRememberDesktopCount();
     }
   }catch(_){}
   const w=_bkWizard||{};
@@ -38971,6 +38989,7 @@ async function bkStep1Next(){
   if(sv && !sv.ok){ showToast(`${sv.name}${sv.why}，請改選其他場地`, 4000); try{ bkVenueRefresh(); }catch(_){} return; }
   Object.assign(_bkWizard,{date:ds,time:tm,venue:vid});
   showModal(bkStep1bHtml());
+  bkMarkDesktopCountDraft();
   try{ mpkScan(); }catch(_){}
   /* 從「改」回來的（暫存裡已經有課程）就把欄位放回去；第一次進來沒有，維持空白。
      ⚠ 要在 bkRefreshPlanFilter 之前 —— 那支會依課程重畫會員名單，
@@ -39771,6 +39790,7 @@ async function _bkStep2(){
   /* 連續預約搬到步驟 1 之後（2026-08-20），這裡是最後一次讀得到那些欄位的時機——
      步驟 2 一 showModal 就把整張表單換掉了。收進 _bkWizard，送出時讀這一份。 */
   Object.assign(_bkWizard,{type_id,t,coach_id,date,time,member_id:preMid,rc:readRecur('bk'),hold_contract_id:recurTkInputs().cid});
+  bkRememberDesktopCount();
   // 票種表：tkFitsBooking 要靠它判類別與限時段，先確保有快取
   if(!window._ttCache){ try{ window._ttCache=await dbGetAll('ticket_types'); }catch(_){ window._ttCache=[]; } }
   // 載入會員清單；若步驟一有選教練，該教練的會員排前面
@@ -40798,7 +40818,7 @@ async function openBookingModalBack(){
   /* 2026-08-24：建立預約拆成兩個視窗之後，「上一步」要回的是**視窗二**
      （課程／教練／會員／連續預約），不是視窗一 —— 日期時間場地那三件事已經定了，
      退回去重選反而是多一步。openBookingModal 畫的是視窗一，這裡直接前進一頁。 */
-  if(W.date && W.time && W.venue){ showModal(bkStep1bHtml()); try{ mpkScan(); }catch(_){} }
+  if(W.date && W.time && W.venue){ showModal(bkStep1bHtml()); bkMarkDesktopCountDraft(); try{ mpkScan(); }catch(_){} }
   else{
     /* 沒有場地就退回視窗一（理論上走不到 —— 視窗一三個欄位都必填才過得去），
        但真的走到了，至少要把已選的場地寫回按鈕，別讓人以為選過的東西不見了。 */
@@ -40815,6 +40835,7 @@ async function openBookingModalBack(){
    ——後者原本會把已填的課程／教練／會員全部清掉，正是使用者當初要修掉的
    「前面就白填寫了」的另一面。 */
 async function bkRestoreStep1b(W){
+  const countInput=document.getElementById('bk-count');
   W=W||{};
   const ty=document.getElementById('bk-type'); if(ty){ty.value=W.type_id||'';renderBkTypeCards();await onBkTypeChange();}
   /* 課程欄的按鈕字也要寫回去（2026-08-24 自查）——ty 是 hidden input，只設 .value 的話
@@ -40836,7 +40857,7 @@ async function bkRestoreStep1b(W){
   }
   /* 連續預約也要還原（2026-08-20）——不然回上一步等於把設定清空，
      使用者以為還勾著，建立出來卻只有一堂。 */
-  try{ bkRestoreRecur(W.rc); }catch(_){}
+  try{ bkRestoreRecur(W.rc,countInput===document.getElementById('bk-count')?W.desktopManualCount:0); }catch(_){}
   /* 2026-08-14 使用者回報「回上一步教練跟會員沒填上去」：欄位早改成挑選視窗型
      （看得見的是 #bk-coach-q／#bk-mem-q 文字框，select 藏在後面）——
      只設 select.value 畫面仍是空的，要把標籤寫回文字框。 */
@@ -41128,7 +41149,15 @@ function recurSetMax(prefix, maxN){
   /* 使用者自己改過的數字不要覆蓋（只在超出上限時往下夾）；沒動過的就跟著新上限走 */
   const touched = el.getAttribute('data-touched')==='1';
   const cur=Math.floor(Number(el.value)||0);
-  if(!touched || cur>cap || cur<1) el.value=cap;
+  const wanted=prefix==='bk'&&el.getAttribute('data-bk-desktop-count')==='1'?Number(el.getAttribute('data-bk-restored-manual-count')):0;
+  if(Number.isInteger(wanted)&&wanted>0){
+    // Only a qualified positive cap can lower a manual draft. Loading, zero and errors
+    // still block the existing gate and don't erase the draft; recovery cannot raise a clip.
+    const clipped=Math.min(cap,wanted);
+    el.value=clipped;
+    el.setAttribute('data-bk-restored-manual-count',String(clipped));
+  }
+  else if(!touched || cur>cap || cur<1) el.value=cap;
   /* 上限搬到標籤右邊（2026-09-30），說明那一格改放「排到哪天」 */
   const capLb=document.getElementById(prefix+'-count-cap');
   if(capLb) capLb.textContent='最多 '+cap;
@@ -41170,6 +41199,7 @@ function recurClampCount(prefix){
   const cap = mx>0 ? (prefix==='bk'?mx:Math.min(mx, RECUR_MAX)) : RECUR_MAX;
   if(v>cap){ v=cap; showToast(`最多只能排 ${cap} 堂（可約堂數上限）`); }
   if(String(v)!==el.value) el.value=v;
+  if(prefix==='bk'&&el.getAttribute('data-bk-desktop-count')==='1') el.setAttribute('data-bk-restored-manual-count',String(v));
   recurWhenSync(prefix);   /* 2026-09-30：堂數一改，「排到哪天」跟著重算 */
 }
 function toggleRecurBox(prefix){
@@ -41227,7 +41257,7 @@ function bkRecurRecap(maxN){
     ${want>n?`<br><span style="color:var(--danger,#b5372e);">可用堂數只有 ${m} 堂，已從 ${want} 堂調降。</span>`:''}</div>`;
 }
 /* 回上一步時把連續預約的勾選、星期、各天時間、堂數放回畫面 */
-function bkRestoreRecur(rc){
+function bkRestoreRecur(rc,desktopManualCount){
   if(!rc||!rc.on) return;
   const sw=document.getElementById('bk-recurring');
   if(!sw) return;
@@ -41242,6 +41272,12 @@ function bkRestoreRecur(rc){
   });
   const cnt=document.getElementById('bk-count');
   if(cnt && Number(rc.count)>0) cnt.value=rc.count;
+  // This value is only a UI draft for the rebuilt desktop counter, not an eligibility override.
+  if(cnt && Number.isInteger(desktopManualCount) && desktopManualCount>0 && cnt.getAttribute('data-bk-desktop-count')==='1'){
+    cnt.dataset.touched='1';
+    cnt.dataset.bkRestoredManualCount=String(desktopManualCount);
+    recurWhenSync('bk');
+  }
 }
 function bkReadRecurBk(maxN){
   const live=document.getElementById('bk-recurring');
