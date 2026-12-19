@@ -16839,6 +16839,22 @@ html[data-yugym-theme="night"] body.mc-mode .mc-tbtn.has-newver::after{box-shado
     box-sizing:border-box;block-size:clamp(144px,24dvh,184px);
     display:flex;flex-direction:column;min-height:0;
   }
+  /* Right rail: keep the common outer baseline, but never stretch the gap to pending tasks. */
+  .ui-final-home .uih-side:has(> .uih-roster) > .uih-panel:last-child {margin-top:0;}
+  .ui-final-home .uih-roster-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+  .ui-final-home .uih-roster-person {display:grid;justify-items:center;align-content:start;gap:4px;padding:3px 0 2px;min-width:0;text-align:center;}
+  .ui-final-home .uih-roster-person b {color:var(--text);font-size:13px;line-height:1.3;overflow-wrap:anywhere;}
+  .ui-final-home .uih-roster-person small {color:var(--t2);font-size:11px;line-height:1.4;overflow-wrap:anywhere;}
+  .ui-final-home .uih-roster-badge {display:grid;place-items:center;box-sizing:border-box;width:46px;height:46px;border:1px solid;border-radius:50%;font-weight:700;font-size:11px;white-space:nowrap;}
+  .ui-final-home .uih-roster-leave {background:#e4eee3;color:#275138;border-color:#7b9b7f;}
+  .ui-final-home .uih-roster-partial {background:#f6eace;color:#634614;border-color:#b19058;}
+  .ui-final-home .uih-roster-off {background:#eeeee8;color:#4a544b;border-color:#9ba596;}
+  html[data-yugym-theme="night"] body .ui-final-home .uih-roster-leave {background:#314a39;color:#d4ebd4;border-color:#8ba88e;}
+  html[data-yugym-theme="night"] body .ui-final-home .uih-roster-partial {background:#493c25;color:#f5dfaa;border-color:#a9925b;}
+  html[data-yugym-theme="night"] body .ui-final-home .uih-roster-off {background:#343d35;color:#dbe2d8;border-color:#8e9d90;}
+  .ui-final-home .uih-roster-more {color:var(--t2);font-size:12px;}
+  .ui-final-home .uih-roster-more > summary {width:max-content;cursor:pointer;min-height:26px;padding:4px 8px;border-radius:6px;}
+  .ui-final-home .uih-roster-more > summary:focus-visible {outline:2px solid var(--uih-focus);}
   .ui-final-home .uih-duty-fixed > h2 {flex:none;}
   .ui-final-home .uih-duty-scroll {
     flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;
@@ -17574,8 +17590,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261219.1629';
-const APP_VERSION_LABEL = 'v261219.1629';
+const APP_VERSION = '261219.1651';
+const APP_VERSION_LABEL = 'v261219.1651';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -27259,6 +27275,75 @@ function startButlerArt(){
   _artTop=false; _artBusy=false;
   a.src=butlerArtNext(); a.style.opacity='1'; b.style.opacity='0';
 }
+// Desktop homepage: consume only the roster already visible to this session.
+function homeRosterAllowed(session, staff){
+  return !!session && (['admin','front_desk'].includes(session.role) ||
+    (session.role==='coach' && (staff||[]).some(c=>String(c.id)===String(session.id) &&
+      c.is_manager===true && c.status==='active')));
+}
+function homeRosterStatuses(staff, shifts, date){
+  const month=String(date).slice(0,7), byId=new Map();
+  const minutes=t=>{
+    const m=String(t||'').match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+    return m?Number(m[1])*60+Number(m[2]):null;
+  };
+  const dur=s=>{
+    const a=minutes(s.start_time), b=minutes(s.end_time);
+    return a==null||b==null?0:((b-a+1440)%1440)/60;
+  };
+  for(const s of shifts||[]){
+    if(!s || !s.emp_id || s.leave_type==='教練請假' || String(s.date).slice(0,7)!==month) continue;
+    const id=String(s.emp_id), list=byId.get(id)||[];
+    list.push(s);byId.set(id,list);
+  }
+  const status=[];
+  for(const c of staff||[]){
+    if(!c || !c.id || c.status!=='active' || c.invite_status==='pending') continue;
+    if(c.resign_date && String(c.resign_date)<=date) continue;
+    const rows=byId.get(String(c.id))||[];
+    if(c.need_duty!==true && !rows.some(s=>dur(s)>0)) continue;
+    const name=coachDisp(c)||c.name||'';
+    if(!name) continue;
+    const today=rows.filter(s=>s.date===date);
+    const leave=today.filter(s=>s.leave_type);
+    const work=today.filter(s=>!s.leave_type);
+    if(leave.length){
+      const listed=leave.map(s=>({h:Number(s.leave_hours),shift:dur(s)}));
+      // The roster stores hours and shift bounds, not separate start/end for a partial leave.
+      // Never infer the actual hours of day, show reasons, or guess from a blank shift.
+      if(!listed.every(s=>s.shift>0 && Number.isFinite(s.h) && s.h>0 && s.h<=s.shift)){
+        status.push({name,kind:'partial',label:'請假',detail:'時數待確認'});continue;
+      }
+      if(!work.length && listed.every(s=>s.h>=s.shift)){
+        status.push({name,kind:'leave',label:'休假',detail:'整段排班'});
+      }else{
+        const h=listed.reduce((n,s)=>n+s.h,0);
+        status.push({name,kind:'partial',label:'請假',detail:leave.length>1?'多筆・見班表':String(h)+' 小時'});
+      }
+    }else if(!work.length){
+      status.push({name,kind:'off',label:'未排班',detail:''});
+    }
+  }
+  const order={leave:0,partial:1,off:2};
+  return status.sort((a,b)=>order[a.kind]-order[b.kind]||a.name.localeCompare(b.name,'zh-Hant'));
+}
+function homeRosterStatusHtml(rows,isToday){
+  if(!rows.length) return '';
+  const item=r=>`<div class="uih-roster-person"><span class="uih-roster-badge uih-roster-${r.kind}">${r.label}</span><b>${escH(r.name)}</b>${r.detail?'<small>'+escH(r.detail)+'</small>':''}</div>`;
+  const spill=rows.length-3;
+  return `<section class="card uih-panel uih-roster"><h2 class="uih-title">${isToday?'今日人員狀態':'當日人員狀態'}</h2>
+    <div class="uih-roster-grid">${rows.slice(0,3).map(item).join('')}</div>
+    ${spill>0?`<details class="uih-roster-more"><summary>＋${spill} 人</summary><div class="uih-roster-grid">${rows.slice(3).map(item).join('')}</div></details>`:''}
+  </section>`;
+}
+function homeRosterSignature(date, shifts, staff){
+  const month=String(date).slice(0,7);
+  const a=(shifts||[]).filter(s=>s&&String(s.date).startsWith(month)&&s.leave_type!=='教練請假').map(s=>
+    [s.id,s.emp_id,s.date,s.start_time,s.end_time,s.leave_type||'',s.leave_hours||0]);
+  const b=(staff||[]).filter(Boolean).map(c=>[c.id,c.name,c.name_en,c.need_duty,c.status,c.is_manager,c.invite_status,c.resign_date]);
+  return JSON.stringify([a.sort(),b.sort()]);
+}
+
 PAGES.g_dashboard=async function(){
   const desktopHome=!isMobileLayout();
   const today=ymd(TODAY);
@@ -28300,6 +28385,8 @@ PAGES.g_dashboard=async function(){
   };
   const courseTrust=homeTrust(['bookings','ticket_types','member_tickets']);
   const moneyTrust=homeTrust(['purchases','member_tickets']);
+  const rosterTrust=homeTrust(['coaches','shifts']);
+  const rosterAllowed=desktopHome&&homeRosterAllowed(SESSION,coaches);
   const dutyTrust=homeTrust(['coaches','shifts','attendance']);
   const remindersTrust=homeTrust(['bookings','members','coaches','purchases','member_tickets','ticket_types']);
   const homePendingTables=['bookings','members','coaches','purchases','member_tickets','ticket_types','shifts','attendance']
@@ -29361,6 +29448,7 @@ PAGES.g_dashboard=async function(){
                 ${dutyTrust?'<p class="uih-data-note" role="status">值班'+dutyTrust+'，名單僅供核對</p>':''}
                 <div class="mc-dutyplain">${dutyRingCard}</div>
               </div></section>
+            ${rosterAllowed&&!rosterTrust&&!_dayClosedWhy?homeRosterStatusHtml(homeRosterStatuses(coaches,shifts,date),isTodayView):''}
             <section class="card uih-panel"><h2 class="uih-title">${homeTitleIcon(OPS_TODO_IC.check)}待處理事項</h2>${remindersTrust?'<p class="uih-data-note" role="status">提醒'+remindersTrust+'，名單僅供核對</p>':''}${alertBox}</section>
           </aside>
         </div>
@@ -29395,6 +29483,7 @@ PAGES.g_dashboard=async function(){
      由全域 _clockTimer（startClock 的每秒 tick）順帶更新，本頁不再自管計時器。 */
   // ── SWR 收尾（2026-07-23）：這次若用了過期快取 → 背景重抓，有異動才悄悄重繪一次
   window._dashSig=dashDataSig(date,bookings,attendance,purchases,mtickets,apps,punchReqs,memberReqs);
+  window._dashRosterSig=rosterAllowed&&!rosterTrust?homeRosterSignature(date,shifts,coaches):null;
   if(_dashUsedStale) dashRevalidate(_dashTabs.map(x=>x.t));
   /* 首頁定時輪詢（2026-07-27 使用者回報：會員 LINE 申辦後首頁沒即時跳審核通知）——
      背景輪詢，簽章有變才悄悄重繪；離開首頁自動停。
@@ -29832,7 +29921,10 @@ async function dashRevalidate(tabs){
       ['bookings','attendance','purchases','member_tickets','purchase_applications','punch_requests','member_link_requests']
       .map(t=>dbGetAll(t).catch(()=>[])));
     window._dashDirty=false;
-    if(dashDataSig(viewDate,bk,att,pu,mt,ap,pr,mlr)===window._dashSig){
+    const rosterShifts=replies[readTables.indexOf('shifts')], rosterStaff=replies[readTables.indexOf('coaches')];
+    const rosterChanged=window._dashRosterSig!==null && (!Array.isArray(rosterShifts)||!Array.isArray(rosterStaff) ||
+      homeRosterSignature(viewDate,rosterShifts,rosterStaff)!==window._dashRosterSig);
+    if(!rosterChanged&&dashDataSig(viewDate,bk,att,pu,mt,ap,pr,mlr)===window._dashSig){
       // 資料內容可相同，桌機首頁仍須在資料校驗成功後更新可信狀態。
       if(home?.isConnected&&viewDate===(_dashViewDate||ymd(TODAY))&&pending.length&&
          pending.every(t=>Array.isArray(replies[readTables.indexOf(t)]))) navTo(key);
