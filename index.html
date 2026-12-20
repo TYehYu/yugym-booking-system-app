@@ -18665,8 +18665,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261220.2044';
-const APP_VERSION_LABEL = 'v261220.2044';
+const APP_VERSION = '261220.2051';
+const APP_VERSION_LABEL = 'v261220.2051';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -47876,7 +47876,8 @@ async function __askSeriesCancel(id, mode, source){
     later=(await seriesOf(b)).filter(x=>x.id!==id && key(x)>key(b));
   }catch(_){}
   if(!later.length) return cancelBooking(id, mode);
-  window._scPend={id, mode, ids:later.map(x=>x.id)};
+  window._scPend={id, mode, ids:later.map(x=>x.id),
+    display:[b,...later].map(x=>({date:x.date,time:x.start_time}))};
   const canReturn=!!source?.isConnected;
   const WD=['日','一','二','三','四','五','六'];
   const d=parseYmd(b.date);
@@ -47918,28 +47919,96 @@ async function __askSeriesCancel(id, mode, source){
     };
   }
 }
+function singleSeriesResultDialog(rows){
+  const done=rows.filter(r=>r.status==='cancelled').length;
+  const failed=rows.filter(r=>r.status==='not_cancelled').length;
+  const unsure=rows.filter(r=>r.status==='unknown').length;
+  const already=rows.filter(r=>r.status==='already'&&!r.followup).length;
+  const reconciled=rows.filter(r=>r.status==='already'&&r.followup).length;
+  const out=rows.map((r,i)=>{
+    const raw=String(r.date||'');
+    const date=/^\d{4}-\d{2}-\d{2}$/.test(raw)?raw.replace(/-/g,'/'):'第 '+(i+1)+' 堂';
+    const time=/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(String(r.time||''))?String(r.time).slice(0,5):'';
+    const status={cancelled:'已取消',not_cancelled:'未取消',already:r.followup?'已是取消狀態':'原已取消',unknown:'取消待確認'}[r.status]||'取消待確認';
+    const n=Number.isSafeInteger(r.refunded)&&r.refunded>0?r.refunded:null;
+    let detail='';
+    if(r.status==='cancelled'){
+      const num=n?'已退回 '+n+' 堂票券':'';
+      const copy={refunded:num||'已退券（堂數待核對）',refund_partial:num?'部分退券：'+num:'部分退券（尚未全退）',
+        refund_failed:'退券未成功',no_deduction:'本次未退券',no_ticket:'沒有綁票，票券不變',operator_waived:'扣堂不退'};
+      detail=Object.prototype.hasOwnProperty.call(copy,r.outcome)?copy[r.outcome]:'退券待確認';
+    } else if(r.status==='already'){
+      detail=r.followup?'本次是否有異動待確認':'不計入本次';
+    }
+    if(r.followup && r.status==='cancelled') detail+='・後續處理待確認';
+    const warning=r.status==='not_cancelled'||r.status==='unknown'||r.followup||
+      (r.status==='cancelled'&&!['refunded','no_deduction','no_ticket','operator_waived'].includes(r.outcome));
+    return {warning,html:`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 14px;padding:10px 0;border-top:1px solid var(--bd);font-size:16px;line-height:1.55;">
+      <b>${date}${time?'　'+time:''}</b><span${warning?' style="color:var(--danger,#b5372e)"':''}><b>${status}</b>${detail?'・'+detail:''}</span></div>`};
+  });
+  const extra=[failed?'未取消 '+failed+' 堂':'',unsure?'待確認 '+unsure+' 堂':'',
+    already?'原已取消 '+already+' 堂':'',reconciled?'已是取消狀態 '+reconciled+' 堂':''].filter(Boolean).join('・');
+  const warning=out.some(x=>x.warning);
+  showModal(`<div class="modal-title">連續取消結果</div>
+    <div role="status" style="font-size:21px;font-weight:750;margin-bottom:6px;">本次已取消 ${done}／${rows.length} 堂</div>
+    ${extra?`<div style="font-size:16px;margin-bottom:8px;">${extra}</div>`:''}
+    <div style="max-height:min(44vh,330px);overflow-y:auto;">${out.map(x=>x.html).join('')}</div>
+    ${warning?'<div style="font-size:16px;line-height:1.6;font-weight:650;margin-top:8px;">請先核對課卡與票券紀錄，勿整批重送。</div>':''}
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">知道了</button></div>`);
+  cxSafeFocus();
+}
 async function runSeriesCancel(withLater){ return onceAct('cxrun', ()=>_runSeriesCancel(withLater)); }
 async function _runSeriesCancel(withLater){
   const p=window._scPend; if(!p) return;
   const ids=withLater?[p.id].concat(p.ids):[p.id];
-  const foot=document.querySelector('.modal-foot');
+  const resultOwner=document.getElementById('modal-bg');
+  const resultPage=CUR_PAGE, resultEpoch=_ashViewEpoch, resultActor=ashReturnIdentity();
+  const foot=resultOwner?.querySelector('.modal-foot');
   if(foot) foot.innerHTML='<div style="flex:1;text-align:center;color:var(--t2);font-size:13px;padding:8px;">取消中…（0/'+ids.length+'）</div>';
+  const desktop=!isMobileLayout() && window.matchMedia('(min-width:801px)').matches;
+  const rows=[];
   let done=0, fail=0;
   let eased=0;   // 扣課模式下，超過 24 小時的堂數自動改退回（2026-08-13 防線）
   for(const id of ids){
+    let outcome={status:'unknown'};
     try{
       let useMode=p.mode;
       if(p.mode==='none'){
         try{ const _b=await dbGet('bookings',id);
           if(_b && (new Date(_b.date+'T'+_b.start_time+':00')-Date.now())/3600000>=24){ useMode='force'; eased++; } }catch(_){}
       }
-      await cancelBooking(id, useMode, {silent:true}); done++;
+      const opts=desktop?{silent:true,onSeriesCancelResult:r=>{outcome=r;}}:{silent:true};
+      await cancelBooking(id, useMode, opts); done++;
+    }catch(e){
+      fail++;
+      if(outcome.status==='cancelled'||outcome.status==='already') outcome={...outcome,followup:true};
+      console.error('連續取消失敗',id,e);
     }
-    catch(e){ fail++; console.error('連續取消失敗',id,e); }
+    if(desktop){
+      const display=p.display?.[rows.length]||{};
+      const status=['cancelled','not_cancelled','already'].includes(outcome?.status)?outcome.status:'unknown';
+      rows.push({...outcome,...display,status});
+    }
     if(foot) foot.innerHTML='<div style="flex:1;text-align:center;color:var(--t2);font-size:13px;padding:8px;">取消中…（'+(done+fail)+'/'+ids.length+'）</div>';
   }
-  window._scPend=null;
+  if(window._scPend===p) window._scPend=null;
   dbCacheClear(['bookings','member_tickets','ticket_logs','notifications']);
+  if(desktop){
+    if(resultActor!==ashReturnIdentity()) return;
+    const ownsResult=!!resultOwner && document.getElementById('modal-bg')===resultOwner;
+    const samePage=CUR_PAGE===resultPage && _ashViewEpoch===resultEpoch;
+    if(!ownsResult || !samePage){
+      // 使用者已離開：不要收掉或覆蓋目前的其他視窗。已確認的批次照原流程走完。
+      if(ownsResult) closeModal();
+      const confirmed=rows.filter(row=>row.status==='cancelled').length;
+      showToast(`連續取消：已確認取消 ${confirmed}／${rows.length} 堂。請核對課卡與票券，勿整批重送。`, 6500);
+      return;
+    }
+    closeModal();
+    try{ navTo(CUR_PAGE); }catch(e){ console.error('取消結果仍可核對，重新繪製失敗',e); }
+    if(!document.getElementById('modal-bg')) singleSeriesResultDialog(rows);
+    return;
+  }
   closeModal();
   showToast(`已取消 ${done} 堂`+(fail?`，${fail} 堂失敗`:'')
     +(p.mode==='force'?'（票券已退回）':p.mode==='none'?(eased?`（當堂扣課；超過 24 小時的 ${eased} 堂已改退回票券）`:'（扣課不退）'):''));
@@ -52069,6 +52138,7 @@ async function bkWasDeducted(b){
 async function cancelBooking(id, refundMode, opts){
   const _silent=!!(opts&&opts.silent);
   const batchResult=typeof opts?.onGroupBatchResult==='function'?opts.onGroupBatchResult:null;
+  const seriesResult=typeof opts?.onSeriesCancelResult==='function'?opts.onSeriesCancelResult:null;
   const b=await dbGet('bookings',id);
   if(!b){batchResult?.({status:'unknown'});return;}
   /* 2026-11-07 冪等保護（Phase1修正）：舊版備援路徑原本沒有擋「已經是cancelled」
@@ -52080,6 +52150,7 @@ async function cancelBooking(id, refundMode, opts){
   if(b.status==='cancelled'){
     if(!_silent) showToast('這筆預約已經取消過了');
     batchResult?.({status:'already'});
+    seriesResult?.({status:'already'});
     return;
   }
 
@@ -52110,10 +52181,17 @@ async function cancelBooking(id, refundMode, opts){
     if(!_d || _d.ok!==true){
       const _c=(_d&&_d.error_code)||'';
       batchResult?.({status:_d?.ok===false?'not_cancelled':'unknown'});
+      seriesResult?.({status:_d?.ok===false&&_tries===0?'not_cancelled':'unknown'});
       if(!_silent) showToast(bookingAccountErrMsg(_c)||({NO_BOOKING:'找不到這筆預約',NOT_DESK:'沒有權限取消這筆預約',NOT_STAFF:'沒有權限取消這筆預約',BAD_MODE:'取消方式不正確，已停止'})[_c]||('取消未執行'+(_c?'：'+_c:'')+'——沒有任何資料被更動'));
       return;
     }
     batchResult?.(_d.already?{status:'already',followup:_tries>0}:{status:'cancelled',outcome:_d.outcome});
+    if(seriesResult){
+      const reported=_d.outcome==='no_deduction'&&!b.ticket_id&&!bkIsGroup(b)?'no_ticket':_d.outcome;
+      const evidence=Number.isSafeInteger(_d.refunded)&&_d.refunded>0?_d.refunded:null;
+      seriesResult(_d.already===true?{status:'already',followup:_tries>0}:
+        {status:'cancelled',outcome:reported==='refunded'&&!evidence?'refund_unknown':reported,refunded:evidence});
+    }
     if(_d.already && _tries===0){ if(!_silent) showToast('這筆預約已經取消過了'); return; }
     const _b2=(await dbGet('bookings',id))||b;
     const _rv=await revokeRewardOnCancel(_b2);
@@ -52138,6 +52216,7 @@ async function cancelBooking(id, refundMode, opts){
       && b.ticket_id && b.category!=='小班肌力'
       && refundMode!=='force' && refundMode!=='none' && refundMode!=='plain';   // plain 不能進 RPC：RPC 會套 24 小時規則扣課
   if(cancelRpcEligible){
+    let sawTransportError=false;
     /* 連線抖動防半套（2026-08-19 黃柏桓案例：RPC 失敗→備援「先取消再退課」，
        退課那步又斷線 → 取消成功、退課消失）——
        傳輸層失敗（fetch 掛掉/HTTP 錯誤）自動重試一次，仍失敗就整個不做、請櫃檯重按：
@@ -52147,6 +52226,7 @@ async function cancelBooking(id, refundMode, opts){
       try{ res=await sb.rpc('fn_cancel_booking',{p_booking_id:id,p_reason:null}); }
       catch(e){ res={error:e}; }
       if(!(res&&res.error)) break;
+      sawTransportError=true;
       await new Promise(r=>setTimeout(r,900));
     }
     dbCacheClear(['bookings','member_tickets','ticket_logs','notifications']);  // 只清 RPC 動到的表（LAG 對策）
@@ -52156,6 +52236,12 @@ async function cancelBooking(id, refundMode, opts){
     }
     if(res && !res.error && res.data && res.data.ok){
       const refunded = res.data.cancellation_result==='refunded';
+      if(seriesResult && res.data.ok===true){
+        const confirmedRefund=refunded&&res.data.refunded_ticket===b.ticket_id;
+        seriesResult(res.data.already===true?{status:'already',followup:sawTransportError}:
+          {status:'cancelled',outcome:confirmedRefund?'refunded':res.data.cancellation_result==='forfeited'?'operator_waived':'refund_unknown',
+            refunded:confirmedRefund?1:null});
+      }
       // 贈點回收（2026-07-30 使用者指示）：RPC 只處理票券與狀態，贈點在前端收
       const _rv=await revokeRewardOnCancel(await dbGet('bookings',id)||b);
       if(_rv.removed) dbCacheClear(['member_tickets','bookings','ticket_logs']);
@@ -52171,6 +52257,7 @@ async function cancelBooking(id, refundMode, opts){
        會把 DB 剛擋下來的取消照樣做掉，24 小時規則等於沒有。
        只有「RPC 自己壞了」才值得回退，規則說不行就是不行。 */
     const _code = res && res.data && res.data.error_code;
+    seriesResult?.({status:res?.data?.ok===false&&!sawTransportError?'not_cancelled':'unknown'});
     if(_code==='CANCEL.TOO_LATE'){ if(!_silent) cancelTooLateModal(); return; }
     /* 2026-08-21：會員只能自行調整團課與自主訓練，其餘一律櫃檯（見 memSelfServe） */
     if(_code==='CANCEL.DESK_ONLY'){ if(!_silent) cancelDeskOnlyModal(); return; }
@@ -52185,6 +52272,7 @@ async function cancelBooking(id, refundMode, opts){
   if(CLOUD && typeof sb!=='undefined' && sb && !cancelRpcEligible && (bkIsGroup(b) || b.ticket_id)){
     if(!_silent) cancelDeskOnlyModal();
     batchResult?.({status:'not_cancelled'});
+    seriesResult?.({status:'not_cancelled'});
     return;
   }
 
@@ -52193,6 +52281,7 @@ async function cancelBooking(id, refundMode, opts){
   if(b.ticket_id && !bkIsGroup(b) && refundMode!=='none'){
     const _preTk=await dbGet('member_tickets',b.ticket_id).catch(()=>null);
     if(!_preTk){
+      seriesResult?.({status:'not_cancelled'});
       if(!_silent) showToast('⚠ 連線不穩，取消未執行——請再按一次');
       return;
     }
@@ -52353,6 +52442,8 @@ async function cancelBooking(id, refundMode, opts){
   b.refund_waived = (_cancelOutcome==='operator_waived' || _cancelOutcome==='refund_failed' || _cancelOutcome==='refund_partial');
   await dbPut('bookings',b);
   batchResult?.({status:'cancelled',outcome:_cancelOutcome});
+  seriesResult?.({status:'cancelled',outcome:_cancelOutcome==='no_deduction'&&!b.ticket_id&&!bkIsGroup(b)?'no_ticket':_cancelOutcome,
+    refunded:refundedCount});
 
   let refundMissed = (_cancelOutcome==='refund_failed');
   const refundPartial = (_cancelOutcome==='refund_partial');
