@@ -18665,8 +18665,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261220.1923';
-const APP_VERSION_LABEL = 'v261220.1324';
+const APP_VERSION = '261220.2044';
+const APP_VERSION_LABEL = 'v261220.2044';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -27904,64 +27904,64 @@ function tkIsMakeup(t){ return !!t && t.source==='makeup'; }
    ⚠️ 這裡刻意不動票券餘額：團課的扣課發生在「管理名單」加入名額時（見 openGroupMembers），
    請假只是不退回，所以再扣一次會變成扣兩堂。與「移除名單」的差別就在退不退。 */
 /* 防連點（2026-08-01）：同一筆還在跑就跟著等同一個結果，不會扣兩次／建兩筆。 */
-async function groupToggleLeave(bid,seatKey,ui){ return onceAct('grpleave:'+bid+':'+seatKey, ()=>_groupToggleLeave(bid,seatKey,ui)); }
-async function _groupToggleLeave(bid,seatKey,ui){
-
-  const {showModal,closeModal,openBookingDetail,navTo,cxBusy,showToast}=ashReturnUI(ui);
-  const b=await dbGet('bookings',bid);
-  if(!b){ showToast('找不到預約'); return; }
-  if(b.status==='cancelled'){ showToast('已取消的課不可標記請假'); return; }
-  /* 2026-07-30：參數改收「名額鍵」（id 或 id#2），出席狀態寫在名額上、
-     補課券仍發給會員本人。傳純 member id 進來也照舊能用（＝第 1 個名額）。 */
-  const sk=String(seatKey), mid=seatMid(sk);
-  const att=attObj(b);
-  const wasLeave = att[sk]==='leave';
+function staffGroupLeaveSnapshot(b){
+  const objectOrEmpty=v=>(v&&typeof v==='object'&&!Array.isArray(v))?v:{};
+  return encodeURIComponent(JSON.stringify({
+    ids:b.member_ids,att:objectOrEmpty(b.attendance),map:objectOrEmpty(b.seat_tickets),
+    status:b.status??null,date:b.date??null,time:b.start_time??null,max:b.max_heads??null,
+    type:b.ticket_type_id??null,format:b.format??null,coach:b.coach_id??null,sub:b.substitute_coach_id??null
+  })).replace(/'/g,'%27');
+}
+const staffGroupLeavePending=new Map();
+async function groupToggleLeave(bid,seatKey,ui,action,packed){
+  return onceAct(JSON.stringify(['grpleave',bid,seatKey,action,packed]), ()=>_groupToggleLeave(bid,seatKey,ui,action,packed));
+}
+async function _groupToggleLeave(bid,seatKey,ui,action,packed){
+  const {openBookingDetail,showToast}=ashReturnUI(ui);
+  if(!CLOUD || !sb || !['leave','undo'].includes(action) || !packed){
+    showToast('讀不到這個名額，請重新開啟課卡再試'); return;
+  }
+  const refresh=async()=>{try{await openBookingDetail(bid);}catch(_){showToast('請重新開啟課卡查看目前名單');}};
+  const key=JSON.stringify([SESSION&&SESSION.id,bid,seatKey,action,packed]);
   try{
-    if(wasLeave){
-      /* 請假已釋出名額（2026-08-12）：若位子已被別人補走，取消請假會超收 —— 擋下 */
-      if(grpLiveHeads(b)+1 > Math.max(1,Number(b.max_heads)||5)){
-        showToast('無法取消請假：釋出的名額已被其他會員補走（本堂已滿）'); return;
-      }
-      att[sk]='booked';
-      const n=await revokeMakeupTicket(b,mid,sk);
-      showToast(n?'已取消請假，並收回未使用的補課券':'已取消請假（補課券已使用，保留不收回）');
-    }else{
-      /* 補課券不能再請假（2026-08-08 使用者定案）——
-         補課券本來就是「請假換來的一次補課機會」，再請假等於無限展延。 */
-      const _seatTk=await seatTicketOf(b, sk);
-      if(tkIsMakeup(_seatTk)){
-        showToast('這一格是用補課券補的課，不能再請假（補課券只補一次）');
-        return;
-      }
-      /* 補課券只發給「有扣課」的名額（2026-08-20 林婉華案例）：
-         誤按取消（已退堂）→ 加回名單時漏扣 → 再按請假，會變成「退 1 堂＋又拿補課券」雙重補償。
-         補課券是「本堂照扣」的交換，這格查不到扣課（需補票紅虛線）就只標請假、不發券。
-         例外：舊系統匯入、整堂完全沒有扣課帳的課照舊發（那個年代本來就沒帳可查）。 */
-      let _paidOk=!!_seatTk;
-      if(!_paidOk){
-        try{
-          const _lgs=await dbGetAll('ticket_logs').catch(()=>[]);
-          const _hasAny=(_lgs||[]).some(l=>l&&l.booking_id===b.id&&l.action==='deduct');
-          if(!_hasAny && !(b.seat_tickets&&Object.keys(b.seat_tickets).length)) _paidOk=true;   // 舊匯入無帳 → 放行
-        }catch(_){}
-      }
-      att[sk]='leave';
-      if(_paidOk){
-        const tk=await grantMakeupTicket(b,mid,sk);
-        showToast(tk?`已標記請假：本堂照扣，已發補課券（效期至 ${String(tk.expire_date||'').slice(5).replace('-','/')}）`:'已標記請假（補課券發放失敗，請手動處理）');
-      }else{
-        showModal(`<div class="modal-title" style="color:var(--danger,#b5372e);">已標請假，但沒有發補課券</div>
-          <div style="font-size:13px;color:var(--text);line-height:1.9;">這個名額<b>查不到扣課紀錄</b>（名單上是「需補票」的紅虛線）。<br>補課券是「本堂照扣」的補償——這格沒有扣到票，發券會變成多送一堂。</div>
-          <div style="font-size:12px;color:var(--t2);line-height:1.8;background:var(--card2);border-radius:9px;padding:10px 12px;margin-top:10px;">若這格其實有收費：請先補扣票券（名單移除後重新加入即會扣課），再回來按請假就會正常發券。</div>
-          <div class="modal-foot"><button class="btn btn-green" onclick="closeModal()">知道了</button></div>`);
-      }
+    const expected=JSON.parse(decodeURIComponent(packed));
+    const op=staffGroupLeavePending.get(key)||crypto.randomUUID();
+    staffGroupLeavePending.set(key,op);
+    const {data,error}=await sb.rpc('fn_staff_group_leave_atomic',{
+      p_booking_id:String(bid),p_seat_key:String(seatKey),p_action:action,p_expected:expected,p_op_id:op
+    });
+    dbCacheClear(['bookings','member_tickets','ticket_logs']);
+    if(error && error.code==='42501'){
+      staffGroupLeavePending.delete(key);
+      showToast('目前沒有工作權限，請假與票券都未改動。');
+      return;
     }
-    b.attendance=att;
-    const anyIn=Object.values(att).some(s=>s==='checked_in');
-    if(b.status!=='completed') b.status = anyIn?'checked_in':'booked';
-    await dbPut('bookings',b);
-  }catch(e){ showToast('操作失敗：'+((e&&e.message)||e)); return; }
-  openBookingDetail(bid);
+    if(error||!data||typeof data.ok!=='boolean') throw Error('unknown');
+    staffGroupLeavePending.delete(key);
+    if(data.ok!==true){
+      const copy={FULL:'這堂已滿，不能撤銷請假',
+        HISTORY:'票券或名額紀錄待核對，沒有改動',
+        MAKEUP_SOURCE:'用補課券預約的名額不能再請假',
+        MAKEUP_USED:'補課券已使用，不能撤銷請假。',
+        MAKEUP_HISTORY:'尚未確認未出席及已退券，請假未撤銷。',
+        FORBIDDEN:'你無法處理這個名額',STALE:'名單已變動，請重新確認名額',
+        BUSY:'名單正在更新，請稍後再試',ROLLED_BACK:'操作未完成，沒有改動'};
+      showToast(copy[data.code]||'沒有改動，請重新開啟課卡');
+      if(data.code==='STALE') await refresh();
+      return;
+    }
+    const date=typeof data.expire_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(data.expire_date)?'，效期至 '+data.expire_date.slice(5).replace('-','/') : '';
+    const result={granted:'已請假，已發 1 張補課券（原堂不退'+date+'）',
+      marked_only:'已記請假，未扣堂、未發補課券',
+      unmarked_only:'已撤銷請假，票券未變動',
+      revoked:'已撤銷請假，收回 1 張未使用補課券',
+      reconciled:'這次操作先前已處理，請確認目前名單'};
+    showToast(result[data.outcome]||'請確認目前名單');
+    await refresh();
+  }catch(_){
+    dbCacheClear(['bookings','member_tickets','ticket_logs']);
+    showToast('連線中斷，結果未確認。請重新開啟課卡、核對名額與票券，不要先手動補發。',6500);
+  }
 }
 
 /* 團體課「取消預約」（2026-07-29 使用者指示）：把該會員移出名單並退回 1 堂。
@@ -36979,10 +36979,10 @@ function bkDatePast(b){
   const d=parseYmd(b.date);
   return (d?ymd(d):String(b.date)) < ymd(TODAY);
 }
-async function ashSeatAct(bid, act, seatKey, ui){
+async function ashSeatAct(bid, act, seatKey, ui, leaveAction, leaveSnapshot){
   ui=ui||ashReturnBegin(bid);
   try{
-    if(act==='leave') await groupToggleLeave(bid,seatKey,ui);
+    if(act==='leave') await groupToggleLeave(bid,seatKey,ui,leaveAction,leaveSnapshot);
     else if(act==='cancel') await groupCancelSeat(bid,seatKey,ui);
     else if(act==='attend') await toggleGroupAttend(bid,seatKey,ui);
   }catch(e){ ashReturnUI(ui).showToast('操作失敗：'+((e&&e.message)||e)); }
@@ -44869,11 +44869,11 @@ async function bkCardPop(el, b, btns, acts){
          ・取消（上）／簽到（下）＝獨立在卡片外面的圓鈕，直排
          條件與名單視窗一致；行事曆情境不給簽到（0819 定案：簽到只在首頁做）。 */
       const _ck=A.staff||A.coachCk;
-      /* 只有「有補課機制」的票才給請假（2026-08-20 使用者指示）——請假的交換條件就是補課券，
-         沒有補課機制的方案按下去只會白白扣掉一堂。規則見 tkHasMakeup（含補課券不能再請假）。
-         查不到這一格扣在哪張票時同樣不給：那種情況會標到請假、券卻發不出來。 */
-      let _canLeave=false;
-      try{ _canLeave = !!(_slot && tkHasMakeup(_slot.t, (_wctx&&_wctx.typeMap)||{})); }catch(_){}
+      /* 已綁補課券不可再請假；無票的團課名額可請假，由資料庫核對能否只記請假。 */
+      const _noGroupTicket = A.isGroup && r.sk && !(_slot&&_slot.t) && !b.ticket_id
+        && !(b.seat_tickets && b.seat_tickets[r.sk]);
+      let _canLeave=!!_noGroupTicket;
+      try{ if(_slot&&_slot.t) _canLeave=tkHasMakeup(_slot.t,(_wctx&&_wctx.typeMap)||{}); }catch(_){}
       let _leaveBtn='', _outOrbs='';
       /* 體驗課也要有簽到與取消（2026-08-21 使用者指示）——
          這一整段原本被 r.mid 擋住，但體驗課不綁會員（只有 trial_name），
@@ -44885,14 +44885,10 @@ async function bkCardPop(el, b, btns, acts){
       if(!A.pending && _canAct){
         if(r.sk){
           if(onLeave){
-            /* 取消請假搬到右邊的圓鈕（2026-08-21 使用者回報「請假的會員卡特別突兀」）——
-               別人的卡右邊是兩顆圓鈕、這張卻在卡片裡塞一顆長按鈕，一整排看下來就它凸出來。
-               ⚠ 動作參數沿用原本的 r.mid（不是 r.sk）—— groupToggleLeave 的取消請假
-               是按「人」找回那個名額，改成 sk 會取消錯人。 */
-            _outOrbs += evoBtn('','',`ashSeatAct('${b.id}','leave','${r.mid}')`,'undo','取消請假');
+            _outOrbs += evoBtn('','',`ashSeatAct('${b.id}','leave','${r.sk}',null,'undo','${staffGroupLeaveSnapshot(b)}')`,'undo','取消請假');
           }else{
             if(_ck && _canLeave && !inHere && !A.closed)
-              _leaveBtn=`<button type="button" class="ash-mlv" onclick="event.stopPropagation();ashSeatAct('${b.id}','leave','${r.sk}')">請假</button>`;
+              _leaveBtn=`<button type="button" class="ash-mlv" onclick="event.stopPropagation();ashSeatAct('${b.id}','leave','${r.sk}',null,'leave','${staffGroupLeaveSnapshot(b)}')">請假</button>`;
             if(A.staff && !inHere && !A.closed) _outOrbs += evoBtn('','evo-danger',`ashSeatAct('${b.id}','cancel','${r.sk}')`,'x','取消此名額');
             if(_ck && !A.calCtx && !A.closed) _outOrbs += inHere
               ? evoBtn('','evo-primary',`ashSeatAct('${b.id}','attend','${r.sk}')`,'check','取消簽到')
@@ -47531,12 +47527,12 @@ async function openBookingDetail(id, ui){
       let btn='';
       if(groupCkOK){
         btn = onLeaveM
-          ? `<span style="margin-left:auto;"><button class="btn btn-ghost btn-sm" onclick="groupToggleLeave('${b.id}','${mid}')">取消請假</button></span>`
+          ? `<span style="margin-left:auto;"><button class="btn btn-ghost btn-sm" onclick="groupToggleLeave('${b.id}','${sk}',null,'undo','${staffGroupLeaveSnapshot(b)}')">取消請假</button></span>`
           : `<span style="margin-left:auto;display:flex;gap:6px;">`
             /* 2026-07-29 使用者指示：團體課補上「取消」——退出名單並退回票券，
                與「請假」（本堂照扣、另發補課券）區隔。 */
             + (inHere?'':`<button class="btn btn-ghost btn-sm" style="color:#b5372e;" onclick="groupCancelSeat('${b.id}','${sk}')">取消此名額</button>`)
-            + (inHere?'':`<button class="btn btn-ghost btn-sm" onclick="groupToggleLeave('${b.id}','${sk}')">請假</button>`)
+            + (inHere?'':`<button class="btn btn-ghost btn-sm" onclick="groupToggleLeave('${b.id}','${sk}',null,'leave','${staffGroupLeaveSnapshot(b)}')">請假</button>`)
             + ((inHere||isPastD)
                 ? `<button class="btn btn-ghost btn-sm" onclick="toggleGroupAttend('${b.id}','${sk}')">${inHere?'取消簽到':'補簽'}</button>`
                 : bkAttBtnHtml(b,'btn-ghost btn-sm',`toggleGroupAttend('${b.id}','${sk}')`,'簽到'))
