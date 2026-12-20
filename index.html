@@ -18665,8 +18665,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261220.2102';
-const APP_VERSION_LABEL = 'v261220.2102';
+const APP_VERSION = '261220.2256';
+const APP_VERSION_LABEL = 'v261220.2256';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -36086,6 +36086,7 @@ function initCalDrag(){
 
     const nd=dropDate||origDate, ntime=dropTime||origTime;
     if(nd!==b.date||ntime!==b.start_time){
+      const expected={...b};
       const verr=await validateBooking(b,nd,ntime,b.duration);
       if(verr){ showToast(verr); navTo(CUR_PAGE); return; } // 有錯誤 → 提示並復原
       /* 2026-07-27 使用者指示：拖曳移動先跳確認視窗（原時間 → 新時間），確認才寫入。
@@ -36094,7 +36095,7 @@ function initCalDrag(){
       navTo(CUR_PAGE);
       confirmCalMove(b, b.date, b.start_time, b.duration||60, nd, ntime, b.duration||60, async()=>{
         try{
-          b.date=nd; b.start_time=ntime; await dbPut('bookings',b);
+          if(!await groupMoveOrLegacy(b,expected,{date:nd,start_time:ntime,venue_unit:b.venue_unit})){ navTo(CUR_PAGE);return; }
           const _sb=document.querySelector('.cal-body'); if(_sb) window._calScrollTop=_sb.scrollTop; // 保留捲動位置
           showToast('已更新預約');
         }catch(err){ showToast('移動失敗：'+(err&&err.message?err.message:err)); }
@@ -36750,6 +36751,13 @@ async function amvRecurCtx(b){
 async function admhMoveDo(id){ return onceAct('admhmove:'+id, ()=>_admhMoveDo(id)); }
 async function _admhMoveDo(id){
   const b=await dbGet('bookings',id); if(!b){ showToast('找不到預約'); return; }
+  const groupMove=bkIsGroup(b);
+  const opened=window._amvB;
+  if((groupMove||bkIsGroup(opened)) &&
+     (opened?.id!==id || grpTimeScopeKey(opened)!==grpTimeScopeKey(b))){
+    closeModal();showToast('這堂課已變更，請重新開啟確認。',5000);navTo(CUR_PAGE);return;
+  }
+  const expected=groupMove?{...b}:null;
   const nd=(document.getElementById('amv-d')||{}).value||b.date;
   const nt=((document.getElementById('amv-t')||{}).value||b.start_time).slice(0,5);
   /* 連續預約（2026-08-23）：這個視窗現在有兩件事可做，改時間與往後連排，各自獨立。
@@ -36763,13 +36771,13 @@ async function _admhMoveDo(id){
      改個時間就被系統換掉」。選了哪個就用哪個（venue_pref＝forceVid），滿了直接擋。 */
   const nv=String((document.getElementById('amv-v')||{}).value||'')||venueEffId(b)||'';
   const vChanged=!!nv && nv!==(venueEffId(b)||'');
-  const moved=(nd!==b.date || nt!==b.start_time);
+  const moved=(nd!==b.date || nt!==(groupMove?String(b.start_time).slice(0,5):b.start_time));
   if(!moved && !vChanged && !rc.on){ showToast('時間與場地都沒有變動'); return; }
   /* 團課的連續改時間（2026-09-08）：系列要在**改動之前**算完 ——
      grpSeriesSplit 的判準之一就是 start_time，改完再算就找不到自己人。
      ⚠ 只有「日期沒動、只改時間」才問：連日期一起改是「整串往後挪」，那是另一件事。 */
   let _grpLater=null;
-  if(bkIsGroup(b) && nd===b.date && nt!==String(b.start_time).slice(0,5)){
+  if(bkIsGroup(b) && grpSeriesMember(b) && nd===b.date && nt!==String(b.start_time).slice(0,5)){
     try{ _grpLater=(await grpSeriesLater(b)).series; }catch(_){ _grpLater=null; }
   }
   if(nd<ymd(TODAY)){ showToast('不能改到過去的日期'); return; }
@@ -36785,20 +36793,37 @@ async function _admhMoveDo(id){
   try{ collapseBkCard(); }catch(_){}
   if(!moved){
     /* 只改場地（沒改時間）也要寫回去 */
-    if(vChanged){ try{ await dbPut('bookings',b); showToast('已更新場地'); }catch(e){ showToast('修改失敗：'+((e&&e.message)||e)); } }
+    if(vChanged){
+      try{
+        if(groupMove && !await grpTimeConditionalUpdate(expected,{venue_unit:b.venue_unit})){
+          showToast('這堂課未更新，請重新開啟確認。',5000);navTo(CUR_PAGE);return;
+        }
+        if(!groupMove) await dbPut('bookings',b);
+        showToast('已更新場地');
+      }catch(e){ showToast(groupMove?'更新結果待確認，請先核對課卡。':'修改失敗：'+((e&&e.message)||e)); }
+    }
     if(rc.on) await amvRunRecur(b, nd, nt, rc);
     navTo(CUR_PAGE); return;
   }
   confirmCalMove(b, b.date, b.start_time, b.duration||60, nd, nt, b.duration||60, async()=>{
     try{
-      b.date=nd; b.start_time=nt; await dbPut('bookings',b);
+      if(groupMove){
+        const changes={date:nd,start_time:nt};
+        if(b.venue_unit!==expected.venue_unit) changes.venue_unit=b.venue_unit;
+        if(!await grpTimeConditionalUpdate(expected,changes)){
+          showToast('這堂課未更新，請重新開啟確認。',5000);navTo(CUR_PAGE);return;
+        }
+      }
+      b.date=nd; b.start_time=nt;
+      if(!groupMove) await dbPut('bookings',b);
       showToast('已更新預約時間');
       await bkMoveSiblings(b, nd, nt);      // 同行的第 2 台跟著走（見下方）
-    }catch(err){ showToast('修改失敗：'+(err&&err.message?err.message:err)); navTo(CUR_PAGE); return; }
+    }catch(err){ showToast(err?.code==='GROUP_TIME.PAUSED'?GROUP_TIME_PAUSE_TEXT:
+      (groupMove?'更新結果待確認，請先核對課卡。':'修改失敗：'+(err&&err.message?err.message:err)),5000); navTo(CUR_PAGE); return; }
     /* 先改期再連排 —— 起點要用「改完之後」的日期時間，不然新排的那幾堂還跟著舊時段走 */
     if(rc.on) await amvRunRecur(b, nd, nt, rc);
     /* 團課：後面還有同系列就問要不要一起改成新時間（2026-09-08） */
-    if(_grpLater && _grpLater.length){ try{ await grpTimeAsk(b.id, _grpLater, nt, nv); return; }catch(_){} }
+    if(_grpLater && _grpLater.length){ try{ if(await grpTimeAsk(b.id, _grpLater, nt, nv)) return; }catch(_){} }
     navTo(CUR_PAGE);
   });
 }
@@ -37436,6 +37461,9 @@ function confirmCalMove(b,od,ot,odur, nd,nt,ndur, onYes){
    逐堂跑 validateBooking，衝堂/場地滿的那幾堂跳過並列出來，不整批失敗。 */
 const SM_WDN=['日','一','二','三','四','五','六'];
 async function bkOfferSeriesMove(b, od, ot, nd, nt){
+  // Group follow-ups belong exclusively to the strict group edit flow. Matching
+  // members in this general flow is not evidence that a group is in the same series.
+  if(bkIsGroup(b)) return;
   const memKey=x=> (Array.isArray(x.member_ids)&&x.member_ids.length)
     ? 'g:'+x.member_ids.slice().sort().join(',') : 'm:'+(x.member_id||'');
   if(memKey(b)==='m:') return;   // 無主的卡（純體驗未留檔）不處理
@@ -37489,7 +37517,7 @@ async function _bkDoSeriesMove(){
   for(const id of ids){
     try{
       const x=await dbGet('bookings',id);
-      if(!x||x.status!=='booked'){ continue; }
+      if(!x||x.status!=='booked'||bkIsGroup(x)){ continue; }
       const was=String(x.date).slice(5).replace('-','/');
       const ndate=days?ymd(addDays(parseYmd(x.date),days)):x.date;
       if(ndate<today){ fails.push(was+'（會挪到過去）'); continue; }
@@ -38409,6 +38437,7 @@ async function wtlDropAt(bid, ds, mm){
     if(_blk){ showToast(_blk, 4000); return; }
     if(ds<ymd(TODAY)){ showToast('不可移動到已過期的日期'); return; }
     if(ds===b.date && ntime===b.start_time){ return; } // 沒移動
+    const expected={...b};
     const verr=await validateBooking(b,ds,ntime,b.duration);
     if(verr){ showToast(verr); return; }
     /* 非營業時間（2026-08-23 稽核補上）：這三條拖移路沒有走 confirmCalMove，
@@ -38416,7 +38445,7 @@ async function wtlDropAt(bid, ds, mm){
     if(!(await confirmOffHours(ds, ntime, b.duration||60, '取消移動', b.category))){ renderWeekTimeline(); return; }
     // 被擠到次選場地 → 先讓操作者確認（2026-07-30 使用者指示）
     if(b._venueOverflow && !(await confirmVenueOverflow(b,'取消移動'))){ renderWeekTimeline(); return; }
-    b.date=ds; b.start_time=ntime; await dbPut('bookings',b);
+    if(!await groupMoveOrLegacy(b,expected,{date:ds,start_time:ntime,venue_unit:b.venue_unit})){ renderWeekTimeline();return; }
     await bkMoveSiblings(b, ds, ntime);      // 同行的第 2 台跟著走（2026-09-23）
     hapticFeedback(10);
     showToast('已移動預約至 '+ds+' '+ntime);
@@ -38434,13 +38463,14 @@ async function wtlDropMove(ds, mm){
     if(_blk){ showToast(_blk, 4000); wtlCancelMove(); return; }
     if(ds<ymd(TODAY)){ showToast('不可移動到已過期的日期'); return; }
     if(ds===b.date && ntime===b.start_time){ wtlCancelMove(); return; }
+    const expected={...b};
     const verr=await validateBooking(b,ds,ntime,b.duration);
     if(verr){ showToast(verr); return; } // 留在移動模式讓使用者改放別處
     /* 非營業時間（2026-08-23 稽核補上）：這三條拖移路沒有走 confirmCalMove，
        原本只會被硬上限擋、界內則靜靜就移過去了，看不到任何原因。 */
     if(!(await confirmOffHours(ds, ntime, b.duration||60, '取消移動', b.category))) return;
     if(b._venueOverflow && !(await confirmVenueOverflow(b,'取消移動'))) return; // 場地被擠 → 操作者決定
-    b.date=ds; b.start_time=ntime; await dbPut('bookings',b);
+    if(!await groupMoveOrLegacy(b,expected,{date:ds,start_time:ntime,venue_unit:b.venue_unit})){ wtlCancelMove();return; }
     await bkMoveSiblings(b, ds, ntime);      // 同行的第 2 台跟著走（2026-09-23）
     wtlCancelMove();
     showToast('已移動預約至 '+ds+' '+ntime);
@@ -39187,12 +39217,13 @@ async function cagDropMove(bid, ds, mm){
     if(_blk){ showToast(_blk, 4000); return; }
     if(ds<ymd(TODAY)){ showToast('不可移動到已過期的日期'); return; }
     if(ds===b.date && ntime===b.start_time){ return; }
+    const expected={...b};
     const verr=await validateBooking(b,ds,ntime,b.duration);
     if(verr){ showToast(verr); return; }
     /* 2026-07-27 使用者指示：手機拖移也要先跳確認視窗（同桌機），確認才寫入 */
     confirmCalMove(b, b.date, b.start_time, b.duration||60, ds, ntime, b.duration||60, async()=>{
       try{
-        b.date=ds; b.start_time=ntime; await dbPut('bookings',b);
+        if(!await groupMoveOrLegacy(b,expected,{date:ds,start_time:ntime,venue_unit:b.venue_unit})){ renderCoachAgenda();return; }
         await bkMoveSiblings(b, ds, ntime);      // 同行的第 2 台跟著走（2026-09-23）
         hapticFeedback(10);
         showToast('已移動預約至 '+ds+' '+ntime);
@@ -46665,7 +46696,7 @@ async function bkInlineEdit(id){
     + coachableList.filter(c=>c.id!==b.coach_id).map(c=>`<option value="${c.id}" ${b.substitute_coach_id===c.id?'selected':''}>改由 ${coachDisp(c)} 代課</option>`).join('');
   const form = `<div class="evx-edit">
     <div class="evx-edit-head"><span>編輯預約</span><button class="evx-close" title="關閉（Esc）" onclick="event.stopPropagation();collapseBkCard()">✕</button></div>
-    <label>日期${ashDateField('ed-date', b.date, '', '')}</label>
+    <label>日期${ashDateField('ed-date', b.date, '', '')}${bkIsGroup(b)?'<input type="hidden" id="ed-grp-time-rev" value="'+escH(String(b.group_time_revision??''))+'">':''}</label>
     <label>時間<select id="ed-time">${bkTimeOptions(b.start_time,{noEmpty:1})}</select></label>
     <label>時長<select id="ed-dur">${durOpts}</select></label>
     ${isPersonalPT?`<label>教室<select id="ed-venue">${venOpts}</select></label>`:''}
@@ -47622,7 +47653,7 @@ async function openBookingDetail(id, ui){
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         ${editable
           ? `<span class="bkd-timeedit">
-               ${ashDateField('ed-date', b.date, '', '')}
+               ${ashDateField('ed-date', b.date, '', '')}${bkIsGroup(b)?'<input type="hidden" id="ed-grp-time-rev" value="'+escH(String(b.group_time_revision??''))+'">':''}
                <select id="ed-time">${bkTimeOptions(b.start_time,{noEmpty:1})}</select>
                <select id="ed-dur"><option value="30" ${b.duration===30?'selected':''}>30 分</option><option value="60" ${b.duration===60?'selected':''}>60 分</option><option value="90" ${b.duration===90?'selected':''}>90 分</option><option value="120" ${b.duration===120?'selected':''}>120 分</option></select>
              </span>`
@@ -47666,7 +47697,7 @@ async function openBookingDetail(id, ui){
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         ${editable
           ? `<span class="bkd-timeedit">
-               ${ashDateField('ed-date', b.date, '', '')}
+               ${ashDateField('ed-date', b.date, '', '')}${bkIsGroup(b)?'<input type="hidden" id="ed-grp-time-rev" value="'+escH(String(b.group_time_revision??''))+'">':''}
                <select id="ed-time">${bkTimeOptions(b.start_time,{noEmpty:1})}</select>
                <select id="ed-dur"><option value="30" ${b.duration===30?'selected':''}>30 分</option><option value="60" ${b.duration===60?'selected':''}>60 分</option><option value="90" ${b.duration===90?'selected':''}>90 分</option><option value="120" ${b.duration===120?'selected':''}>120 分</option></select>
              </span>`
@@ -47701,7 +47732,7 @@ async function openBookingDetail(id, ui){
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         ${editable
           ? `<span class="bkd-timeedit">
-               ${ashDateField('ed-date', b.date, '', '')}
+               ${ashDateField('ed-date', b.date, '', '')}${bkIsGroup(b)?'<input type="hidden" id="ed-grp-time-rev" value="'+escH(String(b.group_time_revision??''))+'">':''}
                <select id="ed-time">${bkTimeOptions(b.start_time,{noEmpty:1})}</select>
                <select id="ed-dur"><option value="30" ${b.duration===30?'selected':''}>30 分</option><option value="60" ${b.duration===60?'selected':''}>60 分</option><option value="90" ${b.duration===90?'selected':''}>90 分</option><option value="120" ${b.duration===120?'selected':''}>120 分</option></select>
              </span>`
@@ -49272,6 +49303,12 @@ async function confirmCancelBooking(id,returnActive){
 async function saveBookingTime(id){ return onceAct('bktime:'+id, ()=>_saveBookingTime(id)); }
 async function _saveBookingTime(id){
   const b=await dbGet('bookings',id);
+  if(!b){showToast('找不到預約');return false;}
+  const expected={...b};
+  const revHint=document.getElementById('ed-grp-time-rev');
+  if(bkIsGroup(b) && (!Number.isInteger(b.group_time_revision)||!revHint||revHint.value!==String(b.group_time_revision))){
+    showToast('這堂課資料已更新，請重新開啟後再儲存。',5000);return false;
+  }
   if(b.date<ymd(TODAY)){showToast('已過期的預約無法修改');return false;} // 原課已過期 → 不可改動
   const nd=document.getElementById('ed-date').value;
   const nt=document.getElementById('ed-time').value.slice(0,5);
@@ -49319,9 +49356,8 @@ async function _saveBookingTime(id){
     if(!(await confirmVenueOverflow(vbk,'取消修改'))){ if(_inModal) grpBackToCard(id); return false; }
   }
   const _oldDur=Number(b.duration)||60;
-  b.date=nd;b.start_time=nt;b.duration=ndur;b.substitute_coach_id=nsub;
-  b.venue_unit = vbk.venue_unit || nVenue; // validateBooking 重新分配後的場地單位
-  await dbPut('bookings',b);
+  if(!await groupMoveOrLegacy(b,expected,{date:nd,start_time:nt,duration:ndur,substitute_coach_id:nsub,
+    venue_unit:vbk.venue_unit||nVenue,...(noteEl?{note:nNote}:{})})) return false;
   /* 自主訓練時長增減＝點數增減（2026-07-27 使用者定案：120 分＝2 點）。
      只處理有綁票券的預約（新系統路徑）；匯入未綁票的請至會員票券手動調整。 */
   if(bkIsSelf(b) && b.ticket_id){
@@ -50142,9 +50178,69 @@ async function _grpCoachRun(id, cid, laterIds){
      改完再算就找不到自己人（與 grpCoachSet 同一個坑）。
    ⚠ 撞到的那幾堂**不動、列出來**，不自動跳過也不自動改別的時間 ——
      櫃檯要知道哪幾週沒改到，才有辦法個別處理。 */
+function grpTimeEligible(x){
+  return !!(x && bkIsGroup(x) && grpSeriesMember(x) && x.status==='booked' && !x.sibling_of);
+}
+function grpTimeScopeKey(x){
+  return JSON.stringify([x.id,x.date,x.start_time,x.duration,x.category,x.coach_id,x.substitute_coach_id,
+    x.status,x.recurring,x.venue_unit,x.member_ids,x.seat_tickets,x.attendance,x.updated_at,x.group_time_revision]);
+}
+// Compare-and-set in the existing Data API UPDATE, under the caller's existing RLS.
+// Only schedule fields are written; do not send stale roster, tickets or attendance.
+const GROUP_TIME_PAUSE_TEXT='團課改期暫停中，這堂時間沒有更動。';
+async function grpTimeConditionalUpdate(expected,changes){
+  if(!expected || expected.id==null || expected.date==null ||
+     expected.start_time==null || expected.status==null) return false;
+  const rev=expected.group_time_revision;
+  if(!Number.isInteger(rev)||rev<0) throw Error('團課時間未更新，請重新整理頁面後再試。');
+  const payload={};
+  for(const key of ['date','start_time','venue_unit','duration','substitute_coach_id','note']){
+    if(Object.prototype.hasOwnProperty.call(changes,key)) payload[key]=changes[key];
+  }
+  if(!Object.keys(payload).length) return false;
+  const scheduleChanged=('date' in payload && payload.date!==expected.date) ||
+    ('start_time' in payload && payload.start_time!==expected.start_time);
+  if(scheduleChanged) payload.group_time_revision=rev+1;
+  let q=sb.from(tbl('bookings')).update(payload).eq('id',expected.id).eq('group_time_revision',rev);
+  for(const key of ['date','start_time','status','coach_id','duration','category',
+    'venue_unit','recurring','substitute_coach_id','sibling_of','updated_at']){
+    if(expected[key]===undefined) continue;
+    q=expected[key]===null?q.is(key,null):q.eq(key,expected[key]);
+  }
+  const {data,error}=await q.select('*').maybeSingle();
+  if(error){
+    if(String(error.message||'').includes('GROUP_TIME.PAUSED')){
+      const paused=Error(GROUP_TIME_PAUSE_TEXT);paused.code='GROUP_TIME.PAUSED';throw paused;
+    }
+    if(String(error.message||'').includes('GROUP_TIME.REFRESH_REQUIRED')) return false;
+    throw dbFriendlyError(error,'bookings','儲存');
+  }
+  if(!data || data.id!==expected.id) return false;
+  try{ dbCacheApply('bookings',data); }catch(_){}
+  try{ if(typeof mchgNotify==='function') mchgNotify('bookings',data,'save'); }catch(_){}
+  return true;
+}
+async function groupMoveOrLegacy(b,expected,changes){
+  if(!bkIsGroup(b)){
+    Object.assign(b,changes);
+    await dbPut('bookings',b);
+    return true;
+  }
+  try{
+    if(await grpTimeConditionalUpdate(expected,changes)){ Object.assign(b,changes); return true; }
+    showToast('這堂課未更新，請重新開啟確認。',5000);
+  }catch(e){
+    showToast(e?.code==='GROUP_TIME.PAUSED'?GROUP_TIME_PAUSE_TEXT:'更新結果待確認，請先核對課卡。',5000);
+  }
+  return false;
+}
 async function grpTimeAsk(id, later, nt, nv){
-  const b=await dbGet('bookings',id); if(!b||!later||!later.length) return;
-  window._grpTimePend={ids:later.map(function(x){return x.id;}), t:nt, v:nv||''};
+  const b=await dbGet('bookings',id);
+  if(!grpTimeEligible(b)||!later?.length||String(b.start_time).slice(0,5)!==nt) return false;
+  const picked=later.filter(x=>grpTimeEligible(x)&&x.id!==id&&x.date>b.date&&x.coach_id===b.coach_id);
+  if(!picked.length) return false;
+  later=picked;
+  window._grpTimePend={rows:picked.map(x=>({id:x.id,date:x.date,key:grpTimeScopeKey(x)})), t:nt, v:nv||''};
   showModal('<div class="ash-sheetmk"></div><div class="modal-title">後面的課要一起改時間嗎？</div>'
     +'<div style="font-size:12.5px;color:var(--t2);line-height:1.8;margin-bottom:10px;">'
     +'這一堂已改成 <b>'+escH(nt)+'</b>。後面還有 <b>'+later.length+'</b> 堂同系列（同星期、同時段）：</div>'
@@ -50153,53 +50249,78 @@ async function grpTimeAsk(id, later, nt, nv){
     +'日期不動，只把時間改成 <b>'+escH(nt)+'</b>。'
     +'每一堂會各自檢查場地與教練有沒有撞課，<b>撞到的那幾堂不會動</b>，做完會列給你看。</div>'
     +'<div class="modal-foot">'
-    +'<button class="btn btn-ghost" onclick="closeModal();navTo(CUR_PAGE)">只改這一堂</button>'
-    +'<button class="btn btn-green" onclick="grpTimeRun()">'+scAllBtn('改時間', later.length)+'</button>'
+    +'<button class="btn btn-ghost" onclick="window._grpTimePend=null;closeModal();navTo(CUR_PAGE)">只改這一堂</button>'
+    +'<button class="btn btn-green" onclick="grpTimeRun()">改後續 '+later.length+' 堂</button>'
     +'</div>');
+  const host=document.getElementById('modal-bg');
+  if(host) host.dataset.groupTimeScope='1';
+  cxSafeFocus();
+  return true;
 }
 async function grpTimeRun(){ return onceAct('grptime', _grpTimeRun); }
 async function _grpTimeRun(){
-  const p=window._grpTimePend; if(!p) return;
-  const foot=document.querySelector('.modal-foot');
-  const paint=function(n){ if(foot) foot.innerHTML='<div style="flex:1;text-align:center;color:var(--t2);font-size:13px;padding:8px;">處理中…（'+n+'/'+p.ids.length+'）</div>'; };
+  const p=window._grpTimePend, host=document.getElementById('modal-bg');
+  if(!p||host?.dataset.groupTimeScope!=='1') return;
+  const foot=host.querySelector('.modal-foot');
+  const paint=n=>{if(foot) foot.innerHTML='<div style="flex:1;text-align:center;color:var(--t2);font-size:13px;padding:8px;">處理中…（'+n+'/'+p.rows.length+'）</div>';};
   paint(0);
-  const okList=[], bad=[];
-  for(let i=0;i<p.ids.length;i++){
+  let changed=0, failed=0, unknown=0;
+  const notices=[];
+  let paused=false;
+  for(const [i,row] of p.rows.entries()){
+    if(paused){
+      failed++;notices.push({date:row.date,why:'團課改期暫停中，未送出。'});paint(i+1);continue;
+    }
+    let writeStarted=false;
     try{
-      const x=await dbGet('bookings',p.ids[i]);
-      if(!x){ continue; }
-      if(String(x.start_time).slice(0,5)===p.t){ okList.push(x); paint(i+1); continue; }   // 已經是新時間
+      const x=await dbGet('bookings',row.id);
+      if(!grpTimeEligible(x)||grpTimeScopeKey(x)!==row.key){
+        failed++;
+        notices.push({date:row.date,why:'課程已變更或不再屬於這次範圍，未送出。'});
+        continue;
+      }
       const vbk=Object.assign({}, x, {venue_pref:p.v||venueEffId(x)||null});
       const err=await validateBooking(vbk, x.date, p.t, x.duration);
-      if(err){ bad.push({b:x, why:err}); paint(i+1); continue; }
-      x.start_time=p.t;
-      if(vbk.venue_unit) x.venue_unit=vbk.venue_unit;
-      await dbPut('bookings',x);
-      okList.push(x);
-    }catch(e){ console.error('連續改時間失敗',p.ids[i],e);
-      bad.push({b:{date:'—',start_time:''}, why:(e&&e.message)||String(e)}); }
-    paint(i+1);
+      if(err){
+        failed++; notices.push({date:row.date,why:err}); continue;
+      }
+      // Recheck scope after validation; the conditional update below also checks inside the write.
+      const latest=await dbGet('bookings',row.id);
+      if(!grpTimeEligible(latest)||grpTimeScopeKey(latest)!==row.key){
+        failed++; notices.push({date:row.date,why:'課程已變更，未送出。'});continue;
+      }
+      const changes={start_time:p.t};
+      if(vbk.venue_unit && vbk.venue_unit!==latest.venue_unit) changes.venue_unit=vbk.venue_unit;
+      writeStarted=true;
+      if(!await grpTimeConditionalUpdate(latest,changes)){
+        failed++;notices.push({date:row.date,why:'這堂課未更新，請重新開啟確認。'});continue;
+      }
+      changed++;
+    }catch(e){
+      if(e?.code==='GROUP_TIME.PAUSED'){
+        paused=true;failed++;notices.push({date:row.date,why:GROUP_TIME_PAUSE_TEXT});
+      }else{
+        console.error('連續改時間待核對',row.id,e);
+        if(writeStarted){unknown++;notices.push({date:row.date,why:'更新結果待確認，請先核對課卡。'});}
+        else {failed++;notices.push({date:row.date,why:'讀取或檢查失敗，未送出。'});}
+      }
+    }finally{paint(i+1);}
   }
-  window._grpTimePend=null;
+  if(window._grpTimePend===p) window._grpTimePend=null;
   dbCacheClear(['bookings']);
-  if(!bad.length){
+  if(!host.isConnected || document.getElementById('modal-bg')!==host) return;
+  if(!notices.length){
     closeModal();
-    showToast('已改時間：'+okList.length+' 堂　·　都改成 '+p.t, 5000);
-    navTo(CUR_PAGE); return;
+    showToast('後續已改 '+changed+' 堂・'+p.t,5000);
+    navTo(CUR_PAGE);return;
   }
-  /* 有撞到的就把清單攤開 —— 只跳一句「N 堂失敗」等於要櫃檯自己一週一週去找 */
-  const WD=['日','一','二','三','四','五','六'];
-  showModal('<div class="ash-sheetmk"></div><div class="modal-title">有 '+bad.length+' 堂沒有改成</div>'
-    +'<div style="font-size:12.5px;color:var(--t2);line-height:1.8;margin-bottom:10px;">'
-    +'已改好 <b>'+okList.length+'</b> 堂。下面這幾堂在 <b>'+escH(p.t)+'</b> 撞到別的課或場地已滿，'
-    +'<b>維持原時間沒有更動</b>，請個別處理：</div>'
-    +'<div class="sc-list">'+bad.map(function(r){
-        const d=parseYmd(r.b.date);
-        return '<div class="sc-row"><span class="sc-d">'+String(r.b.date).replace(/-/g,'/')
-          +'（'+(d?WD[d.getDay()]:'')+'）</span>'
-          +'<span class="sc-x" style="flex:1;text-align:left;">'+escH(r.why)+'</span></div>';
-      }).join('')+'</div>'
+  const terms=['後續已改 '+changed+' 堂',failed?'未改 '+failed+' 堂':'',unknown?'待確認 '+unknown+' 堂':''].filter(Boolean).join('・');
+  showModal('<div class="modal-title">團課改時間結果</div>'
+    +'<div style="font-size:19px;font-weight:750;padding-bottom:10px;">'+terms+'</div>'
+    +'<div class="sc-list">'+notices.map(r=>'<div class="sc-row"><span class="sc-d">'+escH(String(r.date).replace(/-/g,'/'))
+      +'</span><span class="sc-x" style="flex:1;text-align:left;">'+escH(r.why)+'</span></div>').join('')+'</div>'
     +'<div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal();navTo(CUR_PAGE)">知道了</button></div>');
+  cxSafeFocus();
 }
 /* 這位會員實際會約到哪幾堂（2026-09-17 使用者：「可以顯示該會員會預約的時間就好，
    例如這個客人是 11 張票 所以就出現 11 個日期(帶編號)」）——
@@ -75923,9 +76044,7 @@ async function tlxApplyMove(id,ds,newTime,dur){
     /* 非營業時間（2026-08-23 稽核補上）：這三條拖移路沒有走 confirmCalMove，
        原本只會被硬上限擋、界內則靜靜就移過去了，看不到任何原因。 */
     if(!(await confirmOffHours(ds, newTime, dur||60, '取消移動', b.category))){ renderCoachDayList(); return; }
-    b.start_time=newTime;
-    if(vbk.venue_unit) b.venue_unit=vbk.venue_unit;
-    await dbPut('bookings',b);
+    if(!await groupMoveOrLegacy(b,{...b},{start_time:newTime,venue_unit:vbk.venue_unit||b.venue_unit})){ renderCoachDayList();return; }
     // 更新快取
     if(window._coachCalData){
       const upd=(arr)=>{ const x=(arr||[]).find(z=>z.id===id); if(x)x.start_time=newTime; };
