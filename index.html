@@ -22,10 +22,16 @@
 /* 手動主題，於頁面樣式載入前套用這個瀏覽器的偏好。 */
 (function(){
   const root=document.documentElement, key='yugym-ui-theme';
+  // 暫停夜間切換：不清除原偏好，恢復時只需把這個開關改回 false。
+  const dayOnly=true;
+  if(dayOnly) root.dataset.yugymDayOnly='1';
   let theme='day';
-  try{ if(localStorage.getItem(key)==='night') theme='night'; }catch(_){}
+  if(!dayOnly){
+    try{ if(localStorage.getItem(key)==='night') theme='night'; }catch(_){}
+  }
   root.dataset.yugymTheme=theme;
   window.yugymToggleTheme=function(){
+    if(dayOnly) return;
     const next=root.dataset.yugymTheme==='night'?'day':'night';
     root.dataset.yugymTheme=next;
     try{ localStorage.setItem(key,next); }catch(_){}
@@ -64,6 +70,8 @@
 <script src="./config.js"></script>
 <style>
 @import url("https://font.emtech.cc/css/GenSenRoundedTW");
+/* 日間驗收期間同時把手機與櫃檯的切換鈕移出版面、鍵盤操作與輔助閱讀。 */
+html[data-yugym-day-only="1"] button[onclick="yugymToggleTheme()"]{display:none!important;}
 :root{
   /* ⚠ 2026-10-29：--gold-d 由 #9a7344 加深到 #78582c（impeccable 體檢）——
      它同時當「老闆／主管章的底（白字）」與「11月起 合作 的字」，兩個用法都踩線：
@@ -16572,6 +16580,32 @@ html[data-yugym-theme] body.mc-mode .mc-acct{box-shadow:none;background:transpar
 /* C02：Logo 下方的實際載入版本（絕對定位，不增加頂欄高度）與更新鈕的新版提示（琥珀色） */
 body.mc-mode .mc-brand{position:relative;}
 body.mc-mode .mc-brand-ver{position:absolute;left:0;top:100%;margin-top:-1px;font-size:10px;line-height:1;letter-spacing:.02em;color:#6E7263;white-space:nowrap;font-variant-numeric:tabular-nums;pointer-events:none;}
+/* 日間櫃檯／管理桌機：沿用登入與一般頂欄的圓形肌字章和同一組襯線字。
+   夜間及非櫃檯桌機維持原字標。版號沿用原 DOM；窄欄一樣讓中文副標先讓位。 */
+.mc-brand-seal{display:none;}
+html[data-yugym-theme="day"] #app-screen.desktop-wide #mc-sidebar .mc-brand{
+  display:grid;grid-template-columns:auto auto;grid-template-rows:1fr auto auto 1fr;
+  align-items:center;justify-items:start;column-gap:7px;row-gap:0;flex:0 0 auto;
+}
+html[data-yugym-theme="day"] #app-screen.desktop-wide #mc-sidebar .mc-brand-seal{
+  display:inline-flex;align-items:center;justify-content:center;grid-column:1;grid-row:1/-1;
+  box-sizing:border-box;width:29px;height:29px;border:1.2px solid currentColor;border-radius:50%;
+  color:var(--gold-d,#78582c);font:500 15px/1 "Noto Serif TC",var(--serif);letter-spacing:0;
+}
+html[data-yugym-theme="day"] #app-screen.desktop-wide #mc-sidebar .mc-brand-mark{
+  grid-column:2;grid-row:2;align-self:end;color:var(--gold-d,#78582c);
+  font:600 18px/1 "Cormorant Garamond","Noto Serif TC",serif;letter-spacing:.23em;
+}
+html[data-yugym-theme="day"] #app-screen.desktop-wide #mc-sidebar .mc-brand-sub{
+  grid-column:2;grid-row:3;align-self:start;margin-top:3px;
+  font:500 10px/1 "Noto Serif TC",var(--serif);letter-spacing:.23em;white-space:nowrap;
+}
+@media(max-width:1080px){
+  html[data-yugym-theme="day"] #app-screen.desktop-wide #mc-sidebar .mc-brand{column-gap:5px;}
+  html[data-yugym-theme="day"] #app-screen.desktop-wide #mc-sidebar .mc-brand-seal{width:24px;height:24px;font-size:13px;}
+  html[data-yugym-theme="day"] #app-screen.desktop-wide #mc-sidebar .mc-brand-mark{font-size:16px;letter-spacing:.18em;}
+}
+
 html[data-yugym-theme="night"] body.mc-mode .mc-brand-ver{color:#C4CEBF;}
 html[data-yugym-theme="night"] .ver-up{background:#161B16;border:1px solid #69786B;color:#E9E6DB;}
 body.mc-mode .mc-tbtn.has-newver{border-color:#B7791F;box-shadow:0 0 0 1px #B7791F;position:relative;}
@@ -18618,8 +18652,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261220.1243';
-const APP_VERSION_LABEL = 'v261220.1243';
+const APP_VERSION = '261220.1324';
+const APP_VERSION_LABEL = 'v261220.1324';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -23614,6 +23648,7 @@ function renderLeftSidebar(groups){
   const _pillGroups = isCoachWide ? groups : groups.filter(g=>g.key!=='g_admin');
   el.innerHTML=`
     <div class="mc-brand">
+      <span class="mc-brand-seal" aria-hidden="true">肌</span>
       <span class="mc-brand-mark">YUGYM</span>
       <span class="mc-brand-sub">有肌訓練</span>
       <span class="mc-brand-ver" id="mc-brand-ver" title="目前載入的版本">v${APP_VERSION}</span>
