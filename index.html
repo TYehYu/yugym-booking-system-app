@@ -18665,8 +18665,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261220.2256';
-const APP_VERSION_LABEL = 'v261220.2256';
+const APP_VERSION = '261220.2307';
+const APP_VERSION_LABEL = 'v261220.2307';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -26111,8 +26111,8 @@ function tkTypeOkFor(t,type_id){
   if(wantCat==='自主訓練') return ticketCategoryOf(t)==='自主訓練';
   return bkTicketTypeOk(t,type_id);            // 其他類別：嚴格比對＋「教練課」兼容 VIP/限定舊票
 }
-async function listUsableTickets(member_id,type_id,bookDate,bookTime){
-  const all=await dbGetAll('member_tickets');
+async function listUsableTickets(member_id,type_id,bookDate,bookTime,opts){
+  const all=await dbGetAll('member_tickets',opts);
   if(!window._ttCache){ try{ window._ttCache=await dbGetAll('ticket_types'); }catch(_){ window._ttCache=[]; } }
   /* ══ 兩段式篩選（2026-10-28 效能）═══════════════════════════════════════
      ① 先用**空的** cnt 篩一次：tkOverBooked 拿空表一律回 false，所以這一輪的
@@ -43440,14 +43440,15 @@ async function openConvertPending(id, mode, ui){
     const nm=String(b.trial_name).trim();
     hit=members.filter(m=>String(m.name||'').trim()===nm);
   }
-  if(hit.length===1){ return await doConvertPending(hit[0].id,null,null,ui); }
+  if(hit.length===1 && !ui.convertManual){ return await doConvertPending(hit[0].id,null,null,ui); }
+  ui.convertManual=true;
   const _why = hit.length>1
     ? `<div style="font-size:12px;color:var(--gold-d);margin-bottom:10px;line-height:1.8;">卡位資料「${b.trial_name||''}${b.trial_phone?'／'+fmtPhone(b.trial_phone):''}」對到 <b>${hit.length}</b> 位同名會員，請選擇正確的一位。</div>`
     : `<div style="font-size:12px;color:var(--t2);margin-bottom:10px;line-height:1.8;">卡位資料「${b.trial_name||''}${b.trial_phone?'／'+fmtPhone(b.trial_phone):''}」找不到對應會員。<br>請先完成「銷售」（建會員＋賣票），再回這裡選擇；轉換後會從其可用票券扣 1 堂。</div>`;
   showModal(`<div class="modal-title">轉正式預約 · ${b.trial_name||''}</div>
     ${_why}
     <div class="form-row"><label>選擇會員</label>
-      <input id="cp-q" class="ms-search" style="width:100%;box-sizing:border-box;margin:0 0 8px;" placeholder="搜尋姓名或手機…" value="${String(b.trial_name||'').replace(/"/g,'&quot;')}" oninput="cpRenderList(ashReturnGet('${ui.key}'))" autocomplete="off">
+      <input id="cp-q" class="ms-search" style="width:100%;box-sizing:border-box;margin:0 0 8px;" placeholder="搜尋姓名或手機…" value="${cpEsc(ui.convertQuery??b.trial_name)}" oninput="cpRenderList(ashReturnGet('${ui.key}'))" autocomplete="off">
       <div id="cp-list" class="ms-list" style="max-height:280px;border:1px solid var(--bd);border-radius:10px;padding:6px;"></div></div>
     <div class="modal-foot"><button class="btn btn-ghost" onclick="ashReturnOpen('${id}',ashReturnGet('${ui.key}'))">返回</button></div>`);
   cpRenderList(ui);
@@ -43455,7 +43456,8 @@ async function openConvertPending(id, mode, ui){
 }
 function cpRenderList(ui){
   if(!ashReturnOwns(ui)) return;
-  const q=((document.getElementById('cp-q')||{}).value||'').trim().toLowerCase();
+  ui.convertQuery=(document.getElementById('cp-q')||{}).value||'';
+  const q=ui.convertQuery.trim().toLowerCase();
   const host=document.getElementById('cp-list'); if(!host) return;
   const list=(ui.convertMembers||[]).filter(m=>!q||(m.name||'').toLowerCase().includes(q)||(m.phone||'').includes(q)).slice(0,30);
   host.innerHTML=list.map(m=>`<button class="btn btn-ghost" style="width:100%;text-align:left;margin-bottom:6px;" onclick="doConvertPending('${m.id}',null,null,ashReturnGet('${ui.key}'))">${m.name}　<span style="color:var(--t3);font-size:12px;">${fmtPhone(m.phone)}</span></button>`).join('')||'<div style="padding:14px;color:var(--t3);font-size:13px;">找不到會員</div>';
@@ -43466,13 +43468,79 @@ function cpRenderList(ui){
 /* 2026-11-21：不再有「整串」與「只轉這一堂」兩條路——轉正一律走新票轉正整理。保留函式名稱只為相容舊呼叫。 */
 function openConvertPendingAsk(id){ return openConvertPending(id); }
 /* 轉正簽約：會員有兩張以上可用票券時先問要扣哪一張（2026-07-30 使用者指示：所有預約都能選票券） */
-async function doConvertPending(memberId, tkId, mode, ui){
-  if(!ui || !ashReturnOwns(ui)){ ashReturnEnd(ui); return; }
-  mode = mode || ui.convertMode || null;   // 沿用 openConvertPending 存的模式（票券選擇視窗等中繼呼叫不用逐一多傳）
-  // 防連點（2026-08-01）：轉正式預約會扣課，重覆送出就重覆扣
-  return onceAct('convert:'+(ui.id||'')+':'+(tkId||'')+':'+(mode||''), ()=>_doConvertPending(memberId,tkId,mode,ui));
+function cpEsc(value){ return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
+function cpBookingKey(b){
+  return JSON.stringify([b.id,b.member_id,b.trial_name,b.trial_phone,b.contract_id,b.ticket_id,b.category,
+    bkTypeIdOf(b),b.date,b.start_time,b.duration,b.coach_id,b.substitute_coach_id,b.status,!!b.pending_contract]);
 }
-async function _doConvertPending(memberId, tkId, mode, ui){
+function cpTicketBack(ui){
+  if(!ashReturnOwns(ui)) return;
+  delete ui.convertBookingKey;
+  if(ui.convertManual) return openConvertPending(ui.id,ui.convertMode,ui);
+  return ashReturnOpen(ui.id,ui);
+}
+function cpReturnOriginal(key){
+  const ui=ashReturnGet(key);
+  if(ui && ashReturnOwns(ui)) return ashReturnOpen(ui.id,ui);
+}
+function cpBookingChanged(ui){
+  ashReturnUI(ui).showModal(`<div class="modal-title">卡位已變更</div><p style="font-size:17px;">請回原課卡核對。尚未扣堂。</p>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="cpReturnOriginal('${ui.key}')">返回課卡</button></div>`);
+}
+function cpTicketRetry(key){
+  const ui=ashReturnGet(key);
+  if(!ui || !ui.convertMember || !ashReturnOwns(ui)) return;
+  return doConvertPending(ui.convertMember,null,null,ui,{reselect:true});
+}
+function cpTicketPick(ui,b,memberId,cand,note){
+  const {showModal}=ashReturnUI(ui);
+  const m=(ui.convertMembers||[]).find(x=>x.id===memberId)||{};
+  ui.convertMember=memberId;
+  ui.convertBookingKey=cpBookingKey(b);
+  showModal(`<div class="modal-title">選擇轉正票券</div>
+    <div style="font-size:17px;font-weight:700;margin-bottom:12px;">${cpEsc(m.name||b.trial_name||'')}　${cpEsc(b.date)} ${cpEsc(String(b.start_time||'').slice(0,5))}</div>
+    ${note?`<p role="status" style="font-size:16px;margin:0 0 12px;">${cpEsc(note)}</p>`:''}
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      ${cand.map(t=>{ const locked=(Number(t.sessions_total)||0)-(Number(t.unlocked_sessions)||0);
+        return `<button class="btn btn-ghost" style="text-align:left;font-size:16px;min-height:44px;" data-convert-ticket="${cpEsc(t.id)}">
+        <b>${cpEsc(t.plan_name||b.category)}</b> · 可約 ${tkUnlockedLeft(t)} 堂${t.installment&&typeof t.installment==='object'&&locked>0?` · 未開通 ${locked} 堂`:''}${t.expire_date?` · 效期至 ${cpEsc(t.expire_date)}`:''}</button>`; }).join('')}
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="cpTicketBack(ashReturnGet('${ui.key}'))">返回</button>
+      ${!cand.length?`<button class="btn btn-green" onclick="cpTicketRetry('${ui.key}')">重新查詢票券</button>`:''}
+    </div>`);
+  const modal=ui.modal;
+  if(!ashReturnOwns(ui)||!modal) return;
+  modal.querySelectorAll('[data-convert-ticket]').forEach(button=>{
+    button.onclick=()=>{ if(ui.modal===modal) return doConvertPending(memberId,button.dataset.convertTicket,null,ui); };
+  });
+}
+// A desk conversion cannot turn into a cancellation-only operation when the chosen ticket runs out.
+function cpPlanCancelOnly(plan){
+  return (plan?.cancel||[]).length>0 && !(plan?.bind||[]).length && !(plan?.hold||[]).length;
+}
+function cpStopCancelOnly(ui){
+  cpSettleStopped(ui,'這張票目前沒有可用堂數。原卡位保留，請重新選票。','重新選票');
+}
+function cpSettleStopped(ui,msg,retryLabel='重新查詢票券'){
+  if(!ashReturnOwns(ui)) return;
+  ashReturnUI(ui).showModal(`<div class="modal-title">未完成轉正</div>
+    <p style="font-size:17px;">${cpEsc(msg)}</p>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="cpTicketBack(ashReturnGet('${ui.key}'))">返回</button>
+      <button class="btn btn-green" onclick="cpTicketRetry('${ui.key}')">${cpEsc(retryLabel)}</button>
+    </div>`);
+}
+async function doConvertPending(memberId, tkId, mode, ui, opts={}){
+  if(!ui || !ashReturnOwns(ui)){ ashReturnEnd(ui); return; }
+  mode = mode || ui.convertMode || null;
+  // 同一個選票窗只能送出一個選擇，不因按另一張票就並行。
+  if(ui.convertBusy) return;
+  ui.convertBusy=true;
+  try{ return await _doConvertPending(memberId,tkId,mode,ui,opts); }
+  finally{ ui.convertBusy=false; }
+}
+async function _doConvertPending(memberId, tkId, mode, ui, opts){
  const {showModal,showToast,cxBusy}=ashReturnUI(ui);
  let handedOff=false;
  /* 忙碌回饋（2026-08-07 使用者回報：「轉正的時候也是」）——
@@ -43482,28 +43550,33 @@ async function _doConvertPending(memberId, tkId, mode, ui){
  const _clr=()=>{ try{ done(); }catch(_){} done=()=>{}; };
  try{
   const id=ui.id; const b=await dbGet('bookings',id);
+  const fresh=!!tkId||!!opts.reselect;
+  if(fresh && ui.convertBookingKey && (!b || ui.convertBookingKey!==cpBookingKey(b))){
+    _clr(); handedOff=true;
+    cpBookingChanged(ui);
+    return;
+  }
   if(!b||!b.pending_contract){ _clr(); showToast('這筆不是待簽約卡位'); return; }
   /* 2026-08-14 吳宜玲 8/21 案例：已教練請假（或已取消）的卡位不能轉正 ——
      照轉會把請假堂綁票扣課、吃掉分期開通額度，後面的堂全部錯位。 */
   if(b.status!=='booked'){ _clr(); showToast('這筆卡位已'+(b.status==='coach_leave'?'教練請假':'非可轉正狀態')+'，不能轉正 —— 請從其他堂操作'); return; }
   /* 2026-11-16：沒有合約的卡位只保留到該堂課當天，隔日起不能由一般流程轉正（資料庫也擋，HOLD.EXPIRED）。 */
   if(bkHoldExpired(b)){ _clr(); showToast('這筆卡位已過期：沒有合約的卡位只保留到該堂課當天，不能再轉正。請取消這筆，重新預約新的時段', 6000); return; }
-  let cand=await listUsableTickets(memberId,bkTypeIdOf(b),b.date,b.start_time);
+  let cand=await listUsableTickets(memberId,bkTypeIdOf(b),b.date,b.start_time,fresh?{fresh:true}:undefined);
   /* 分期票已開通的堂數用完時（2026-08-04 使用者提問：教練們早就用待簽約卡了位，
      這些卡位轉正會怎樣？）—— listUsableTickets 會把「未開通堂數不可預約」的分期票
      整張濾掉，於是連「轉成分期待繳費保留」都做不到，只會跳「沒有可用票券」。
      這裡補一條：沒有可用票券、但有「還有未開通堂數」的分期票 → 讓它進候選，
      轉正時整串走保留（收款開通後自動補綁）。 */
-  let _instOnly=false;
   if(!cand.length){
-    try{
+    {
       const _tks=await dbGetAll('member_tickets');
       const hold=_tks.filter(t=>tkUsableBy(t,memberId) && t.status==='usable'
         && t.installment && typeof t.installment==='object'
         && bkTicketTypeOk(t, bkTypeIdOf(b))
         && ((Number(t.sessions_total)||0)-(Number(t.unlocked_sessions)||0))>0);
-      if(hold.length){ cand=hold; _instOnly=true; }
-    }catch(_){}
+      if(hold.length) cand=hold;
+    }
   }
   if(b.contract_id){
     // 合約卡位只能用這份合約發出的票，不借用另一張票或另一份合約。
@@ -43512,6 +43585,15 @@ async function _doConvertPending(memberId, tkId, mode, ui){
       _clr(); showToast('這筆卡位所屬合約尚未發放票券，請先完成該合約收款發放'); return;
     }
     cand=cand.filter(t=>t.id===contract.ticket_id);
+  }
+  if(!ashReturnOwns(ui)) return;
+  const chosen=tkId ? cand.find(t=>t.id===tkId) : null;
+  if((tkId && !chosen)||opts.reselect||(!tkId && cand.length>1)){
+    _clr(); handedOff=true;
+    cpTicketPick(ui,b,memberId,cand,
+      tkId&&!chosen?(cand.length?'原選票券已無法使用。未扣堂，請重新選票。':'原選票券已無法使用。未扣堂，目前沒有可選票券。'):
+      (opts.reselect&&!cand.length?'目前沒有可選票券。':''));
+    return;
   }
   if(!cand.length){
     /* 2026-08-08：真正卡住的常常不是「沒有票」而是「時段不合」（友善課限平日 18:00 前）——
@@ -43527,24 +43609,7 @@ async function _doConvertPending(memberId, tkId, mode, ui){
     }catch(_){}
     _clr(); showToast(_why); return;
   }
-  if(!tkId && cand.length>1){
-    _clr();                       // 要再問一次「扣哪一張票」→ 先收掉忙碌狀態
-    const m=(ui.convertMembers||[]).find(x=>x.id===memberId)||{};
-    handedOff=true;
-    showModal(`<div class="modal-title">要扣哪一張票券？</div>
-      <div style="font-size:12.5px;color:var(--t2);margin-bottom:12px;">${m.name||''}　${b.date.replace(/-/g,'/')} ${b.start_time}　${b.category}</div>
-      <div style="display:flex;flex-direction:column;gap:8px;">
-        ${cand.map(t=>{ const _lk=(Number(t.sessions_total)||0)-(Number(t.unlocked_sessions)||0);
-          const _inst=t.installment&&typeof t.installment==='object';
-          return `<button class="btn btn-ghost" style="width:100%;text-align:left;" onclick="doConvertPending('${memberId}','${t.id}',null,ashReturnGet('${ui.key}'))">
-          <b>${(t.plan_name||b.category).replace(/</g,'&lt;')}</b>　<span style="color:var(--t3);font-size:12px;">可約 ${tkUnlockedLeft(t)} 堂${_inst&&_lk>0?`・分期未開通 ${_lk} 堂`:''}${t.expire_date?`　效期至 ${t.expire_date}`:'　無到期日'}</span></button>`; }).join('')}
-      </div>
-      <div style="font-size:11px;color:var(--t3);margin-top:10px;">第一張是最快到期的，通常先用它。</div>
-      <div class="modal-foot"><button class="btn btn-ghost" onclick="openConvertPending('${id}',null,ashReturnGet('${ui.key}'))">返回</button></div>`);
-    return;
-  }
-  const tk=(tkId&&cand.find(t=>t.id===tkId))||cand[0];
-  if(!tk){ _clr(); showToast('選的票券已不能用，請重新選一次'); return; }
+  const tk=tkId ? chosen : cand[0];
   /* 2026-11-21 新票轉正整理（使用者定案：既有無票券卡位先不動；會員有新可用票券、處理轉正時，
      按上課日期時間由近到遠保留，超額卡位取消釋出，**不再保留等下一次續約**）。
      原本這裡的整串／單堂兩種模式與舊的超額處理分支整段移除：
@@ -43555,9 +43620,16 @@ async function _doConvertPending(memberId, tkId, mode, ui){
   _clr();
   if(!ashReturnOwns(ui)) return;
   handedOff=true;
-  await holdSettleStart(memberId, tk.id, b.id, {anchor:true,ui});
+  ui.convertMember=memberId;
+  ui.convertBookingKey=cpBookingKey(b);
+  await holdSettleStart(memberId, tk.id, b.id, {anchor:true,ui,convert:true});
 
- }catch(e){ handedOff=false; showToast('轉換失敗：'+(e&&e.message?e.message:e)); }
+ }catch(e){
+   if((tkId||opts.reselect)&&ashReturnOwns(ui)){
+     _clr(); handedOff=true;
+     cpSettleStopped(ui,'讀不到最新票券資料。未扣堂，請重新查詢。');
+   }else{ handedOff=false; showToast('轉換失敗：'+(e&&e.message?e.message:e)); }
+ }
  finally{ _clr(); if(!handedOff) ashReturnEnd(ui); }
 }
 /* ══ 新票轉正整理（2026-11-21）══════════════════════════════════════════
@@ -43593,8 +43665,9 @@ async function holdSettleStart(memberId, tkId, anchorId, opts){
     if(x&&x.error) throw x.error;
     res=x&&x.data;
   }catch(e){
-    done(); showToast('卡位整理失敗（沒有任何變動）：'+((e&&e.message)||e), 6000);
-    await holdSettleAfter(opts);
+    done();
+    if(opts.convert && ashReturnOwns(opts.ui)) cpSettleStopped(opts.ui,'讀不到轉正預覽。未扣堂，請重新查詢。');
+    else{ showToast('卡位整理失敗（沒有任何變動）：'+((e&&e.message)||e), 6000); await holdSettleAfter(opts); }
     return false;
   }
   done();
@@ -43605,15 +43678,27 @@ async function holdSettleHandle(res, memberId, tkId, anchorId, opts){
   const ui=opts.ui;
   const {showModal,showToast}=ashReturnUI(ui);
   const after=()=>holdSettleAfter(opts);
-  if(!res||res.ok!==true){ showToast(hsMsg(res), 7000); await after(); return false; }
+  if(!res||res.ok!==true){
+    if(opts.convert && ashReturnOwns(ui)){
+      cpSettleStopped(ui, res?.error_code==='ANCHOR_NOT_ELIGIBLE'
+        ? '這張票暫時不能轉正這堂課。未扣堂，請重新查詢。'
+        : hsMsg(res));
+    }else{ showToast(hsMsg(res), 7000); await after(); }
+    return false;
+  }
   const rows=res.rows||[]; const plan=res.plan||{bind:[],hold:[],cancel:[]};
   if(!rows.length){
+    if(opts.convert && ashReturnOwns(ui)){ cpSettleStopped(ui,'沒有可轉正的卡位，這次未扣堂。'); return false; }
     if(opts.anchor) showToast('沒有可轉正的卡位（可能已被處理）');
     await after(); return true;
   }
-  const S={ui,memberId, tkId, anchorId:anchorId||null, plan, ticketName:res.ticket_name||null, after:opts.after||null};
+  if(opts.convert && cpPlanCancelOnly(plan)){
+    if(ashReturnOwns(ui)) cpStopCancelOnly(ui);
+    return false;
+  }
+  const S={ui,memberId, tkId, anchorId:anchorId||null, plan, ticketName:res.ticket_name||null, after:opts.after||null,convert:!!opts.convert};
   /* 只有「轉正這幾堂」、沒有分期保留也沒有要取消的，且只有一堂：不再多問一次，直接執行（行為同過去的單堂轉正） */
-  if(opts.anchor && !(plan.hold||[]).length && !(plan.cancel||[]).length && (plan.bind||[]).length<=1){
+  if(opts.anchor && !opts.convert && !(plan.hold||[]).length && !(plan.cancel||[]).length && (plan.bind||[]).length<=1){
     return holdSettleRun(S);
   }
   const m=await dbGet('members',memberId).catch(()=>null);
@@ -43621,10 +43706,10 @@ async function holdSettleHandle(res, memberId, tkId, anchorId, opts){
   const by=k=>rows.filter(r=>r.kind===k);
   const B=by('bind'), H=by('hold'), C=by('cancel'), K=by('skip'), D=by('defer');
   /* 超出「尚未啟用票券的使用期間（最早一堂起 valid_days 天）」的卡位：不轉正、也不取消（不動），只讓櫃檯知道 */
-  if(!B.length && !H.length && !C.length){ showToast(D.length?`有 ${D.length} 堂卡位可由這位會員的其他票券（含別人共享給他的票）承接（${D.map(_d).join('、')}），這張票沒有可轉正的，也沒有動它們；請改對那張票整理`:K.length?`有 ${K.length} 堂卡位超出這張票尚未啟用時的使用期間（${K.map(_d).join('、')}），沒有可轉正的，也沒有動它們`:'沒有可整理的卡位', 7000); await after(); return true; }
-  const nm=(res.ticket_name||'票券').replace(/</g,'&lt;');
+  if(!B.length && !H.length && !C.length){ if(opts.convert && ashReturnOwns(ui)){ cpSettleStopped(ui,'這張票目前沒有可轉正的卡位，這次未扣堂。'); return false; } showToast(D.length?`有 ${D.length} 堂卡位可由這位會員的其他票券（含別人共享給他的票）承接（${D.map(_d).join('、')}），這張票沒有可轉正的，也沒有動它們；請改對那張票整理`:K.length?`有 ${K.length} 堂卡位超出這張票尚未啟用時的使用期間（${K.map(_d).join('、')}），沒有可轉正的，也沒有動它們`:'沒有可整理的卡位', 7000); await after(); return true; }
+  const nm=cpEsc(res.ticket_name||'票券');
   if(!ashReturnOwns(ui)){ ashReturnEnd(ui); return false; }
-  showModal(`<div class="modal-title">卡位整理：用新票轉正</div>
+  showModal(`<div class="modal-title">${S.convert?'確認轉正':'卡位整理：用新票轉正'}</div>
     <div class="ash-eihead">${((m&&m.name)||'').replace(/</g,'&lt;')}　·　${nm}　·　共 ${rows.length} 堂卡位</div>
     <p class="ash-einote">系統會先用這張票轉正日期較近的課，每轉正一堂扣一堂。請核對下方日期。${C.length?'紅框中的卡位會在確認後取消並釋出時段。':''}</p>
     <div class="sc-list">
@@ -43640,7 +43725,7 @@ async function holdSettleHandle(res, memberId, tkId, anchorId, opts){
     ${K.length?`<div style="background:var(--card2);border-radius:9px;padding:8px 12px;font-size:12.5px;line-height:1.9;margin:8px 0;color:var(--t2);"><b>超出票券使用期間，不動（不轉正也不取消）：</b>${K.map(_d).join('、')}</div>`:''}
     ${C.length?`<div class="mk-key">這 ${C.length} 堂會取消、時段釋出（保留取消紀錄），不再保留等下一份合約<small>${C.map(_d).join('、')}</small></div>`:''}
     <div class="modal-foot" style="flex-wrap:wrap;gap:8px;">
-      <button class="btn btn-ghost" onclick="holdSettleSkip()">先不整理</button>
+      <button class="btn btn-ghost" onclick="${S.convert?`cpTicketRetry('${ui.key}')`:'holdSettleSkip()'}">${S.convert?'返回選票':'先不整理'}</button>
       <button class="btn ${C.length?'btn-red':'btn-green'}" onclick="holdSettleGo()">確認整理${C.length?'（含取消 '+C.length+' 堂）':''}</button>
     </div>`);
   const modal=document.getElementById('modal-bg');
@@ -43666,16 +43751,37 @@ function holdSettleGo(){
 }
 async function holdSettleRun(S){
   if(!S || !ashReturnOwns(S.ui)) return;
+  if(S.convert && cpPlanCancelOnly(S.plan)){ cpStopCancelOnly(S.ui); return false; }
   const ui=S.ui;
   const {cxBusy,showToast,closeModal,navTo}=ashReturnUI(ui);
   const modal=document.getElementById('modal-bg');
   const owns=()=>ashReturnOwns(ui)&&document.getElementById('modal-bg')===modal;
+  const back=S.convert?modal?.querySelector('.modal-foot .btn-ghost'):null;
+  if(back) back.disabled=true;
   const done=cxBusy('整理中…');
+  if(S.convert && !S.writeStarted){
+    let b;
+    try{ b=await dbGet('bookings',S.anchorId); }
+    catch(_){
+      done();
+      if(owns()) cpSettleStopped(ui,'讀不到最新卡位。未扣堂，請重新查詢。');
+      return false;
+    }
+    if(!owns()){ done(); return false; }
+    if(!b || cpBookingKey(b)!==ui.convertBookingKey){
+      done();
+      cpBookingChanged(ui);
+      return false;
+    }
+    S.writeStarted=true;
+  }
   try{
     const x=await sb.rpc('fn_hold_settle_new_ticket',{p_ticket_id:S.tkId,p_dry:false,p_anchor_booking_id:S.anchorId,p_expect:S.plan});
     dbCacheClear(['bookings','member_tickets','ticket_logs']);   // RPC 繞過 dbPut，快取不會自己失效
     if(x&&x.error) throw x.error;
     const r=x&&x.data; done();
+    if(S.convert && (!r || typeof r.ok!=='boolean'|| (S.resultUnknown && !r.ok))) throw new Error('未取得確認結果');
+    if(back && r && typeof r.ok==='boolean') back.disabled=false;
     if(r&&r.ok===true){
       const canRefresh=owns();
       if(canRefresh) closeModal();
@@ -43689,9 +43795,14 @@ async function holdSettleRun(S){
       return true;
     }
     if(r&&r.error_code==='PLAN_CHANGED'){
-      showToast('清單在你確認後有變動，沒有做任何事，請重新確認', 6000);
       if(!owns()){ ashReturnEnd(ui); return false; }
-      return holdSettleHandle({ok:true,rows:r.rows,plan:r.plan,ticket_name:S.ticketName}, S.memberId, S.tkId, S.anchorId, {after:S.after,ui});
+      if(S.convert && cpPlanCancelOnly(r.plan)){ cpStopCancelOnly(ui); return false; }
+      showToast('清單在你確認後有變動，沒有做任何事，請重新確認', 6000);
+      return holdSettleHandle({ok:true,rows:r.rows,plan:r.plan,ticket_name:S.ticketName}, S.memberId, S.tkId, S.anchorId, {after:S.after,ui,convert:S.convert});
+    }
+    if(S.convert && owns() && ['NO_TICKET','TICKET_NOT_USABLE','ANCHOR_NOT_ELIGIBLE','INSTALLMENT_PAID_QUOTA_REQUIRED','CANDIDATES_CHANGED'].includes(r?.error_code)){
+      cpSettleStopped(ui,hsMsg(r));
+      return false;
     }
     if(!owns()) ashReturnEnd(ui);
     showToast(hsMsg(r), 8000);
@@ -43699,6 +43810,22 @@ async function holdSettleRun(S){
   }catch(e){
     done();
     if(!owns()) ashReturnEnd(ui);
+    if(S.convert){
+      S.resultUnknown=true;
+      if(owns()){
+        let warning=modal.querySelector('[data-cp-uncertain]');
+        if(!warning){
+          warning=document.createElement('p');
+          warning.dataset.cpUncertain='1';
+          warning.setAttribute('role','status');
+          warning.style.cssText='font-size:16px;font-weight:700;';
+          modal.querySelector('.modal-foot')?.before(warning);
+        }
+        warning.textContent='結果待確認。請先核對原課卡和票券，不要改選其他票。';
+      }
+      showToast('結果待確認，請先核對原課卡與票券', 8000);
+      return false;
+    }
     /* 結果不明（網路中斷等）：視窗保留，再按一次「確認整理」是安全的——伺服器認得同一份清單，已完成的不會重扣、不會重取消。 */
     showToast('結果不明：請先重新整理確認，或直接再按一次「確認整理」（重送不會重複扣堂）：'+((e&&e.message)||e), 9000);
     return false;
