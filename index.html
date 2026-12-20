@@ -17240,7 +17240,13 @@ body:has(.ui-final-home) {
     --uih-coach-header:#ECEEE5; --uih-status-soft:#E3EBDF;
   }
   html[data-yugym-theme="night"] .ui-final-home {--uih-coach-header:#253129; --uih-status-soft:#314B39;}
-  .ui-final-home .uih-courses .tcol-head {background:var(--uih-coach-header); border-radius:4px 4px 0 0;}
+  .ui-final-home .uih-courses .tcol-head {background:var(--uih-head-fill,var(--uih-coach-header)); border-radius:4px 4px 0 0;}
+  .ui-final-home .uih-courses .tcol-head :is(.tcard-cbn,.tcard-cbt,.tcard-cbt.done) {
+    color:var(--uih-head-ink,var(--uih-ink))!important; opacity:1;
+  }
+  .ui-final-home .uih-courses .tcol-head .uih-duty-dot {
+    box-shadow:0 0 0 1px var(--uih-head-ink,var(--uih-ink));
+  }
   html body.ink .ui-final-home .uih-courses .tcol-head .tcard-cbn,
   html body.ink .ui-final-home .uih-courses .tcol-head .tcard-cbn.long {
     min-width:0; font-family:inherit; font-size:17px; font-weight:700; letter-spacing:0; line-height:1.2;
@@ -17269,9 +17275,16 @@ body:has(.ui-final-home) {
     font-size:13px;font-weight:500;line-height:1.35;min-width:0;overflow-wrap:anywhere;
     color:var(--uih-ink);background:var(--uih-coach-header);border-radius:4px;padding:3px 5px;
   }
-  .ui-final-home .uih-attendance.done {background:var(--uih-status-soft);}
+  .ui-final-home .uih-attendance.wait {background:#E9ECE6;color:#374439;}
+  .ui-final-home .uih-attendance.done {background:#DCEBDD;color:#24513A;}
+  .ui-final-home .uih-attendance.missed {background:#F5E8C1;color:#604814;}
+  .ui-final-home .uih-attendance.leave {background:#F2D8D4;color:#732A26;}
   .ui-final-home .uih-attendance.alert {color:var(--uih-warn);}
   .ui-final-home .uih-attendance.attention {color:var(--uih-ink);}
+  html[data-yugym-theme="night"] .ui-final-home .uih-attendance.wait {background:#303931;color:#E2E9DF;}
+  html[data-yugym-theme="night"] .ui-final-home .uih-attendance.done {background:#263F31;color:#D2F0DC;}
+  html[data-yugym-theme="night"] .ui-final-home .uih-attendance.missed {background:#493A1D;color:#F9E8B2;}
+  html[data-yugym-theme="night"] .ui-final-home .uih-attendance.leave {background:#522C2A;color:#FFE1DC;}
   .ui-final-home .uih-card-open {
     grid-column:2;grid-row:2;justify-self:end;position:relative;z-index:2;
     font:inherit;font-size:13px;font-weight:700;white-space:nowrap;min-height:30px;
@@ -18652,7 +18665,7 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261220.1324';
+const APP_VERSION='261220.1923';
 const APP_VERSION_LABEL = 'v261220.1324';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
@@ -23404,6 +23417,17 @@ function coachTagColor(id){
   if(COACH_TAG_COLORS[id]) return COACH_TAG_COLORS[id];
   let h=0; for(let i=0;i<id.length;i++) h=(h*31+id.charCodeAt(i))>>>0;
   return _COACH_TAG_PALETTE[h%_COACH_TAG_PALETTE.length];
+}
+// 桌機首頁教練欄頭：沿用系統原本成對的底色與文字色。
+function uihCoachHeadStyle(colors){
+  return ' style="--uih-head-fill:'+colors.bg+';--uih-head-ink:'+colors.fg+'"';
+}
+// 桌機首頁僅改標籤顏色，出席判斷仍由原來的 bkStampKind 與 no_show 等欄位提供。
+function uihAttendanceBadge(kind,noShow,isGroup,pending,openHold){
+  const label=kind==='leave'?'全員請假':noShow?'未到課':kind==='done'?(isGroup?'出席已處理':'已簽到')
+    :kind==='makeup'?'已補發補課券':kind==='cancel'?'已取消':pending?(openHold?'待安排會員':'尚未收款'):'未簽到';
+  const tone=kind==='leave'?'leave':noShow?'missed':kind==='done'?'done':kind==='cancel'?'alert':pending?'attention':kind==='makeup'?'':'wait';
+  return `<span class="uih-attendance${tone?' '+tone:''}">${label}</span>`;
 }
 // 卡片用教練縮寫：英文名取前2字母大寫(RANDY→RA)；中文名最多取後2字(避免過長)
 function coachAbbr(c){
@@ -28826,13 +28850,7 @@ PAGES.g_dashboard=async function(){
                  右上角時間、右下角教練標籤。原本是「時間→姓名→堂數」直排。 */''}
             <div class="tcard-txt tcard-3c">
               <span class="t3-stamp">${(()=>{const k=bkStampKind(b);
-                if(desktopHome){
-                  const noShow=!canceled&&b.no_show===true;
-                  const label=k==='leave'?'全員請假':noShow?'未到課':k==='done'?(_isGrp?'出席已處理':'已簽到')
-                    :k==='makeup'?'已補發補課券':k==='cancel'?'已取消':_pend?(_openHold?'待安排會員':'尚未收款'):'未簽到';
-                  const tone=k==='cancel'||noShow?' alert':k==='done'?' done':k==='leave'||_pend?' attention':'';
-                  return `<span class="uih-attendance${tone}">${label}</span>`;
-                }
+                if(desktopHome) return uihAttendanceBadge(k,!canceled&&b.no_show===true,_isGrp,_pend,_openHold);
                 return k==='leave'?'<span class="tcard-chk tcard-chk-leave">假</span>'
                      :(!canceled&&b.no_show===true)?'<span class="tcard-chk tcard-chk-ns">未</span>'
                      :(k==='done'||k==='makeup')?'<span class="tcard-chk">簽</span>'
@@ -28922,7 +28940,7 @@ PAGES.g_dashboard=async function(){
           ? `<div class="tcard-empty">${onLeave?'請假（全天）':(hasDuty?'值班中 · 今日無課':'今日無課')}</div>` : '';
         const _cc=(typeof coachTagColor==='function')?coachTagColor(c.id):{bg:'#EAE6DE',fg:'#6a655c'};
         return `<div class="tcol${inClass?' tcol-live':''}" style="--uih-coach:${_cc.fg};--uih-coach-night:${_cc.bg};">
-          <div class="tcol-head">
+          <div class="tcol-head"${desktopHome?uihCoachHeadStyle(_cc):''}>
             <span class="tcard-cball" style="background:${_cc.bg};color:${_cc.fg};" title="${coachDisp(c)}　${done}/${total} 堂${hasDuty?'　・當日有排班':''}">
               <b class="tcard-cbn${String(coachDisp(c)||'').length>4?' long':''}">${desktopHome&&hasDuty?'<i class="uih-duty-dot" aria-label="當日有排班"></i>':''}${coachDisp(c)}</b>
               <span class="tcard-cbt${(total>0&&done>=total)?' done':''}">${done}/${total}</span>
