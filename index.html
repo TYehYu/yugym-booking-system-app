@@ -18767,8 +18767,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1533';
-const APP_VERSION_LABEL = 'v261221.1533';
+const APP_VERSION = '261222.0015';
+const APP_VERSION_LABEL = 'v261222.0015';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -28110,6 +28110,9 @@ async function _groupToggleLeave(bid,seatKey,ui,action,packed){
     staffGroupLeavePending.delete(key);
     if(data.ok!==true){
       const copy={FULL:'這堂已滿，不能撤銷請假',
+        GROUP_LEAVE_TOO_EARLY:'請改用「取消此名額」。超過 24 小時，不發補課券；無權限請洽櫃檯。',
+        GROUP_LEAVE_STARTED:'已開課，不能補登請假或發券。',
+        GROUP_LEAVE_TIME_UNKNOWN:'開課時間待核對，未請假、未發券。請洽櫃檯核對。',
         HISTORY:'票券或名額紀錄待核對，沒有改動',
         MAKEUP_SOURCE:'用補課券預約的名額不能再請假',
         MAKEUP_USED:'補課券已使用，不能撤銷請假。',
@@ -28193,7 +28196,7 @@ async function _groupCancelSeat(bid,seatKey,ui){
       <li>${_isMk?tkChip('back','補課券退回'):tkChip('back','1 堂團體課票券')}　名額同時釋出</li>
       ${_isMk
         ? `<li>補課券<b>效期不變</b>，請在效期內重新預約</li>`
-        : `<li>想保留補課權益請改用「請假」：${tkChip('eat','本堂照扣')}＋補課券 14 天</li>`}
+        : `<li>一般取消不發補課券。開課前 24 小時內，才可依規則用「請假」。</li>`}
     </ul>`}
     <div class="modal-foot"><button class="btn btn-ghost" onclick="ashReturnClose(ashReturnGet('${ashReturnKey(ui)}'));openBookingDetail('${bid}',ashReturnGet('${ashReturnKey(ui)}'))">返回</button>
       <button class="btn btn-green" onclick="doGroupCancelSeat('${bid}','${sk}','${_gcsCtxId}')">${deskSeat?'確定取消此名額':'確定取消此名額・退回票券'}</button></div>`);
@@ -49685,7 +49688,18 @@ async function submitMakeup(id,ui){
    真正的把關在 DB（fn_cancel_booking / fn_member_leave_group 回 CANCEL.TOO_LATE），
    這裡是讓人在按下去之前就看到，不要白跑一趟。
    文字刻意寫短：一句「找櫃檯」＋一句「不講會扣票」，多寫沒人看。 */
-function cancelTooLateModal(){
+function cancelTooLateModal(group=false){
+  if(group){
+    showModal(`<div class="modal-title">團課取消報名</div>
+    <div class="cx-warn" style="display:flex;gap:10px;align-items:flex-start;padding:14px;">
+      <svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex:none;margin-top:3px;"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01" stroke-linecap="round"/></svg>
+      <div><div class="cx-warn-t" style="font-size:22px;line-height:1.25;font-weight:800">請聯繫櫃檯</div>
+      <div class="cx-warn-s" style="margin-top:5px;">開課前 <b>24 小時內</b>由櫃檯辦理請假。<br>已開課不補登、不發券。</div></div>
+    </div>
+    <div style="font-size:13px;color:var(--t2);margin-top:10px;">沒通知也沒到場，票券視同使用。</div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">我知道了</button></div>`);
+    return;
+  }
   showModal(`<div class="modal-title">無法自行取消</div>
     <div class="cx-warn">
       <div class="cx-warn-t">請聯繫櫃檯</div>
@@ -78750,13 +78764,23 @@ async function memCancelTap(id){
    不會落到已經沒有的 doMemCancelBooking 上。 */
 async function memCancelBooking(id){ return cancelDeskOnlyModal(); }
 /* 取消團體課報名（2026-07-28）：只退自己的名額＋退 1 堂，整堂課不動 */
+function groupSeatHoursUntilTaipei(b, clock=Date.now()){
+  const d=String(b&&b.date||''), t=String(b&&b.start_time||'');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(t)) return NaN;
+  const localTime=t.length===5?t+':00':t;
+  const ms=Date.parse(d+'T'+localTime+'+08:00');
+  if(!Number.isFinite(ms)||new Date(ms+8*3600000).toISOString().slice(0,10)!==d) return NaN;
+  return (ms-clock)/3600000;
+}
 async function memLeaveGroup(id){
  try{
   const {data,error}=await sb.rpc('fn_member_group_cancel_preview',{p_booking_id:id});
   if(error||!data||data.ok!==true||!data.rev||!Array.isArray(data.seat_keys)||!data.seat_keys.length){
     showToast(bookingAccountErrMsg(data&&data.error_code)||'讀不到最新的報名資料，沒有取消；請重新開啟再試',6000); return;
   }
-  if(hoursUntilStart(data)<24){ cancelTooLateModal(); return; }
+  const hoursToGroup=groupSeatHoursUntilTaipei(data);
+  if(!Number.isFinite(hoursToGroup)){ showToast('開課時間待核對，沒有取消；請聯繫櫃檯。'); return; }
+  if(hoursToGroup<=24){ cancelTooLateModal(true); return; }
   const n=(window._mlgSeq||0)+1; window._mlgSeq=n;
   const cid='mlg'+n, ctx={bid:String(id),rev:String(data.rev),seats:data.seat_keys.slice(),state:'ready'};
   (window._mlgCtx=window._mlgCtx||{})[cid]=ctx;
@@ -78791,7 +78815,8 @@ async function doMemLeaveGroup(id,cid){
     if(data.ok!==true){
       const message=bookingAccountErrMsg(data.error_code)||('取消未完成：'+(GRP_JOIN_ERR[data.error_code]||data.error_code||'請重新開啟確認'));
       status('done',message);
-      if(data.error_code==='CANCEL.TOO_LATE'){ cancelTooLateModal(); return; }
+      if(data.error_code==='CANCEL.TOO_LATE'){ cancelTooLateModal(true); return; }
+      if(data.error_code==='CANCEL.TIME_UNKNOWN'){ showToast('開課時間待核對，沒有取消；請聯繫櫃檯。'); return; }
       showToast(message,6000); return;
     }
     // V2 promises an explicit actual refund. Conflicting or incomplete responses cannot prove completion.
