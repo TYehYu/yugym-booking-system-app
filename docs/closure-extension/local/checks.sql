@@ -117,6 +117,13 @@ insert into member_tickets(id,member_id,ticket_type_id,plan_name,start_date,expi
  ('zzc-1','zzm1','zz-tt-pt','教練課','2026-12-01','2027-04-10',5,5,'usable'),
  ('zzc-2','zzm1','zz-tt-pt','教練課','2026-12-01','2027-04-10',5,5,'usable'),
  ('zzc-fail','zzm1','zz-tt-pt','教練課','2026-12-01','2027-04-10',5,5,'usable');
+-- 那天被臨時停課停掉的課（後端用這份名單確認票屬於那次停課；單人課 ticket_id、團課 seat_tickets）
+insert into bookings(id,member_id,date,status,ticket_id,seat_tickets,cancel_reason) values
+ ('zzcb-1','zzm1','2027-04-01','cancelled','zzc-1',null,'臨時停課・颱風停課'),
+ ('zzcb-2','zzm1','2027-04-01','cancelled',null,'{"s1":"zzc-2","s2":null}','臨時停課・颱風停課'),
+ ('zzcb-3','zzm1','2027-04-02','cancelled','zzc-1',null,'臨時停課・停電'),
+ ('zzcb-4','zzm1','2027-04-02','cancelled','zzc-fail',null,'天災停課（舊寫法）'),
+ ('zzcb-5','zzm1','2027-01-12','cancelled','zzt-end-on-start',null,'臨時停課・颱風停課');
 select ok((fn_cday_extend('2027-04-01', array['zzc-1','zzc-2'], 7, '颱風停課')->>'extended')::int=2 and exp('zzc-1')='2027-04-17', '臨時停課展延：佔防重、改效期、寫帳一起完成');
 select ok((select count(*) from ticket_logs where ticket_id='zzc-1' and note like '臨時停課展延：2027-04-10 → 2027-04-17（7 天）｜2027-04-01 全館停課%')=1, '帳本格式照舊（舊的同日判斷、票券卡都讀得到）');
 select ok((fn_cday_extend('2027-04-01', array['zzc-1','zzc-2'], 7, '颱風停課')->>'skipped')::int=2 and exp('zzc-1')='2027-04-17', '同一天重按：兩張都跳過，沒有再延');
@@ -136,6 +143,22 @@ select set_config('t.f', (fn_closure_save(null,'planned','四月店休','2027-04
 select ok(exists(select 1 from jsonb_array_elements(fn_closure_preview(current_setting('t.f'))->'items') i where i->>'ticket_id'='zzc-1' and i->>'bucket'='already'), '臨時停課已延過的票，店休預覽列已延過（臨時停課 → 店休）');
 select ok(t_err($$select fn_cday_extend('2027-04-05', array['zzc-1'], 0, 'x')$$)='CLOSURE.BAD_DAYS', '天數 0 不收');
 select t_as('zz-fd'); select ok(t_err($$select fn_cday_extend('2027-04-05', array['zzc-1'], 7, 'x')$$)='CLOSURE.FORBIDDEN', '櫃檯不能臨時停課展延'); select t_as('zz-mgr');
+/* Dot 第五次複驗：票是不是那次停課的，由後端確認 */
+insert into member_tickets(id,member_id,ticket_type_id,plan_name,start_date,expire_date,sessions_total,sessions_remaining) values
+ ('zzc-other','zzm2','zz-tt-pt','別天的課','2026-12-01','2027-04-20',5,5),
+ ('zzc-self','zzm2','zz-tt-pt','自己取消','2026-12-01','2027-04-20',5,5),
+ ('zzc-left','zzm2','zz-tt-pt','取消沒成功','2026-12-01','2027-04-20',5,5),
+ ('zzc-seat','zzm2','zz-tt-grp','團課名額','2026-12-01','2027-04-20',5,5);
+insert into bookings(id,member_id,date,status,ticket_id,seat_tickets,cancel_reason) values
+ ('zzcb-o','zzm2','2027-04-09','cancelled','zzc-other',null,'臨時停課・颱風停課'),
+ ('zzcb-s','zzm2','2027-04-08','cancelled','zzc-self',null,'會員自己取消'),
+ ('zzcb-l','zzm2','2027-04-08','booked','zzc-left',null,null),
+ ('zzcb-g','zzm3','2027-04-08','cancelled',null,'{"a":"zzc-seat"}','臨時停課・颱風停課');
+select set_config('t.rj', fn_cday_extend('2027-04-08', array['zzc-other','zzc-self','zzc-left','zzc-seat','zzc-nope'], 7, '颱風')::text, false);
+select ok((current_setting('t.rj')::jsonb->>'rejected')::int=4 and (current_setting('t.rj')::jsonb->>'extended')::int=1,
+  '前端給的票不在那天被臨時停課停掉的課裡 → 不延（別天的課、會員自己取消、取消沒成功、不存在的票），團課名額照延');
+select ok(exp('zzc-other')='2027-04-20' and exp('zzc-self')='2027-04-20' and exp('zzc-left')='2027-04-20' and exp('zzc-seat')='2027-04-27'
+  and not exists(select 1 from closure_day_marks where ticket_id in ('zzc-other','zzc-self','zzc-left')), '被擋的票效期與防重紀錄都沒動');
 /* 後端仍保留臨時停課（kind=emergency）的護欄，前端這一輪沒接（Dot 第二次複驗：臨時停課照舊）。 */
 /* Dot：臨時停課取消沒成功就不能展延 */
 insert into bookings values ('zzb-left','zzm1','2027-02-03','booked',false,null,null);

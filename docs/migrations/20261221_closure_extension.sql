@@ -54,7 +54,7 @@ create table if not exists public.closure_extensions (
 create index if not exists closure_extensions_ticket_idx on public.closure_extensions(ticket_id);
 
 /* 防重紀錄（Dot 第四次複驗）：一張票、一個停課日一列。臨時停課（fn_cday_extend）和店休（fn_closure_confirm）
-   兩條路都在同一筆交易裡「先佔這一列、再改效期、再寫帳」；佔不到＝那天已經延過。
+   兩條路都在同一筆交易裡「先鎖票、再佔這一列、再改效期、再寫帳」（Dot 第五次複驗：鎖定順序兩邊一致、票照 id 由小到大）；佔不到＝那天已經延過。
    主鍵就是互斥：兩邊同時送出時，後到的等前一筆交易結束，接著撞主鍵、跳過（或整筆 STALE）。
    寫帳失敗時這一列跟著一起退回，下次重按才會延，而且只延一次。 */
 create table if not exists public.closure_day_marks (
@@ -331,7 +331,8 @@ begin
     raise exception 'CLOSURE.CANCEL_INCOMPLETE';
   end if;
   /* Dot 第二次複驗：確認與寫入之間另一台把最後一點用掉，寫入也要核對。
-     先把候選票全部鎖住（別人的扣點要等我們做完，或我們等它做完），鎖到之後才算 hash；
+     先把候選票照 id 由小到大全部鎖住（別人的扣點要等我們做完，或我們等它做完），鎖到之後才算 hash；
+     Dot 第五次複驗：臨時停課（fn_cday_extend）也是「先鎖票、再佔防重」、照 id 由小到大，兩邊鎖的順序一致，不會互等；
      READ COMMITTED 下這一句看得到鎖之前別人已提交的變動，所以用掉的點會讓 hash 對不上 → STALE。 */
   perform 1 from member_tickets mt
    where mt.id in (select x.ticket_id from fn_closure_candidates(c.start_date, c.end_date) x where x.bucket in ('extend','review','already'))
@@ -388,19 +389,38 @@ end $$;
 /* 臨時停課的展延（Dot 第四次複驗）：原本在前端逐張「改效期 → 寫帳」，同時送出或寫帳失敗會重延。
    改成這一支：每張票一個子交易，「佔 closure_day_marks → 改效期 → 寫帳」三步一起成或一起退。
    計算方式照原本的 tkMgrExtTo（已過期的從今天起算；過期狀態改回 usable），帳本格式也照舊。 */
+/* 臨時停課的展延（前端 _cdayRun 取消完課之後呼叫）。
+   Dot 第五次複驗兩點：
+   ① 鎖定順序跟店休確認（fn_closure_confirm）統一：先鎖票（member_tickets FOR UPDATE）、再佔防重（closure_day_marks）、
+      再改效期、再寫帳；票一律照 id 由小到大處理。店休確認是一次把候選票照 id 由小到大鎖完才佔防重，
+      所以兩邊不會各拿到對方要的那一把而互等：誰先鎖到某張票，另一邊就在那張票前面排隊，前一筆做完再接著做。
+      （舊順序是「先佔防重、再鎖票」：店休已鎖住票、正要佔防重，臨時停課已佔防重、正要鎖票 → 互等。）
+   ② 票是不是那次停課的，由後端自己確認，不吃前端給的清單：只延「那天被臨時停課停掉的課」用到的票——
+      bookings 那天 status='cancelled'、cancel_reason 以「臨時停課」或「天災停課」開頭（與 line-closeday 同一個判準），
+      單人課看 ticket_id、團課看 seat_tickets。前端給的票不在這份名單裡 → 不延，算 rejected。 */
 create or replace function public.fn_cday_extend(p_date date, p_ticket_ids text[], p_days int, p_reason text)
 returns jsonb language plpgsql security definer set search_path to 'public','pg_temp' as $$
 declare v_tid text; t member_tickets; v_from date; v_to date; v_today date := fn_closure_tw_today();
-        v_ext int := 0; v_skip int := 0; v_fail int := 0; v_name text;
+        v_ext int := 0; v_skip int := 0; v_fail int := 0; v_rej int := 0; v_name text;
 begin
   if not fn_closure_can_manage() then raise exception 'CLOSURE.FORBIDDEN'; end if;
   if p_date is null or coalesce(p_days,0) < 1 or p_days > 60 then raise exception 'CLOSURE.BAD_DAYS'; end if;
   select coalesce(name,id) into v_name from employees where id = current_employee_id();
-  for v_tid in select distinct x from unnest(p_ticket_ids) x where x is not null order by 1 loop
+  for v_tid in select distinct x from unnest(p_ticket_ids) x where x is not null and x <> '' order by 1 loop
+    if not exists(
+      select 1 from bookings b
+       where b.date = p_date and b.status::text = 'cancelled'
+         and (b.cancel_reason like '臨時停課%' or b.cancel_reason like '天災停課%')
+         and (b.ticket_id = v_tid
+              or (jsonb_typeof(b.seat_tickets) = 'object'
+                  and exists(select 1 from jsonb_each_text(b.seat_tickets) s where s.value = v_tid)))) then
+      v_rej := v_rej + 1;                                   -- 不是那天被臨時停課停掉的課用的票（含取消沒成功的）
+      continue;
+    end if;
     begin
-      insert into closure_day_marks(ticket_id, day, source) values (v_tid, p_date, 'emergency');
-      select * into t from member_tickets where id = v_tid for update;
+      select * into t from member_tickets where id = v_tid for update;   -- ① 先鎖票
       if not found then raise exception 'CLOSURE.NO_TICKET'; end if;
+      insert into closure_day_marks(ticket_id, day, source) values (v_tid, p_date, 'emergency');   -- 再佔防重
       v_from := coalesce(t.expire_date, v_today);
       v_to := greatest(v_from, v_today) + p_days;
       update member_tickets set expire_date = v_to,
@@ -412,10 +432,10 @@ begin
       v_ext := v_ext + 1;
     exception
       when unique_violation then v_skip := v_skip + 1;   -- 這張票這一天已經延過（臨時停課或店休）
-      when others then v_fail := v_fail + 1;              -- 這張整個退回（含防重那一列），下次重按會再試一次
+      when others then v_fail := v_fail + 1;              -- 這張整個退回（含防重那一列）
     end;
   end loop;
-  return jsonb_build_object('ok',true,'extended',v_ext,'skipped',v_skip,'failed',v_fail);
+  return jsonb_build_object('ok',true,'extended',v_ext,'skipped',v_skip,'failed',v_fail,'rejected',v_rej);
 end $$;
 
 /* 遷移前的臨時停課／天災停課展延（只記在帳本）補進防重紀錄，之後兩條路都認得到。可重跑。 */

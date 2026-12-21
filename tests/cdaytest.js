@@ -131,10 +131,13 @@ console.log('\n\u2465 2026-10-23 颱風假當天踩到的兩個洞');
   ok('★★★ 展延走後端同一筆交易（不再前端逐張改效期）',
      /await clxRpc\('fn_cday_extend',\{p_date:ds,p_ticket_ids:st\.tk\.map\(t=>String\(t\.id\)\),p_days:days,p_reason:reasonShort\}\);/.test(src)
      && !/t\.expire_date=to;\s*if\(t\.status==='expired'\) t\.status='usable';\s*await dbPut\('member_tickets',t\);/.test(src));
-  ok('★★★ 後端：先佔防重、再改效期、再寫帳，同一個子交易',
-     /insert into closure_day_marks\(ticket_id, day, source\) values \(v_tid, p_date, 'emergency'\);[\s\S]*?update member_tickets set expire_date = v_to[\s\S]*?insert into ticket_logs[\s\S]*?when unique_violation then v_skip := v_skip \+ 1;[\s\S]*?when others then v_fail := v_fail \+ 1;/.test(mig));
-  ok('★★ 展延整個沒完成：講清楚沒有任何一張被延、可以再按',
-     /展延沒有完成，沒有任何一張被延（可以再按一次，已處理的不會重複）/.test(src));
+  ok('★★★ 後端：先鎖票、再佔防重、再改效期、再寫帳，同一個子交易（Dot 第五次複驗：鎖定順序跟店休一致）',
+     /select \* into t from member_tickets where id = v_tid for update;[\s\S]*?insert into closure_day_marks\(ticket_id, day, source\) values \(v_tid, p_date, 'emergency'\);[\s\S]*?update member_tickets set expire_date = v_to[\s\S]*?insert into ticket_logs[\s\S]*?when unique_violation then v_skip := v_skip \+ 1;[\s\S]*?when others then v_fail := v_fail \+ 1;/.test(mig));
+  ok('★★ 展延整個沒完成：講清楚這次沒有任何一張被延（不承諾重按：課都停掉後同一顆鈕已經按不了）',
+     /展延沒有完成，這次沒有任何一張被延/.test(src));
+  ok('★★★ 後端自己確認票屬於那天被臨時停課停掉的課，不是的不延、講出張數',
+     /b\.date = p_date and b\.status::text = 'cancelled'[\s\S]*?cancel_reason like '臨時停課%' or b\.cancel_reason like '天災停課%'[\s\S]*?v_rej := v_rej \+ 1;/.test(mig)
+     && /張的課沒有停掉，沒延/.test(src));
   ok('★★ 紀錄的尾巴照舊「｜日期 全館停課」，舊資料也補進防重紀錄',
      /'臨時停課展延：'\|\|v_from\|\|' → '\|\|v_to\|\|'（'\|\|p_days\|\|' 天）｜'\|\|p_date\|\|' 全館停課　'/.test(mig)
      && /select public\.fn_closure_backfill_marks\(\);/.test(mig));

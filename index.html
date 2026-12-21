@@ -18805,8 +18805,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.0010';
-const APP_VERSION_LABEL = 'v261222.0010';
+const APP_VERSION = '261222.0035';
+const APP_VERSION_LABEL = 'v261222.0035';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -34792,20 +34792,22 @@ async function _cdayRun(){
       ok++;
     }catch(e){ bad++; console.error('停課失敗',b.id,e); }
   }
-  let ext=0, extSkip=0, extFail=0;
+  let ext=0, extSkip=0, extFail=0, extRej=0;
   if(doExt && days>0){
     /* ⚠ 同一天只展延一次（2026-10-23 使用者踩到：重按兩次 ＝ 35 張票各 +7 天兩次）。
        2026-12-21 Dot 第四次複驗：原本這裡逐張「改效期 → 寫帳」，防重靠事後讀帳本，
        兩台同時送出、或改完效期但寫帳失敗，都還是會重延。
        改成後端 fn_cday_extend：每張票在同一筆交易裡「先佔防重紀錄（closure_day_marks，一張票一天一列）
        → 改效期 → 寫帳」，一起成或一起退；店休展延佔的是同一張表，所以兩條路共用同一條防重。
-       計算方式與帳本格式照舊（已過期從今天起算、過期狀態改回 usable、「｜日期 全館停課」）。 */
+       計算方式與帳本格式照舊（已過期從今天起算、過期狀態改回 usable、「｜日期 全館停課」）。
+       Dot 第五次複驗：後端跟店休同一個鎖定順序（先鎖票、再佔防重），而且自己確認每張票真的是那天被臨時停課停掉的課用的；
+       不是的（例如那堂取消沒成功）不延，回 rejected。 */
     try{
       step('展延票券…');
       const r=await clxRpc('fn_cday_extend',{p_date:ds,p_ticket_ids:st.tk.map(t=>String(t.id)),p_days:days,p_reason:reasonShort});
-      ext=Number(r&&r.extended)||0; extSkip=Number(r&&r.skipped)||0; extFail=Number(r&&r.failed)||0;
+      ext=Number(r&&r.extended)||0; extSkip=Number(r&&r.skipped)||0; extFail=Number(r&&r.failed)||0; extRej=Number(r&&r.rejected)||0;
     }catch(e){ console.error('展延失敗',e); extFail=st.tk.length;
-      showToast('展延沒有完成，沒有任何一張被延（可以再按一次，已處理的不會重複）', 7000); }
+      showToast('展延沒有完成，這次沒有任何一張被延', 7000); }
   }
   let noti=0, notiSkip=0, lineSent=0, lineSkip=0, lineFail=0, lineErr='';
   if(doNotify){
@@ -34864,7 +34866,7 @@ async function _cdayRun(){
   closeModal();
   /* 重按是安全的了（展延會跳過已經延過的），訊息也要講出來 —— 不然沒人敢按第二次。 */
   showToast(`已停課 ${ok} 堂`+(bad?`（${bad} 堂失敗，可以再按一次，已處理的不會重複）`:'')
-    +(ext?`，展延 ${ext} 張票券`:'')+(extSkip?`（${extSkip} 張今天已延過，跳過）`:'')+(extFail?`，${extFail} 張沒延成（可以再按一次）`:'')
+    +(ext?`，展延 ${ext} 張票券`:'')+(extSkip?`（${extSkip} 張今天已延過，跳過）`:'')+(extFail?`，${extFail} 張沒延成`:'')+(extRej?`，${extRej} 張的課沒有停掉，沒延`:'')
     +(noti?`，通知 ${noti} 位`:'')+(notiSkip?`（${notiSkip} 位今天已通知過）`:'')
     +(lineSent?`，LINE 送出 ${lineSent} 位`:'')
     +(lineSkip?`（${lineSkip} 位沒綁 LINE 或關了通知）`:'')

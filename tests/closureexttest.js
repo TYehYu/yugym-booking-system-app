@@ -58,8 +58,8 @@ console.log('\n③ 臨時停課這一輪照舊（Dot 第二次複驗：先獨立
     /* _cdayRun 只換了展延那一段（Dot 第四次複驗：改走 fn_cday_extend），其餘跟 master 一字不差 */
     const cut=x=>{ const i=x.indexOf('  let ext=0, extSkip=0'); const j=x.indexOf('  let noti=0, notiSkip=0',i); return x.slice(0,i)+x.slice(j); };
     const runB=pick(src,'async function _cdayRun('), runM=pick(master,'async function _cdayRun(');
-    const tail=x=>x.replace(/\+\(extFail\?`，\$\{extFail\} 張沒延成（可以再按一次）`:''\)/,'');
-    ok('★★★ _cdayRun 只換了展延那一段（＋一句失敗張數），其餘跟 master 一字不差', tail(cut(runB))===cut(runM));
+    const tail=x=>x.replace(/\+\(extFail\?`，\$\{extFail\} 張沒延成`:''\)\+\(extRej\?`，\$\{extRej\} 張的課沒有停掉，沒延`:''\)/,'');
+    ok('★★★ _cdayRun 只換了展延那一段（＋失敗、被擋張數），其餘跟 master 一字不差', tail(cut(runB))===cut(runM));
   } else ok('（讀不到 origin/master，略過逐字比對）', true);
   ok('★★★ 店休與展延頁沒有臨時停課鈕（入口之後再合）', !/openCloseDayModal/.test(fnSrc('PAGES.closure_ext=async function')));
 }
@@ -71,6 +71,13 @@ console.log('\n⑤ 共用防重：兩條路都走後端同一張防重表（Dot 
   ok('★★★ 前端不再自己改效期', !/t\.expire_date=to;/.test(fnSrc('_cdayRun','async function ')));
   ok('★★★ 店休確認先佔防重再改效期', /insert into closure_day_marks\(ticket_id, day, source, closure_id\)[\s\S]*?update member_tickets\s+set expire_date = r\.to_date/.test(mig));
   ok('★★ 防重表主鍵＝一張票一天', /primary key \(ticket_id, day\)/.test(mig));
+  /* Dot 第五次複驗：兩個入口鎖定順序一致（先鎖票、照 id 由小到大，再佔防重），不會互等 */
+  const cd=mig.slice(mig.indexOf('create or replace function public.fn_cday_extend'), mig.indexOf('create or replace function public.fn_closure_backfill_marks'));
+  ok('★★★ 臨時停課：先鎖票再佔防重', cd.indexOf('from member_tickets where id = v_tid for update') >= 0
+     && cd.indexOf('from member_tickets where id = v_tid for update') < cd.indexOf('insert into closure_day_marks'));
+  ok('★★★ 臨時停課：票照 id 由小到大', /from unnest\(p_ticket_ids\) x where x is not null and x <> '' order by 1 loop/.test(cd));
+  ok('★★★ 店休確認：票照 id 由小到大一次鎖完，才佔防重', /order by mt\.id for update;[\s\S]*?insert into closure_day_marks\(ticket_id, day, source, closure_id\)/.test(mig));
+  ok('★★★ 臨時停課：後端確認票屬於那天被停掉的課（ticket_id 或團課 seat_tickets）', /b\.ticket_id = v_tid[\s\S]*?jsonb_each_text\(b\.seat_tickets\)/.test(cd));
 }
 
 console.log('\n④ 確認：帶預覽的 hash；沒回應只查不重送');

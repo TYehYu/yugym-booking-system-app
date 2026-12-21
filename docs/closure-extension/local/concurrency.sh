@@ -92,6 +92,8 @@ q <<'SQL' >/dev/null
 update closure_periods set status='cancelled' where status='scheduled';
 insert into member_tickets(id,member_id,ticket_type_id,plan_name,start_date,expire_date,sessions_total,sessions_remaining)
  values ('zzr-1','zzm1','zz-tt-pt','併發臨時停課','2026-12-01','2027-05-20',5,5),('zzr-2','zzm1','zz-tt-pt','臨停對店休','2026-12-01','2027-06-20',5,5);
+insert into bookings(id,member_id,date,status,ticket_id,cancel_reason) values
+ ('zzrb-1','zzm1','2027-05-01','cancelled','zzr-1','臨時停課・颱風'),('zzrb-2','zzm1','2027-06-10','cancelled','zzr-2','臨時停課・颱風');
 SQL
 MGR="select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr'),false);"
 MGR2="select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr2'),false);"
@@ -114,3 +116,54 @@ S4=$(q -c "select status from closure_periods where id='$CID4'")
 if echo "$C3" | grep -q "CLOSURE.STALE" && [ "$E4" = "2027-06-27" ] && [ "$S4" = "scheduled" ]; then
   echo "PASS 臨時停課與店休確認同時送出：店休那筆撞到同一列防重、整筆停下，票只延一次（6/20→6/27）"
 else echo "FAIL 臨停對店休 c3=$C3 expire=$E4 status=$S4"; exit 1; fi
+
+# Dot 第五次複驗：兩個入口的鎖定順序統一成「先鎖票（照 id 由小到大）、再佔防重」，驗兩種先後、兩邊各鎖到一半。
+# 用第三個連線把其中一邊卡在半路，另一邊這時送出；舊順序在 ① 會互等（資料庫判死結、其中一筆被殺掉）。
+q <<'SQL' >/dev/null
+update closure_periods set status='cancelled' where status='scheduled';
+insert into member_tickets(id,member_id,ticket_type_id,plan_name,start_date,expire_date,sessions_total,sessions_remaining) values
+ ('zzr-0','zzm1','zz-tt-pt','店休先處理的票','2026-12-01','2027-07-15',5,5),
+ ('zzr-3','zzm1','zz-tt-pt','店休先鎖一半','2026-12-01','2027-07-20',5,5),
+ ('zzr-5','zzm1','zz-tt-pt','臨停先鎖一半A','2027-08-01','2027-08-20',5,5),
+ ('zzr-6','zzm1','zz-tt-pt','臨停先鎖一半B','2027-08-01','2027-08-20',5,5);
+insert into bookings(id,member_id,date,status,ticket_id,cancel_reason) values
+ ('zzrb-3','zzm1','2027-07-10','cancelled','zzr-3','臨時停課・颱風'),
+ ('zzrb-5','zzm1','2027-08-10','cancelled','zzr-5','臨時停課・颱風'),
+ ('zzrb-6','zzm1','2027-08-10','cancelled','zzr-6','臨時停課・颱風');
+SQL
+# ① 店休先到：票已全部鎖住、正在佔防重時卡住（第三個連線先占住它前一張票 zzr-0 的防重那一列）；臨時停課這時送出 zzr-3
+q -c "$MGR select fn_closure_save(null,'planned','七月店休','2027-07-10','2027-07-11')" >/dev/null
+CID5=$(q -c "select id from closure_periods where title='七月店休'")
+H5=$(q -c "$MGR select fn_closure_preview('$CID5')->>'hash'" | tail -1)
+( q -c "begin; insert into closure_day_marks(ticket_id,day,source) values ('zzr-0','2027-07-10','planned'); select pg_sleep(3); rollback;" ) >/dev/null 2>&1 &
+sleep 0.5
+( q -c "$MGR select fn_closure_confirm('$CID5','$H5',gen_random_uuid())->>'ok'" > /tmp/cl_l1 2>&1 ) &
+sleep 0.8
+( q -c "$MGR2 select fn_cday_extend('2027-07-10', array['zzr-3'], 7, '颱風')::text" > /tmp/cl_l2 2>&1 ) &
+wait
+L1=$(grep -m1 -E "ERROR|^(true|false)$" /tmp/cl_l1); L2=$(grep -m1 -E "ERROR|^\{" /tmp/cl_l2)
+E5=$(q -c "select expire_date from member_tickets where id='zzr-3'")
+N5=$(q -c "select count(*) from ticket_logs where ticket_id='zzr-3'")
+if [ "$L1" = "true" ] && echo "$L2" | grep -q '"skipped": 1' && [ "$E5" = "2027-07-27" ] && [ "$N5" = "1" ] && ! grep -qi deadlock /tmp/cl_l1 /tmp/cl_l2; then
+  echo "PASS 店休先鎖到一半、臨時停課後到：臨時停課排在那張票前面，店休做完它再跳過；沒有互等，只延一次（7/20→7/27）"
+else echo "FAIL 店休先鎖一半 l1=$L1 l2=$L2 expire=$E5 logs=$N5 $(grep -i deadlock /tmp/cl_l1 /tmp/cl_l2)"; exit 1; fi
+# ② 臨時停課先到：已鎖住並延好 zzr-5、卡在 zzr-6（第三個連線先鎖住那張票）；店休確認這時送出
+q -c "$MGR select fn_closure_save(null,'planned','八月店休','2027-08-10','2027-08-10')" >/dev/null
+CID6=$(q -c "select id from closure_periods where title='八月店休'")
+H6=$(q -c "$MGR select fn_closure_preview('$CID6')->>'hash'" | tail -1)
+( q -c "begin; select 1 from member_tickets where id='zzr-6' for update; select pg_sleep(3); commit;" ) >/dev/null 2>&1 &
+sleep 0.5
+( q -c "$MGR2 select fn_cday_extend('2027-08-10', array['zzr-5','zzr-6'], 7, '颱風')::text" > /tmp/cl_l3 2>&1 ) &
+sleep 0.8
+( q -c "$MGR select fn_closure_confirm('$CID6','$H6',gen_random_uuid())->>'ok'" > /tmp/cl_l4 2>&1 ) &
+wait
+L3=$(grep -m1 -E "ERROR|^\{" /tmp/cl_l3); L4=$(grep -m1 -E "ERROR|^(true|false)$" /tmp/cl_l4)
+E6=$(q -c "select string_agg(expire_date::text,',' order by id) from member_tickets where id in ('zzr-5','zzr-6')")
+if echo "$L3" | grep -q '"extended": 2' && echo "$L4" | grep -q "CLOSURE.STALE" && [ "$E6" = "2027-08-27,2027-08-27" ] && ! grep -qi deadlock /tmp/cl_l3 /tmp/cl_l4; then
+  echo "PASS 臨時停課先鎖到一半、店休後到：店休在第一張票前面排隊，等臨時停課做完再核對、名單變了就停下；沒有互等"
+else echo "FAIL 臨停先鎖一半 l3=$L3 l4=$L4 expire=$E6 $(grep -i deadlock /tmp/cl_l3 /tmp/cl_l4)"; exit 1; fi
+H7=$(q -c "$MGR select fn_closure_preview('$CID6')->>'hash'" | tail -1)
+R7=$(q -c "$MGR select fn_closure_confirm('$CID6','$H7',gen_random_uuid())->>'ok'" | tail -1)
+E7=$(q -c "select string_agg(expire_date::text,',' order by id) from member_tickets where id in ('zzr-5','zzr-6')")
+if [ "$R7" = "true" ] && [ "$E7" = "2027-08-27,2027-08-27" ]; then echo "PASS 店休重新預覽後確認：那兩張列為已延過，不再延"
+else echo "FAIL 重新確認 r7=$R7 expire=$E7"; exit 1; fi
