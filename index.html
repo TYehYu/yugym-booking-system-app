@@ -10681,6 +10681,7 @@ body:has(#wtl-page),body:has(.cag-wrap){overscroll-behavior-y:none;}
 .m-v2 .mv2cal .mv2-wb small{font-size:11px;font-weight:700;color:var(--mv2-muted);}
 .m-v2 .mv2cal .mv2-wb.many{border-left-color:#5C6255;background:#EAE6DE;}
 .m-v2 .mv2cal .mv2-note{font-size:13px;color:var(--mv2-muted);margin-top:6px;}
+.m-v2 .mv2cal .mv2-card[data-lane$=" step"]:not([data-lane^="0/"]){box-shadow:-3px 0 0 #F2EFE7,0 1px 3px rgba(0,0,0,.12);}
 /* 手機行事曆課卡改桌機版標準卡（cal-ev-std）：欄內絕對定位、字級沿用 container query */
 .cag-wk-col .cal-ev.cag-std{left:1px;right:1px;z-index:2;}
 /* 手機行事曆課卡的排字（2026-08-23 使用者指示：「管理員跟教練統一，課卡不再標示簽到，
@@ -18770,8 +18771,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1104';
-const APP_VERSION_LABEL = 'v261221.1104';
+const APP_VERSION = '261221.1139';
+const APP_VERSION_LABEL = 'v261221.1139';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -38934,9 +38935,9 @@ function mv2CoachCalHTML(o){
     return `<div class="cag-wrap mv2cal" id="cag-wrap"><div class="mv2-head">${seg}${wkhead}</div><div class="cag-body" id="cag-body">${body}</div></div>`;
   }
   /* ── 一日 ── */
-  const cnt=ds=>allBk.filter(b=>b.date===ds && live(b) && !isTm(b)).length;   // 全館當天堂數（教練端不算跑步機，同示範）
+  const cnt=ds=>allBk.filter(b=>b.date===ds && live(b) && !isTm(b) && isMineBk(b)).length;   // 自己的課堂數（魚太太 12/21：只算自己的課，一日、七日一樣）
   const wdays=days.map(d=>{const ds=dsOf(d),n=cnt(ds),isT=ds===todayStr;
-    return `<button type="button" class="mv2-wd${ds===selDate?' on':''}${isT?' today':''}" data-d="${ds}" aria-label="${d.getMonth()+1}/${d.getDate()} ${n} 堂" onclick="mv2CalPick('${ds}')"><i>${isT?'今天':WDS[d.getDay()]}</i><b>${d.getDate()}</b><em class="n">${n||''}</em></button>`;}).join('');
+    return `<button type="button" class="mv2-wd${ds===selDate?' on':''}${isT?' today':''}" data-d="${ds}" aria-label="${d.getMonth()+1}/${d.getDate()} 自己的課 ${n} 堂" onclick="mv2CalPick('${ds}')"><i>${isT?'今天':WDS[d.getDay()]}</i><b>${d.getDate()}</b><em class="n">${n||''}</em></button>`;}).join('');
   const dateRow=`${wkhead}<div class="mv2-week" id="mv2wk"><div class="mv2-wdays" id="mv2wdays">${wdays}</div></div>`;
   const known=new Set(VCOLS.map(v=>v[0]));
   const dayB=allBk.filter(b=>b.date===selDate && !isTm(b));
@@ -38958,14 +38959,35 @@ function mv2CoachCalHTML(o){
   }
   /* 同行（同一堂占第二台）：mergeSiblingUnits 已把同類型的第二台併進主卡，從還沒併的 bookings 找回來 */
   const sibsOf=r=>(bookings||[]).filter(b=>b&&b.sibling_of===r.id&&live(b)&&known.has(vu(b))&&vu(b)!==vu(r)&&vu(b).split('_')[0]===vu(r).split('_')[0]).map(idxOf);
-  const occ={};   // 欄內重疊才左右分
   const items=dayB.map(b=>{const s=timeToMin(b.start_time);return {b,s,e:s+(b.duration||60),i:idxOf(b),sib:sibsOf(b)};});
   let cards='', ghosts='';
-  items.sort((x,y)=>x.s-y.s||String(x.b.id).localeCompare(String(y.b.id))).forEach(it=>{
+  /* 同一欄、同一時間有兩張以上（例如「場地未記錄」兩堂、或時間錯開半小時）：並排各占一條，不互相蓋住（Dot 12/21 複驗）。
+     跨兩欄的卡（相鄰兩台）只要其中一欄有別的卡重疊，就改成主卡在原本那台、另一台畫「同堂」，好並排。 */
+  items.sort((x,y)=>x.s-y.s||String(x.b.id).localeCompare(String(y.b.id)));
+  items.forEach(it=>{ it.all=[it.i,...it.sib].sort((p,q)=>p-q); it.span=it.all.length>1&&it.all.every((v,k)=>k===0||v===it.all[k-1]+1); });
+  const occOf=()=>{ const vOcc=Array.from({length:N},()=>[]);
+    items.forEach(it=>{ (it.span?it.all:[it.i]).forEach(c=>vOcc[c].push({it,ghost:false})); if(!it.span) it.sib.forEach(c=>vOcc[c].push({it,ghost:true})); });
+    return vOcc; };
+  const ovl=(a,b)=>a.it.s<b.it.e&&b.it.s<a.it.e;
+  let vOcc=occOf();
+  items.forEach(it=>{ if(it.span && it.all.some(c=>vOcc[c].some(o=>o.it!==it&&ovl(o,{it})))) it.span=false; });
+  vOcc=occOf();
+  const lane=new Map(); // key: id|col → [lane, lanes]
+  vOcc.forEach((list,c)=>{
+    list.sort((x,y)=>x.it.s-y.it.s||String(x.it.b.id).localeCompare(String(y.it.b.id)));
+    let cl=[], end=-1; const flush=()=>{ const ends=[]; cl.forEach(o=>{ let k=ends.findIndex(e=>e<=o.it.s); if(k<0){k=ends.length;ends.push(0);} ends[k]=o.it.e; o.k=k; }); const same=new Set(cl.map(o=>o.it.s)).size<cl.length; cl.forEach(o=>lane.set(o.it.b.id+'|'+c+(o.ghost?'g':''),[o.k,ends.length,same?'split':'step'])); cl=[]; };
+    list.forEach(o=>{ if(cl.length&&o.it.s>=end) flush(); cl.push(o); end=Math.max(end,o.it.e); }); if(cl.length) flush();
+  });
+  /* 重疊時兩種擺法：同時開始的並排各一份（split）；錯開開始的像階梯（step）——先開始的那張照樣全寬，
+     晚開始的往右縮一半疊在上面，先開始那張的上半截和左半邊都還露著、點得到。 */
+  const pos=(col,span,ln)=>{ const [k,n,mode]=ln||[0,1,'split']; const cw=100/N;
+    if(n>1&&mode==='step'){ const off=cw*0.5*k/(n-1); return `left:calc(${col*cw+off}% + 2px);width:calc(${span*cw-off}% - 4px);z-index:${2+k}`; }
+    const w=cw/n; return `left:calc(${col*cw+k*w}% + 2px);width:calc(${span*cw/n}% - 4px)`; };
+  items.forEach(it=>{
     const {b}=it; const mine=isMineBk(b);
-    const all=[it.i,...it.sib].sort((p,q)=>p-q);
-    const contiguous=all.every((v,k)=>k===0||v===all[k-1]+1);
-    const span=contiguous?all.length:1, left=contiguous?all[0]:it.i;
+    const all=it.all;
+    const span=it.span?all.length:1, left=it.span?all[0]:it.i;
+    const ln=lane.get(b.id+'|'+left)||[0,1];
     const top=yOf(it.s)+2, h=Math.max((it.e-it.s)/60*HOUR_H-4,18);
     const cid=bkCoachId(b);
     let name, sub='';
@@ -38977,13 +38999,13 @@ function mv2CoachCalHTML(o){
     }
     const st=stampOf(b);
     const tag=`<span class="mv2-gs">${sub}${span>1?'<span class="mv2-vt">'+span+' 台</span>':''}${st?`<span class="mv2-stamp ${st[1]}">${st[0]}</span>`:''}</span>`;
-    const style=`top:${top}px;height:${h}px;left:calc(${left*100/N}% + 2px);width:calc(${span*100/N}% - 4px)`;
+    const style=`top:${top}px;height:${h}px;${pos(left,span,ln)}`;
     const lab=`${esc(b.start_time)} ${mine?esc(name):esc(coachName(cid)||'自主訓練')+' 的課'}`;
     cards+= mine
-      ? `<button type="button" class="mv2-card course-${bkCC(b)}" style="${style}" data-bid="${esc(b.id)}" data-unit="${all.join('+')}" aria-label="${lab}" onclick="wtlCardClick('${esc(b.id)}',this)"><span class="mv2-gn">${esc(name)}</span>${tag}</button>`
-      : `<div class="mv2-card other course-${bkCC(b)}" style="${style}" data-lid="${esc(b.id)}" data-unit="${all.join('+')}" aria-label="${lab}"><span class="mv2-gn">${name}</span>${tag}</div>`;
-    if(!contiguous) it.sib.forEach(si=>{
-      ghosts+=`<div class="mv2-sibocc" data-sib-of="${esc(b.id)}" style="top:${top}px;height:${h}px;left:calc(${si*100/N}% + 2px);width:calc(${100/N}% - 4px)"><span class="t">同堂</span><span class="n">${mine?esc(name):esc(coachName(cid))}</span><span class="r">主卡在${cols[it.i][1]}${cols[it.i][2]==='\u00a0'?'':' '+cols[it.i][2]}</span></div>`;
+      ? `<button type="button" class="mv2-card course-${bkCC(b)}" style="${style}" data-bid="${esc(b.id)}" data-unit="${it.span?all.join('+'):it.i}" data-lane="${ln[0]}/${ln[1]}${ln[1]>1?' '+ln[2]:''}" aria-label="${lab}" onclick="wtlCardClick('${esc(b.id)}',this)"><span class="mv2-gn">${esc(name)}</span>${tag}</button>`
+      : `<div class="mv2-card other course-${bkCC(b)}" style="${style}" data-lid="${esc(b.id)}" data-unit="${it.span?all.join('+'):it.i}" data-lane="${ln[0]}/${ln[1]}${ln[1]>1?' '+ln[2]:''}" aria-label="${lab}"><span class="mv2-gn">${name}</span>${tag}</div>`;
+    if(!it.span) it.sib.forEach(si=>{
+      ghosts+=`<div class="mv2-sibocc" data-sib-of="${esc(b.id)}" style="top:${top}px;height:${h}px;${pos(si,1,lane.get(b.id+'|'+si+'g'))}"><span class="t">同堂</span><span class="n">${mine?esc(name):esc(coachName(cid))}</span><span class="r">主卡在${cols[it.i][1]}${cols[it.i][2]==='\u00a0'?'':' '+cols[it.i][2]}</span></div>`;
     });
   });
   const lines=[]; for(let k=1;k<N;k++){ const p=(k*100/N).toFixed(3); lines.push(`transparent calc(${p}% - 1px)`,`#D8D2C2 calc(${p}% - 1px) ${p}%`,`transparent ${p}%`); }
@@ -86338,7 +86360,72 @@ async function finExpenseSave(id){
     closeModal(); showToast(id?'已更新':'已新增'); _finTab='expenses'; navTo('finance','g_admin');
   }catch(err){ showToast('儲存失敗：'+((err&&err.message)||err)); }
 }
+const finExpenseDeleteKeys=['ym','date','category','amount','note','is_fixed','created_at'];
+let finExpenseDeleteActive=false;
+function finExpenseDeleteAsk(e){
+  const dialog=document.createElement('dialog');
+  if(typeof dialog.showModal!=='function') return Promise.resolve(false);
+  dialog.setAttribute('aria-labelledby','fin-expense-delete-title');
+  dialog.style.cssText='max-width:min(440px,calc(100% - 38px));width:100%;box-sizing:border-box;border:1px solid var(--border,#cfd6cd);border-radius:16px;padding:24px;background:var(--card,#fff);color:var(--text,#243229);box-shadow:0 16px 48px #22382a38;';
+  dialog.innerHTML='<h2 id="fin-expense-delete-title" style="font-size:22px;margin:0 0 12px;">刪除這筆支出？</h2>'
+    +'<div data-cat style="font-size:19px;font-weight:700;"></div><div data-amt style="font-size:26px;font-weight:750;"></div>'
+    +'<div data-date style="font-size:16px;"></div><p data-note style="font-size:15px;overflow-wrap:anywhere;"></p>'
+    +'<div class="modal-foot"><button type="button" class="btn btn-green" autofocus>返回</button>'
+    +'<button type="button" class="btn btn-ghost" style="color:var(--danger,#a13732);">刪除支出</button></div>';
+  dialog.querySelector('[data-cat]').textContent=e.category;
+  dialog.querySelector('[data-amt]').textContent='NT$ '+Number(e.amount).toLocaleString('zh-TW',{maximumFractionDigits:20});
+  dialog.querySelector('[data-date]').textContent=e.date||('日期未填 · '+e.ym);
+  const note=dialog.querySelector('[data-note]');note.textContent=e.note||'';note.hidden=!e.note;
+  const [back,del]=dialog.querySelectorAll('button');
+  const active=document.activeElement;
+  return new Promise(resolve=>{
+    let done=false;
+    function finish(ok){
+      if(done)return;
+      done=true;watch.disconnect();
+      dialog.remove();
+      if(active?.isConnected)active.focus({preventScroll:true});
+      resolve(ok);
+    }
+    const watch=new MutationObserver(()=>{if(!dialog.isConnected)finish(false);});
+    back.onclick=()=>finish(false);del.onclick=()=>finish(true);
+    dialog.addEventListener('cancel',ev=>{ev.preventDefault();finish(false);});
+    dialog.addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();finish(false);}});
+    document.body.append(dialog);
+    try{dialog.showModal();back.focus({preventScroll:true});}catch(_){finish(false);return;}
+    watch.observe(document.body,{subtree:true,childList:true});
+  });
+}
 async function finExpenseDel(id){
+  if(!matchMedia('(min-width: 740px) and (hover: hover) and (pointer: fine)').matches) return finExpenseDelLegacy(id);
+  if(finExpenseDeleteActive || !SESSION) return;
+  const who=SESSION, page=CUR_PAGE, month=window._finMonth, panel=document.getElementById('fin-body');
+  const current=()=>SESSION===who&&CUR_PAGE===page&&window._finMonth===month&&panel?.isConnected&&document.getElementById('fin-body')===panel;
+  finExpenseDeleteActive=true;
+  try{
+    const e=await dbGet('expenses',id).catch(()=>null);
+    if(!current())return;
+    if(!e || String(e.id)!==String(id) || typeof e.category!=='string' || !e.category.trim() || !e.ym ||
+        e.amount==null || !Number.isFinite(Number(e.amount)) || Math.abs(Number(e.amount))>Number.MAX_SAFE_INTEGER ||
+        finExpenseDeleteKeys.some(k=>!Object.prototype.hasOwnProperty.call(e,k))){
+      showToast('查不到完整支出，沒有刪除。');return;
+    }
+    const row=Object.fromEntries(finExpenseDeleteKeys.map(k=>[k,e[k]]));
+    if(!await finExpenseDeleteAsk(row) || !current()) return;
+    let req=sb.from(tbl('expenses')).delete().eq('id',id);
+    for(const k of finExpenseDeleteKeys) req=row[k]==null?req.is(k,null):req.eq(k,row[k]);
+    const {data,error}=await req.select('id').maybeSingle();
+    if(error) throw error;
+    if(!data || String(data.id)!==String(id)){
+      if(current())showToast('這筆支出已變更或無法確認，請重新整理後核對。');
+      return;
+    }
+    dbCacheApply('expenses',{id},true);
+    if(current()){showToast('已刪除');navTo('finance','g_admin');}
+  }catch(_){if(current())showToast('刪除結果待核對，請重新整理支出列表，不要重送。');}
+  finally{finExpenseDeleteActive=false;}
+}
+async function finExpenseDelLegacy(id){
   const e=await dbGet('expenses',id).catch(()=>null);
   if(!confirm(`刪除「${(e&&e.category)||'這筆'}${e&&e.amount?' $'+Number(e.amount).toLocaleString():''}」支出？`)) return;
   try{ await dbDel('expenses',id); showToast('已刪除'); navTo('finance','g_admin'); }
