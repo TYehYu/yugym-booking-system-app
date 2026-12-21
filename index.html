@@ -18706,8 +18706,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.0941';
-const APP_VERSION_LABEL = 'v261221.0941';
+const APP_VERSION = '261221.1027';
+const APP_VERSION_LABEL = 'v261221.1027';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -19725,6 +19725,70 @@ async function mchgNotify(store, obj, action){
     await sb.rpc('fn_mobile_change_alert',{p_type:type,p_title:title,p_body:await mchgDescribe(store,obj)});
   }catch(_){}
 }
+// Test-candidate protocol. Default disabled; never publish the UI without the matching write guard.
+let roomPrepReadiness=null, roomPrepProbe=null;
+function roomPrepEnabled(){
+ return isDeskLike()&&roomPrepReadiness?.who===SESSION&&roomPrepReadiness.until>Date.now()&&roomPrepReadiness.ok===true;
+}
+async function readRoomPrepReadiness(){
+ const who=SESSION;
+ if(!who||!isDeskLike()||typeof CLOUD==='undefined'||!CLOUD||!sb)return false;
+ if(roomPrepReadiness?.who===who&&roomPrepReadiness.until>Date.now())return roomPrepEnabled();
+ if(roomPrepProbe?.who===who)return roomPrepProbe.promise;
+ const req={who};
+ req.promise=(async()=>{
+   let ok=false;
+   try{const r=await sb.rpc('fn_room_prep_ready');ok=!r?.error&&r?.data===true;}catch(_){}
+   if(SESSION===who)roomPrepReadiness={who,ok,until:Date.now()+(ok?8000:3000)};
+   if(roomPrepProbe===req)roomPrepProbe=null;
+   return roomPrepEnabled();
+ })();
+ roomPrepProbe=req;
+ return req.promise;
+}
+function roomPrepCode(e){ return String(e?.message||e||'').match(/PREP\.[A-Z_]+/)?.[0]||''; }
+function roomPrepError(code){
+ const known={'PREP.DESK_ONLY':'這段是團課準備時間，請由櫃檯協助預約。',
+  'PREP.OCCUPIED':'團課教室已被占用，沒有儲存。',
+  'PREP.ACK_REQUIRED':'請重新確認教室準備時間。',
+  'PREP.PAUSED':'團課準備時段暫不開放例外預約，請改選時段或場地。',
+  'PREP.CHANGED':'團課時間或教練已變動，請重新確認。',
+  'PREP.CANCELLED':'已返回，沒有儲存。',
+  'PREP.UNAVAILABLE':'無法核對團課教室，沒有儲存。'};
+ return Object.assign(new Error(known[code]||known['PREP.UNAVAILABLE']),{code});
+}
+async function roomPrepRetryBooking(obj, first, save){
+ const code=roomPrepCode(first?.error);
+ if(!code)return first;
+ if(code!=='PREP.ACK_REQUIRED') throw roomPrepError(code);
+ if(!roomPrepEnabled()||!isDeskLike()||String(obj.venue_unit||'').split('_')[0]!=='group')throw roomPrepError(code);
+ const q={bid:obj.id,pd:obj.date,pt:obj.start_time,pn:Number(obj.duration),pcat:obj.category,pv:obj.venue_unit};
+ const who=SESSION, page=CUR_PAGE, form=document.getElementById('modal-bg');
+ const alive=()=>SESSION===who&&CUR_PAGE===page&&(!form||form.isConnected);
+ let look;
+ try{look=await sb.rpc('fn_room_prep_prepare',{bid:q.bid,d:q.pd,t:q.pt,n:q.pn,cat:q.pcat,v:q.pv});}
+ catch(e){throw roomPrepError('PREP.UNAVAILABLE')}
+ if(look?.error)throw roomPrepError(roomPrepCode(look.error));
+ const seen=look?.data;
+ if(!alive()||!Array.isArray(seen)||!seen.length||!seen.every(g=>Array.isArray(g)&&/^\d\d:\d\d/.test(String(g[1]||''))))
+   throw roomPrepError('PREP.CHANGED');
+ const prepTimes=seen.map(g=>minToTime(Math.max(0,timeToMin(String(g[1]).slice(0,5))-15))+'–'+String(g[1]).slice(0,5));
+ const ok=await bkAskOverlay('<div class="modal-title">團課教室準備中</div>'
+  +'<div style="font-size:19px;font-weight:750;margin:8px 0;">'+escH(q.pd+'　'+prepTimes.join('、'))+'</div>'
+  +'<p style="font-size:16px;">已和團課教練協調好，才繼續預約。</p>','已協調，繼續預約','返回',{safeKeyboard:true});
+ if(!ok||!alive())throw roomPrepError('PREP.CANCELLED');
+ let ack;
+ try{ack=await sb.rpc('fn_room_prep_ack',{...q,seen});}
+ catch(e){throw roomPrepError('PREP.UNAVAILABLE')}
+ if(ack?.error)throw roomPrepError(roomPrepCode(ack.error));
+ if(!ack||!alive())throw roomPrepError('PREP.CANCELLED');
+ const receipt=typeof ack.data==='string'?ack.data:ack.data?.receipt;
+ if(typeof receipt!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(receipt))throw roomPrepError('PREP.UNAVAILABLE');
+ const next=await save({...obj,room_prep_receipt:receipt});
+ if(roomPrepCode(next?.error))throw roomPrepError(roomPrepCode(next.error));
+ return next;
+}
+
 async function dbPut(store,obj){
   /* 2026-07-30 使用者回報「移動課卡一直跳錯誤」的真兇：
      validateBooking 會在傳入物件上掛暫存欄位（_venueOverflow），拖曳路徑又把同一個物件
@@ -19754,7 +19818,11 @@ async function dbPut(store,obj){
     const _al=['al_carry_hours','al_earned_hours','al_settled_year','al_account_year'].filter(k=>k in obj);
     if(_al.length){ obj=Object.assign({},obj); _al.forEach(k=>delete obj[k]); }
   }
-  const{data,error}=await sb.from(tbl(store)).upsert(obj).select().maybeSingle();
+  const snapshot=tbl(store)==='bookings'&&roomPrepEnabled()?structuredClone(obj):obj;
+  const save=(payload=snapshot)=>sb.from(tbl(store)).upsert(payload).select().maybeSingle();
+  let result=await save();
+  if(tbl(store)==='bookings'&&result?.error&&roomPrepEnabled()) result=await roomPrepRetryBooking(snapshot,result,save);
+  const {data,error}=result;
   if(error) throw dbFriendlyError(error, store, '儲存');
   dbCacheApply(store, data||obj);   // 寫入直改快取：自己的操作立刻看得到、又不觸發整表重抓（2026-08-05）
   if(typeof mchgNotify==='function') mchgNotify(store, data||obj, 'save');   // 手機端變更 → 櫃檯桌機跳通知（不擋主流程）
@@ -33534,7 +33602,7 @@ async function renderCalendar(opts){
       const times=groupPrepByDay.get(b.date)||new Map();
       if(!times.has(starts)){
         const from=minToTime(Math.max(0,starts-minutes)),to=minToTime(starts);
-        times.set(starts,{from,to,y,height:end-y,text:`教室準備 ${from}–${to}；非團課請改排其他場地`});
+        times.set(starts,{from,to,y,height:end-y,text:`教室準備 ${from}–${to}；非團課請先確認準備時間`});
       }
       groupPrepByDay.set(b.date,times);
     }
@@ -36129,7 +36197,7 @@ function initCalDrag(){
     const nd=dropDate||origDate, ntime=dropTime||origTime;
     if(nd!==b.date||ntime!==b.start_time){
       const expected={...b};
-      const verr=await validateBooking(b,nd,ntime,b.duration);
+      const verr=await validateBooking(b,nd,ntime,b.duration,{roomPrepKeepCurrent:true});
       if(verr){ showToast(verr); navTo(CUR_PAGE); return; } // 有錯誤 → 提示並復原
       /* 2026-07-27 使用者指示：拖曳移動先跳確認視窗（原時間 → 新時間），確認才寫入。
          ⚠ 順序：先 navTo 重繪（讓卡片回原位）、後開視窗——navTo 開頭會 closeModal()，
@@ -36443,7 +36511,9 @@ function allocateVenue(category, sameDay, ns, ne, selfId, forceVid){
   const _prep=(Number((bkPocketNow({category})||{}).prepMin)||0) ? null : venuePrepAt(others, ns, ne);
   let prepWhy='';
   for(const vid of pri){
-    if(_prep && _prep[vid]){ prepWhy=prepWhy||_prep[vid]; continue; }
+    if(_prep && _prep[vid] && !(vid==='group' && forceVid==='group' && roomPrepEnabled() && isDeskLike())){
+      prepWhy=prepWhy||_prep[vid]; continue;
+    }
     let okAll=true;
     for(let inst=ns; inst<ne; inst+=30){
       const u=loadAt(inst)[vid];
@@ -36605,7 +36675,11 @@ async function validateBooking(bk,date,time,duration,opts){
      重新配置就走 多功能→教室→跑步機 的預設順位。已在跑步機上的預約＝當初就是指定
      跑步機，改期自動視為指定。用區域變數、不寫回 bk —— bookings 表沒有 venue_pref
      欄位，寫回會讓後續 dbPut 整筆失敗（PGRST204）。 */
-  const _vpref = bk.venue_pref || ((bk.id && String(bk.venue_unit||'').startsWith('treadmill'))?'treadmill':null);
+  const fromGroup=!!(opts?.roomPrepKeepCurrent&&String(bk.venue_unit||'').split('_')[0]==='group');
+  const hitsPrep=!!((bk.venue_pref==='group'||fromGroup)&&venuePrepWhy('group',bk.category,sameDay,ns,ne,bk.id,false));
+  if(hitsPrep&&isDeskLike())await readRoomPrepReadiness();
+  const sameRoomPrep=fromGroup&&hitsPrep&&roomPrepEnabled();
+  const _vpref = bk.venue_pref || (sameRoomPrep?'group':((bk.id && String(bk.venue_unit||'').startsWith('treadmill'))?'treadmill':null));
   const alloc = allocateVenue(bk.category, sameDay, ns, ne, bk.id, _vpref);
   if(alloc.error) return alloc.error;
   bk.venue_unit = alloc.unit; // 寫回，呼叫端存 booking 時帶上
@@ -38485,7 +38559,7 @@ async function wtlDropAt(bid, ds, mm){
     if(ds<ymd(TODAY)){ showToast('不可移動到已過期的日期'); return; }
     if(ds===b.date && ntime===b.start_time){ return; } // 沒移動
     const expected={...b};
-    const verr=await validateBooking(b,ds,ntime,b.duration);
+    const verr=await validateBooking(b,ds,ntime,b.duration,{roomPrepKeepCurrent:true});
     if(verr){ showToast(verr); return; }
     /* 非營業時間（2026-08-23 稽核補上）：這三條拖移路沒有走 confirmCalMove，
        原本只會被硬上限擋、界內則靜靜就移過去了，看不到任何原因。 */
@@ -38511,7 +38585,7 @@ async function wtlDropMove(ds, mm){
     if(ds<ymd(TODAY)){ showToast('不可移動到已過期的日期'); return; }
     if(ds===b.date && ntime===b.start_time){ wtlCancelMove(); return; }
     const expected={...b};
-    const verr=await validateBooking(b,ds,ntime,b.duration);
+    const verr=await validateBooking(b,ds,ntime,b.duration,{roomPrepKeepCurrent:true});
     if(verr){ showToast(verr); return; } // 留在移動模式讓使用者改放別處
     /* 非營業時間（2026-08-23 稽核補上）：這三條拖移路沒有走 confirmCalMove，
        原本只會被硬上限擋、界內則靜靜就移過去了，看不到任何原因。 */
@@ -39265,7 +39339,7 @@ async function cagDropMove(bid, ds, mm){
     if(ds<ymd(TODAY)){ showToast('不可移動到已過期的日期'); return; }
     if(ds===b.date && ntime===b.start_time){ return; }
     const expected={...b};
-    const verr=await validateBooking(b,ds,ntime,b.duration);
+    const verr=await validateBooking(b,ds,ntime,b.duration,{roomPrepKeepCurrent:true});
     if(verr){ showToast(verr); return; }
     /* 2026-07-27 使用者指示：手機拖移也要先跳確認視窗（同桌機），確認才寫入 */
     confirmCalMove(b, b.date, b.start_time, b.duration||60, ds, ntime, b.duration||60, async()=>{
@@ -43017,7 +43091,7 @@ async function refreshBkTicket(){
    confirmOffHours / confirmVenueOverflow 當時沒有一起改。這一支把三者統一。
    ⚠ 按鈕一律只 remove 自己，**絕對不要呼叫 closeModal()** —— 那會把底下的表單關掉。
    ⚠ z-index 9860 > modal-bg 9750，蓋在彈窗之上。 */
-function bkAskOverlay(bodyHtml, yesLabel, noLabel){
+function bkAskOverlay(bodyHtml, yesLabel, noLabel, options){
   return new Promise(resolve=>{
     const id='bkask-ov';
     let old=document.getElementById(id); if(old) old.remove();
@@ -43030,13 +43104,24 @@ function bkAskOverlay(bodyHtml, yesLabel, noLabel){
         <button class="btn btn-green" data-a="yes">${escH(yesLabel||'確定')}</button>
       </div></div>`;
     let done=false;
-    const fin=v=>{ if(done) return; done=true; try{ ov.remove(); }catch(_){} resolve(v); };
+    const prev=document.activeElement;
+    const keys=e=>{
+      if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();fin(false);}
+      if(e.key==='Tab'){e.preventDefault();const btns=[...ov.querySelectorAll('button[data-a]')];btns[document.activeElement===btns[0]?1:0]?.focus();}
+    };
+    const fin=v=>{ if(done) return; done=true; if(options?.safeKeyboard)document.removeEventListener('keydown',keys,true);
+      try{ ov.remove(); if(options?.safeKeyboard&&prev?.isConnected)prev.focus({preventScroll:true}); }catch(_){} resolve(v); };
     ov.addEventListener('click',e=>{
       const b=e.target&&e.target.closest&&e.target.closest('button[data-a]');
       if(b){ fin(b.getAttribute('data-a')==='yes'); return; }
       if(e.target===ov) fin(false);          // 點背景＝取消（與 showModal 同手感）
     });
     document.body.appendChild(ov);
+    if(options?.safeKeyboard){
+      const box=ov.querySelector('.modal');
+      box?.setAttribute('role','dialog');box?.setAttribute('aria-modal','true');box?.setAttribute('aria-label','團課教室準備中');
+      document.addEventListener('keydown',keys,true);ov.querySelector('[data-a="no"]')?.focus();
+    }
   });
 }
 function confirmVenueOverflow(vbk, noLabel){
@@ -43912,6 +43997,44 @@ async function submitBooking(){
   window._bkOpId = window._bkOpId || uid('IDEM');
   try{ await _submitBookingInner(); } finally{ window._bkSubmitting=false; }
 }
+let roomPrepTrialAttempt=null;
+async function submitAtomicPrepTrial(draft){
+ const checked={...draft};
+ const key=JSON.stringify([checked.date,checked.start_time,checked.venue_unit,checked.coach_id,checked.trial_name,checked.trial_phone,checked.ticket_type_id,checked.format]);
+ if(roomPrepTrialAttempt?.op!==window._bkOpId||roomPrepTrialAttempt?.key!==key||roomPrepTrialAttempt?.who!==SESSION){
+   roomPrepTrialAttempt={op:window._bkOpId,key,who:SESSION,id:'RPTR-'+uid('trial')};
+ }
+ const obj={...checked,id:roomPrepTrialAttempt.id};
+ const send=(row=obj)=>sb.rpc('fn_room_prep_trial_book',{
+  bid:row.id,pd:row.date,pt:row.start_time,p_name:row.trial_name,p_phone:row.trial_phone,
+  p_coach_id:row.coach_id,p_ticket_type:row.ticket_type_id,p_format:row.format,
+  p_receipt:row.room_prep_receipt||null,
+ });
+ try{
+  const first=await send();
+  if(roomPrepCode(first?.error)==='PREP.ACK_REQUIRED')await readRoomPrepReadiness();
+  const r=await roomPrepRetryBooking(obj,first,send);
+  if(r?.error){
+   const m=String(r.error.message||'');
+   if(/TRIAL\.AUTH_FORBIDDEN/.test(m)){showToast('這個帳號不能替這位教練建立預約，沒有建檔。');return;}
+   if(/TRIAL\.COACH_BUSY/.test(m)){showToast('這位教練已有課程，沒有建檔或預約。');return;}
+   if(/TRIAL\.PHONE_DUPLICATE/.test(m)){showToast('手機資料需要核對，沒有建立預約。');return;}
+   if(/TRIAL\.(BAD_SCOPE|MEMBER_NOT_SAVED)/.test(m)){showToast('無法確認體驗課資料，沒有建檔或預約。');return;}
+   if(/TRIAL\.RECHECK/.test(m)){showToast('請先重整，核對這筆體驗課是否已建立。');return;}
+   throw Error(m||'結果未確認');
+  }
+  if(!r?.data?.ok)throw Error('結果未確認');
+  dbCacheClear(['members','bookings']);
+  closeModal();
+  showToast(r.data.replayed?'已確認這筆體驗課原先已建立。':
+     (r.data.member_created?'體驗課已建立，並已完成會員建檔。':'體驗課已建立，已綁定既有會員。'));
+  bkAfterSubmit();
+ }catch(e){
+  if(String(e?.code||'').startsWith('PREP.')){showToast(e.message);return;}
+  showToast('結果待確認，請先重整查看行事曆，不要另外建立一筆。',6500);
+ }
+}
+
 async function _submitBookingInner(){
  try{
   const{type_id,t,coach_id,date,time}=_bkWizard;
@@ -43941,6 +44064,16 @@ async function _submitBookingInner(){
     if(!tname){showToast('請填寫客戶姓名');return;}
     if(memNameErr(tname)){showToast(memNameErr(tname));return;}
     if(tphoneRaw && !/^09\d{8}$/.test(tphone)){showToast('手機格式不正確：請填 09 開頭的 10 位數字，或留空');return;}
+    // Validate before the original member lookup can create anything.
+    const vbk={id:null,coach_id,category:t.category,ticket_type_id:type_id,venue_pref:bkWizVenue()};
+    const verr=await validateBooking(vbk,date,time,60);
+    if(verr){showToast(verr);return;}
+    if(!(await confirmVenueOverflow(vbk))) return;
+    if(tphone&&String(vbk.venue_unit||'').split('_')[0]==='group'){
+      await submitAtomicPrepTrial({category:t.category,date,start_time:time,duration:60,venue_unit:vbk.venue_unit,
+        coach_id:coach_id||null,trial_name:tname,trial_phone:tphone,ticket_type_id:type_id,format:t.format||null});
+      return;
+    }
     let mem=null, memIsNew=false;
     /* 「用手機找人，沒有就建一個」改走 fn_trial_member（2026-10-20 使用者附截圖）——
        Barry（一般教練）排 10/22 的體驗課填了手機，跳「建立會員失敗：權限不足」，
@@ -43975,10 +44108,6 @@ async function _submitBookingInner(){
       memIsNew=!!_tr.created;
       dbCacheClear(['members']);   // RPC 繞過 dbPut，快取不會自己失效
     }
-    const vbk={id:null,coach_id,category:t.category,ticket_type_id:type_id,venue_pref:bkWizVenue()};
-    const verr=await validateBooking(vbk,date,time,60);
-    if(verr){showToast(verr);return;}
-    if(!(await confirmVenueOverflow(vbk))) return; // 場地溢出→教練取消
     const bk={id:uid('BK'),member_id:mem?mem.id:null,member_ids:[],trial_name:tname,trial_phone:tphone||null,
       coach_id,ticket_id:null,ticket_type_id:type_id,category:t.category,format:t.format||null,
       date,start_time:time,duration:60,status:'booked',recurring:false,venue_unit:vbk.venue_unit||null,
@@ -44449,6 +44578,7 @@ function recurringWriteErrReason(e){
   const raw=String((e&&(e.rawMessage||e.message))||e||'');
   const code=String((e&&e.code)||'');
   const shown=String((e&&e.message)||'');
+  if(code.startsWith('PREP.')) return shown;
   if(code==='HOLD.MONTH_LIMIT' || /HOLD\.MONTH_LIMIT/.test(raw)){
     const m=raw.match(/HOLD\.MONTH_LIMIT:(\d{4})-(\d{2})-(\d{2})/) || shown.match(/(\d{4})\/(\d{2})\/(\d{2})/);
     return '卡位超過可預約日期（'+(m?('目前只能預約到 '+m[1]+'/'+m[2]+'/'+m[3]):'目前只能預約到本月底（或已開放的下個月）')+'；每月最後一個星期一起開放下個月）';
@@ -51239,6 +51369,8 @@ async function ashTypeOpen(){
     if(all) _day=all.filter(x=>x && x.date===_d && x.status!=='cancelled');
   }
   const _ns=_tm?timeToMin(_tm):0, _ne=_ns+60;
+  if(_day&&_vid==='group'&&isDeskLike()&&venuePrepAt(_day,_ns,_ne,false).group)await readRoomPrepReadiness();
+  if(!host.isConnected)return;
   const rows=types.map(t=>{
     const cc=(typeof bkCcOfType==='function')?bkCcOfType(t):'pt';
     const col=(typeof BK_ACCENT!=='undefined'&&BK_ACCENT[cc])||'var(--green)';
@@ -51252,11 +51384,11 @@ async function ashTypeOpen(){
        9 月是適應期（GRP_PREP_FROM）：那一句改成副標的預告，照樣可以點。 */
     const _prep=_day?venuePrepWhy(_vid, t.category, _day, _ns, _ne, null):'';
     const _soon=(_day&&!_prep)?venuePrepWhy(_vid, t.category, _day, _ns, _ne, null, true):'';
-    const bad=bkTypeTimeBad(t,_d,_tm) || venueCatWhy(_vid, t.category) || _prep;
+    const bad=bkTypeTimeBad(t,_d,_tm) || venueCatWhy(_vid, t.category) || ((roomPrepEnabled()&&isDeskLike()&&_vid==='group')?'':_prep);
     if(bad) return `<button type="button" class="ash-eirow ash-ei-off" disabled>
         <span class="ash-eilb"><span class="adp-sw" style="background:${col};"></span>${escH(t.name||t.category||'課程')}</span>
         <span class="ash-eisub">${escH(bad)}</span></button>`;
-    const sub=_soon || ((t.category&&t.category!==t.name)?t.category:'');
+    const sub=(_prep&&roomPrepEnabled()&&isDeskLike()&&_vid==='group'?'團課前 15 分鐘，送出前會請你確認':_soon) || ((t.category&&t.category!==t.name)?t.category:'');
     return `<button type="button" class="ash-eirow${t.id===cur?' ash-ei-co':''}"
         style="${t.id===cur?'--ash-co-fg:var(--green);':''}" onclick="ashTypePick('${t.id}')">
         <span class="ash-eilb"><span class="adp-sw" style="background:${col};"></span>${escH(t.name||t.category||'課程')}</span>
