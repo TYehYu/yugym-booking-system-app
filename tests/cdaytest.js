@@ -104,11 +104,13 @@ ok('★★★ 第一關的按鈕呼叫 cdayRun（收集選項），不是直接�
    /onclick="cdayRun\(\)">確認停課<\/button>/.test(src)
    && /window\._cdayGo=\{ds, doExt, days, doNotify, why, free\};/.test(src));
 /* ⚠ 0903 量過「三樣擠一列在 1440 一定 wrap」，所以放列 2 不放列 1。 */
-ok('★★★ 按鈕在行事曆列 2，且只有管理員／主管看得到',
-   /const _cdayBtn=\(typeof isManagerUp==='function' && isManagerUp\(\)\)/.test(src)
+/* 2026-12-21 使用者：「功能如果重複 就留一個」——臨時停課併進「班表 → 店休與展延」，行事曆不再有這顆。 */
+ok('★★★ 行事曆列 2 不再畫臨時停課鈕（併進店休與展延）',
+   /const _cdayBtn='';/.test(src)
    && /const _calNavHtml=`<div class="cal-nav">\$\{_cdayBtn\}/.test(src));
-ok('★★ 按鈕有說明用途（這顆會一次取消一整天）',
-   /title="颱風、政府宣布停班時，把整天的課一次停掉"/.test(src));
+ok('★★ 店休與展延頁有臨時停課鈕，而且那一頁只給主管以上',
+   /onclick="openCloseDayModal\(\)">臨時停課<\/button>/.test(src)
+   && /PAGES\.closure_ext=async function\(\)\{\s*if\(!isManagerUp\(\)\)/.test(src));
 
 
 console.log('\n\u2465 2026-10-23 颱風假當天踩到的兩個洞');
