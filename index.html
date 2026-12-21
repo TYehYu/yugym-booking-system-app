@@ -18706,8 +18706,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1243';
-const APP_VERSION_LABEL = 'v261221.1243';
+const APP_VERSION = '261221.1259';
+const APP_VERSION_LABEL = 'v261221.1259';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -71050,11 +71050,11 @@ async function openGrantApprove(id){
         ${(signed&&c&&c.signature)?`<div class="gr-sig-wrap">
             <div class="gr-sig-k">會員回簽</div>
             <img class="gr-sig-img" src="${c.signature}" alt="會員簽名">
-            <button type="button" class="gr-sig-more" onclick="openContractView('${c.id}')">看合約全文 ›</button>
+            <button type="button" class="gr-sig-more" onclick="grOpenContractView('${c.id}',this)">看合約全文 ›</button>
           </div>`:''}
         ${(signed&&!(c&&c.signature))?`<div class="gr-sig-none">這份合約沒有存到簽名圖（紙本補簽或舊資料）——
             請先點「看合約全文」確認內容再發放。
-            <button type="button" class="gr-sig-more" onclick="openContractView('${c.id}')">看合約全文 ›</button>
+            <button type="button" class="gr-sig-more" onclick="grOpenContractView('${c.id}',this)">看合約全文 ›</button>
             ${/* 2026-09-04：紙本誤按就是長這個樣子（已簽回、沒有簽名圖），而簽署方式
                  那一段這時已經收起來了 —— 反悔的入口一定要放在這裡，不然沒有路。 */''}
             <button type="button" class="gr-sig-more" onclick="grantReqUnsign('${r.id}')"
@@ -71175,6 +71175,7 @@ function grBindDiscardGuard(origin,initial){
 }
 async function grBack(mid){
   const active=document.getElementById('modal-bg');
+  if(active?._grContractRead)active._grContractRead=null;
   if(active?._grRequestClose)return active._grRequestClose(mid);
   try{
     if(window._grFill0!=null && grFillSnap()!==window._grFill0){
@@ -71553,7 +71554,10 @@ function grantReqCancel(id){
   if(!isDeskLike()){ showToast('僅管理員／櫃台可取消'); return; }
   const origin=document.getElementById('modal-bg');
   if(origin?.dataset.grCancelId===String(id) && !isMobileLayout() &&
-    window.matchMedia('(hover:hover) and (pointer:fine)').matches){grGrantCancelOverlay(origin,id);return;}
+    window.matchMedia('(hover:hover) and (pointer:fine)').matches){
+    origin._grContractRead=null;
+    grGrantCancelOverlay(origin,id);return;
+  }
   showModal(`<div class="modal-title">取消這筆發放</div>
     <div style="font-size:13.5px;color:var(--text);padding:4px 0 8px;">取消後不會發放票券，待簽名的合約也一併作廢。</div>
     <div class="form-row"><label>原因（選填，會記在紀錄上）</label><input id="gr-cx-why" placeholder="例：客人改買別的方案"></div>
@@ -83982,8 +83986,10 @@ function openContractPrint(){
 }
 /* 滿版閱讀器共用殼（2026-08-03）：範本閱讀與已簽合約檢視都用它 —— 滿版、大字、
    一路捲到底，不再是視窗裡的小框。 */
-function openContractReaderWith(title, bodyHtml, footLabel, extraBtnHtml){
-  let host=document.getElementById('contract-reader'); if(host)host.remove();
+function openContractReaderWith(title, bodyHtml, footLabel, extraBtnHtml, grantRead){
+  if(grantRead&&!grantRead.active())return;
+  if(document.getElementById('contract-reader'))closeContractReader(false);
+  let host;
   host=document.createElement('div'); host.id='contract-reader'; document.body.appendChild(host);
   /* extraBtnHtml（2026-08-04）：底部可以多放一顆（桌機合約檢視的「下載 PDF / 列印」） */
   host.innerHTML=`<div class="cr-backdrop" onclick="closeContractReader()"></div>
@@ -83998,6 +84004,30 @@ function openContractReaderWith(title, bodyHtml, footLabel, extraBtnHtml){
         ${extraBtnHtml||''}
       </div>
     </div>`;
+  if(grantRead){
+    const origin=grantRead.origin;
+    host._grContractView={origin,focus:grantRead.focus,wasInert:origin.inert};
+    origin.inert=true;
+    const panel=host.querySelector('.cr-panel');
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-modal','true');
+    panel.setAttribute('aria-label','合約全文');
+    host.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){
+        e.preventDefault();e.stopPropagation();closeContractReader();return;
+      }
+      if(e.key==='Tab'){
+        const focusables=Array.from(host.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]'))
+          .filter(x=>x.getClientRects().length);
+        const first=focusables[0],last=focusables[focusables.length-1];
+        if(!first)return;
+        if((e.shiftKey&&document.activeElement===first)||(!e.shiftKey&&document.activeElement===last)){
+          e.preventDefault();(e.shiftKey?last:first).focus({preventScroll:true});
+        }
+      }
+    });
+    host.querySelector('.cr-close')?.focus({preventScroll:true});
+  }
 }
 function openContractReader(){
   openContractReaderWith(`會員服務合約　${CONTRACT_VERSION}`, CONTRACT_TEXT, '我讀完了');
@@ -84011,7 +84041,20 @@ function ctOpenFullRead(){
   const body=String(window._ctBody||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
   openContractReaderWith('合約內容確認', fill+body, '看完了，回簽約');
 }
-function closeContractReader(){ const s=document.getElementById('contract-reader'); if(s)s.remove(); }
+function closeContractReader(restoreFocus=true){
+  const s=document.getElementById('contract-reader');if(!s)return;
+  const v=s._grContractView;
+  s.remove();
+  if(!v)return;
+  v.origin.inert=v.wasInert;
+  if(restoreFocus&&v.focus?.isConnected&&document.getElementById('modal-bg')===v.origin)
+    v.focus.focus({preventScroll:true});
+}
+function closeGrantContractForModal(origin){
+  if(!origin)return;
+  if(origin._grContractRead)origin._grContractRead=null;
+  if(document.getElementById('contract-reader')?._grContractView?.origin===origin)closeContractReader(false);
+}
 // 勾選同意 → 開啟簽名區並初始化簽名板
 function toggleSigArea(){
   const on=document.getElementById('ap-agree').checked;
@@ -86990,9 +87033,24 @@ async function _ltSave(id){
     navTo(CUR_PAGE);
   }catch(e){ showToast('儲存失敗：'+dbFriendlyError(e)); }
 }
+// 桌機待審核收款：只接受還屬於同一張表單及同一次查看的合約回應。
+function grOpenContractView(id,trigger){
+  const origin=document.getElementById('modal-bg');
+  if(!origin?.dataset.grCancelId||!trigger||!origin.contains(trigger))return;
+  if(isMobileLayout()||!window.matchMedia('(hover:hover) and (pointer:fine)').matches)
+    return openContractView(id);
+  const page=CUR_PAGE, previous=document.getElementById('contract-reader');
+  const view={origin,focus:trigger,active:()=>origin.isConnected&&trigger.isConnected&&
+    CUR_PAGE===page&&document.getElementById('modal-bg')===origin&&
+    origin._grContractRead===view&&document.getElementById('contract-reader')===previous&&
+    !origin.querySelector('dialog[open]')};
+  origin._grContractRead=view;
+  return openContractView(id,view);
+}
 // 合約檢視（管理端與會員端共用；會員端唯讀，看得到條款與簽名）
-async function openContractView(id){
+async function openContractView(id,grantRead=null){
   const c=await dbGet('contracts',id).catch(()=>null);
+  if(grantRead&&!grantRead.active())return;
   if(!c){ showToast('找不到這份合約'); return; }
   const meta=`<div style="font-size:12px;color:var(--t2);line-height:1.9;margin-bottom:8px;">
       ${c.member_name||''}　·　簽約日 ${(c.signed_at||'').slice(0,10)}　·　${ctSignLabel(c)}
@@ -87012,8 +87070,8 @@ async function openContractView(id){
      列印鈕放在閱讀器底部。原「放大閱讀」按鈕退場（本體就是放大版）。 */
   openContractReaderWith(c.plan_name||'合約',
     `${meta}${fill}${body}${sig?'<div style="white-space:normal;">'+sig+'</div>':''}${insig}`,
-    null,
-    isDeskLike()?`<button class="btn btn-green" style="flex:1;padding:14px;font-size:15px;" onclick="ctViewPrint('${c.id}')">下載 PDF / 列印</button>`:null);
+    grantRead?'回到收款':null,
+    isDeskLike()?`<button class="btn btn-green" style="flex:1;padding:14px;font-size:15px;" onclick="ctViewPrint('${c.id}')">下載 PDF / 列印</button>`:null,grantRead);
 }
 /* ══ 「點選下載紙本合約」印之前先重生一次（2026-09-07 使用者回報）══════════════
    使用者：範本已經把「付款方式」拿掉了，從這顆印出來還是看得到。
@@ -89167,7 +89225,7 @@ async function submitDeskInvite(token){
 /* ── Modal helpers ── */
 function showModal(html){
   _ashModalEpoch++;
-  document.querySelectorAll('.modal-bg').forEach(el=>el.remove()); // 單一彈窗
+  document.querySelectorAll('.modal-bg').forEach(el=>{closeGrantContractForModal(el);el.remove();}); // 單一彈窗
   const bg=document.createElement('div');bg.className='modal-bg';bg.id='modal-bg';
   if(window._modalSideUntilClose) bg.classList.add('modal-side');   // 右側滑出模式（見 .modal-side）
   bg.innerHTML=`<div class="modal">${html}</div>`;
@@ -89200,16 +89258,24 @@ function showModal(html){
   }
   if(!window._escBound){
     window._escBound=true;
-    document.addEventListener('keydown',e=>{ if(e.key==='Escape')requestUserModalClose(document.getElementById('modal-bg')); });
+    document.addEventListener('keydown',e=>{
+      if(e.key!=='Escape')return;
+      const m=document.getElementById('modal-bg');
+      if(m&&document.getElementById('contract-reader')?._grContractView?.origin===m){
+        e.preventDefault();e.stopPropagation();closeContractReader();return;
+      }
+      requestUserModalClose(m);
+    });
   }
   if(typeof mpkScan==='function') mpkScan();   // 會員選擇器：搜尋框＋下拉合併（2026-07-30）
 }
 function requestUserModalClose(m){
   if(!m)return;
+  if(m._grContractRead)m._grContractRead=null;
   if(m._grRequestClose)return m._grRequestClose();
   closeModal();
 }
-function closeModal(){const m=document.getElementById('modal-bg');if(m){ _ashModalEpoch++; if(m.dataset.ashReturn) ashReturnEnd(ashReturnGet(m.dataset.ashReturn)); m.remove(); } try{ bkAttSchedule(); }catch(_){}   /* 明細關了：沒有等待中的出席按鈕就清計時器（課卡那邊還在等的會保留） */
+function closeModal(){const m=document.getElementById('modal-bg');if(m){ closeGrantContractForModal(m); _ashModalEpoch++; if(m.dataset.ashReturn) ashReturnEnd(ashReturnGet(m.dataset.ashReturn)); m.remove(); } try{ bkAttSchedule(); }catch(_){}   /* 明細關了：沒有等待中的出席按鈕就清計時器（課卡那邊還在等的會保留） */
   window._modalSideUntilClose=false; document.body.style.overflow='';
   /* 會員選單搬到 body 層級（2026-08-04）：彈窗關掉時把孤兒選單清掉 */
   try{ if(typeof mpkSheetClose==='function') mpkSheetClose(); }catch(_){}   // 挑選視窗跟著彈窗一起收
