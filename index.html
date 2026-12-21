@@ -18414,6 +18414,20 @@ html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-pre
   font-size:8px;letter-spacing:-.22px;line-height:1;
  }
 }
+</style><style id="desk-ticket-log-style">
+#modal-bg:not(.modal-side) .modal:has(.desk-ticket-log){width:min(680px,calc(100vw - 48px));max-width:680px}
+.desk-ticket-log{color:var(--t1);font-size:14px;overflow-wrap:anywhere}
+.desk-ticket-log .modal-title{font-size:21px;margin-bottom:4px}
+.dtl-metrics{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0}
+.dtl-metric{flex:1 1 165px;background:var(--bg2,#f5f4ed);border:1px solid var(--line,#d9ddd2);border-radius:10px;padding:10px 14px}
+.dtl-metric span,.dtl-metric strong{display:block}.dtl-metric strong{font-size:22px;line-height:1.4}
+.desk-ticket-log h3{font-size:16px;margin:16px 0 8px}
+.desk-ticket-log td,.desk-ticket-log th{font-size:14px;padding:8px 7px;white-space:normal}
+.desk-ticket-log td:nth-child(2){font-weight:700}
+.desk-ticket-log .modal-foot button{min-height:40px;font-size:15px}
+.dtl-scroll{overflow:auto;max-height:34vh}
+.dtl-state{padding:16px 0;margin:0}
+.dtl-policy{color:var(--t2);margin:0 0 10px}
 </style>
 </head>
 <body>
@@ -18725,8 +18739,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1357';
-const APP_VERSION_LABEL = 'v261221.1357';
+const APP_VERSION = '261221.1454';
+const APP_VERSION_LABEL = 'v261221.1454';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -67931,7 +67945,7 @@ PAGES.tickets=async function(){
       <td data-label="到期日">${fmtExpire(t.expire_date,t)}</td>
       <td data-label="來源" style="font-size:11px;color:var(--t2);">${srcLabel(t.source)}</td>
       <td data-label="狀態">${tkIsRevoked(t)?`<span class="tag tag-warn" title="${TK_REVOKED_NOTE}">已回收</span><div style="font-size:10.5px;color:var(--t3);margin-top:2px;">${TK_REVOKED_NOTE}</div>`:`<span class="tag ${stTag[t.status]}">${stLabel[t.status]}</span>`}</td>
-      <td class="rwd-actions" data-label=""><button class="btn btn-ghost btn-sm" onclick="viewLogs('${t.id}')">詳細</button></td>
+      <td class="rwd-actions" data-label=""><button class="btn btn-ghost btn-sm" onclick="deskViewTicketLogs('${t.id}',this)">詳細</button></td>
     </tr>`;}).join('')}
     </tbody></table>
     ${total>shown.length?`<div class="tk-more"><button class="btn btn-ghost btn-sm" onclick="tkShowMore()">顯示更多（還有 ${total-shown.length} 筆）</button></div>`:''}`}
@@ -72229,6 +72243,67 @@ async function doReactivateTicket(tid){
   openMemberDetail(t.member_id);
  }catch(e){ showToast('重新啟用失敗：'+(e&&e.message?e.message:e)); }
 }
+// 桌機票券總表的唯讀明細：不改其他入口、資料來源或堂數口徑。
+async function deskViewTicketLogs(ticketId, trigger){
+  if(!isDeskLike()||isMobileLayout()||!window.matchMedia('(hover:hover) and (pointer:fine)').matches){
+    return viewLogs(ticketId);
+  }
+  if(!trigger?.isConnected || !SESSION || document.getElementById('modal-bg'))return;
+  const session=SESSION, view=ashReturnView(), epoch=_ashViewEpoch;
+  showModal(`<section class="desk-ticket-log" role="dialog" aria-modal="true" aria-labelledby="dtl-title">
+    <div id="dtl-title" class="modal-title">票券使用紀錄</div>
+    <div class="dtl-content" aria-busy="true"><p class="dtl-state" role="status">正在讀取票券…</p></div>
+    <div class="modal-foot"><button type="button" class="btn btn-ghost dtl-back">返回列表</button></div>
+  </section>`);
+  const bg=document.getElementById('modal-bg');
+  const content=bg.querySelector('.dtl-content'), back=bg.querySelector('.dtl-back');
+  const active=()=>bg===document.getElementById('modal-bg');
+  const origin=()=>SESSION===session&&view===ashReturnView()&&epoch===_ashViewEpoch&&trigger.isConnected;
+  const close=()=>{ if(!active())return; closeModal(); if(origin())trigger.focus({preventScroll:true}); };
+  bg._grRequestClose=close;
+  back.addEventListener('click',close);
+  back.focus({preventScroll:true});
+  const ready=(markup)=>{
+    if(!active())return;
+    if(!origin()){close();return;}
+    content.innerHTML=markup;
+    content.removeAttribute('aria-busy');
+  };
+  try{
+    const t=await dbGet('member_tickets',ticketId);
+    if(!active()||!origin()){if(active())close();return;}
+    if(!t){ ready('<p class="dtl-state" role="status">找不到這張票券。</p>');return; }
+    const [ty,logRows]=await Promise.all([dbGet('ticket_types',t.ticket_type_id),dbGetAll('ticket_logs')]);
+    if(!active()||!origin()){if(active())close();return;}
+    const logs=logRows.filter(l=>l.ticket_id===ticketId).sort((a,b)=>a.created_at.localeCompare(b.created_at));
+    const labels={grant:'發放',deduct:'扣課',refund:'退課',adjust:'調整',expire:'過期'};
+    let dots='';
+    try{
+      const typeMap=Object.fromEntries((await dbGetAll('ticket_types')).map(x=>[x.id,x]));
+      const bkIds=logs.filter(l=>l.action==='deduct'&&l.booking_id).map(l=>l.booking_id);
+      const bks=(await dbGetAll('bookings')).filter(b=>b.status!=='cancelled'&&(b.ticket_id===ticketId||bkIds.includes(b.id)));
+      const done=bks.filter(b=>b.status==='checked_in'||b.status==='completed').length;
+      const self=new Set(logs.filter(l=>l.action==='deduct'&&l.booking_id&&String(l.operator||'')===String(t.member_id)).map(l=>l.booking_id));
+      dots=`<div class="mck-dots2">${ticketTokens(t,bks,typeMap,done,null,t.member_id,self)}</div>`;
+    }catch(_){dots='<p class="dtl-policy">堂次圖示暫時無法讀取。</p>';}
+    if(!active()||!origin()){if(active())close();return;}
+    bg.querySelector('#dtl-title').textContent=t.plan_name||ty?.name||'票券';
+    const policy=lottoRuleNote(t).trim();
+    ready(`<div class="dtl-metrics">
+      <div class="dtl-metric"><span>剩餘堂數</span><strong>${escH(t.sessions_remaining??'—')} / ${escH(t.sessions_total??'—')} 堂</strong></div>
+      <div class="dtl-metric"><span>到期日</span><strong>${escH(fmtExpire(t.expire_date,t))}</strong></div>
+    </div>${policy?`<p class="dtl-policy">${escH(policy)}</p>`:''}${tkRevokedNoteHtml(t)}${dots}
+    <h3>使用紀錄</h3>
+    ${logs.length===0?'<p class="dtl-state">尚無使用紀錄</p>':`<div class="dtl-scroll" role="region" aria-label="使用紀錄" tabindex="0">
+    <table><thead><tr><th>動作</th><th>堂數</th><th>操作者</th><th>時間</th></tr></thead><tbody>
+    ${logs.map(l=>`<tr><td>${escH(Object.hasOwn(labels,l.action)?labels[l.action]:l.action)}</td>
+      <td style="color:${l.delta>0?'var(--ok)':'var(--danger)'}">${l.delta>0?'+':''}${escH(l.delta)}</td>
+      <td>${escH(l.operator||'—')}</td><td>${escH(new Date(l.created_at).toLocaleString('zh-TW',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}))}</td></tr>`).join('')}
+    </tbody></table></div>`}
+    <details><summary>系統 ID</summary><code>${escH(ticketId)}</code></details>`);
+  }catch(_){ ready('<p class="dtl-state" role="alert">讀取失敗，請返回後再開一次。</p>'); }
+}
+
 async function viewLogs(ticket_id){
   const t=await dbGet('member_tickets',ticket_id);
   const ty=await dbGet('ticket_types',t.ticket_type_id);
