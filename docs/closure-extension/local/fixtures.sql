@@ -38,6 +38,12 @@ insert into member_tickets(id,member_id,ticket_type_id,plan_name,source,source_t
  ('zzt-makeup','zzm1','zz-tt-grp','團課補課券','makeup',null,null,'2026-12-01','2027-01-12',1,1,'usable'),
  ('zzt-expired','zzm1','zz-tt-pt','教練課 10 堂','purchase',null,null,'2026-07-01','2027-01-11',10,2,'expired'),
  ('zzs-nolog','zzm3','zz-tt-self','自主訓練點數','checkin_grant','checkin','zzb-ok3','2027-01-04','2027-01-11',2,2,'usable');
+-- 共用防重：1/11 已被臨時停課延過的票（店休 A 涵蓋 1/11 → 不再延）；舊的 10/23 停課不影響
+insert into member_tickets(id,member_id,ticket_type_id,plan_name,source,start_date,expire_date,sessions_total,sessions_remaining,status) values
+ ('zzt-emerg-done','zzm1','zz-tt-pt','教練課 8 堂','purchase','2026-09-01','2027-01-20',8,4,'usable');
+insert into ticket_logs(id,ticket_id,action,delta,operator,note) values
+ ('zzl-e1','zzt-emerg-done','adjust',0,'店長','臨時停課展延：2027-01-13 → 2027-01-20（7 天）｜2027-01-11 全館停課　颱風停課'),
+ ('zzl-e2','zzt-end-on-start','adjust',0,'店長','天災停課展延：2026-10-30 → 2026-11-06（7 天）｜2026-10-23 全館停課');
 insert into ticket_logs(id,ticket_id,action,delta,operator,note) values
  ('zzl-1','zzs-b1','grant',2,'櫃檯','簽到贈點'),('zzl-2','zzs-b2','grant',2,'櫃檯','簽到贈點'),
  ('zzl-3','zzs-booked','grant',2,'櫃檯','簽到贈點'),('zzl-4','zzs-noshow','grant',2,'櫃檯','簽到贈點');

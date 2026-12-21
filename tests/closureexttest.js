@@ -52,13 +52,31 @@ console.log('\n③ 臨時停課這一輪照舊（Dot 第二次複驗：先獨立
   try{ master=fs2.execSync('git show origin/master:index.html',{cwd:process.env.HOME+'/Projects/yugym-booking-system-app',maxBuffer:64<<20}).toString(); }catch(_){}
   const pick=(s,h)=>{ const i=s.indexOf(h); if(i<0) return null; const j=s.indexOf('\nasync function ',i+h.length); return s.slice(i, j<0?i+20000:j); };
   if(master){
-    for(const h of ['async function openCloseDayModal(','async function cdayRun(','async function _cdayRun(']){
+    for(const h of ['async function openCloseDayModal(','async function cdayRun(']){
       ok('★★★ '+h.replace('async function ','').replace('(','')+' 跟 master 一字不差', pick(src,h)===pick(master,h));
     }
+    /* _cdayRun 只多了共用防重那三行（Dot 第三次複驗），拿掉之後要跟 master 一字不差 */
+    const added=`
+        /* 2026-12-21 Dot 第三次複驗：跟店休共用防重規則 —— 一張票、一個停課日只延一次。
+           這一天已在某一場店休裡延過，臨時停課就不再延（見 closureDayExtended）。 */
+        else if(l && closureDayExtended(l.note, ds)) _done[String(l.ticket_id)]=1;`;
+    const runB=pick(src,'async function _cdayRun(');
+    ok('★★★ _cdayRun 只多了共用防重那一段，其餘跟 master 一字不差', runB.includes(added) && runB.replace(added,'')===pick(master,'async function _cdayRun('));
     const btn=s=>{ const i=s.indexOf('const _cdayBtn='); return s.slice(i, s.indexOf('const _calNavHtml=',i)); };
     ok('★★★ 行事曆〔臨時停課〕原入口跟 master 一樣', btn(src)===btn(master));
   } else ok('（讀不到 origin/master，略過逐字比對）', true);
   ok('★★★ 店休與展延頁沒有臨時停課鈕（入口之後再合）', !/openCloseDayModal/.test(fnSrc('PAGES.closure_ext=async function')));
+}
+
+console.log('\n⑤ 共用防重：一張票、一個停課日只延一次（Dot 第三次複驗）');
+{
+  const f=new Function(fnSrc('closureDayExtended','function ')+'; return closureDayExtended;')();
+  const n='店休展延：2027-01-11 → 2027-01-18（7 天）｜員工旅遊 2027-01-10–2027-01-13｜涵蓋 2027-01-10~2027-01-13';
+  ok('★★★ 店休涵蓋那天 → 臨時停課不再延', f(n,'2027-01-12') && f(n,'2027-01-10') && f(n,'2027-01-13'));
+  ok('★★★ 店休範圍外 → 照常', !f(n,'2027-01-14') && !f(n,'2027-01-09'));
+  ok('★★ 其他帳本不算', !f('票券展延：…','2027-01-12') && !f(null,'2027-01-12'));
+  ok('★★ 臨時停課自己的舊帳本（沒有涵蓋）交給原本那條判斷', !f('臨時停課展延：2026-10-23 → 2026-10-30（7 天）｜2026-10-23 全館停課','2026-10-23'));
+  ok('★★★ 後端也寫「｜涵蓋 起~迄」（兩邊認同一個格式）', /\|\|'｜涵蓋 '\|\|c\.start_date\|\|'~'\|\|c\.end_date/.test(require('fs').readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/docs/migrations/20261221_closure_extension.sql','utf8')));
 }
 
 console.log('\n④ 確認：帶預覽的 hash；沒回應只查不重送');

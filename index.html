@@ -18805,8 +18805,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.2325';
-const APP_VERSION_LABEL = 'v261221.2325';
+const APP_VERSION = '261222.0005';
+const APP_VERSION_LABEL = 'v261222.0005';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -34808,6 +34808,9 @@ async function _cdayRun(){
         /* 兩種前綴都認（1023 改名）：舊資料是「天災停課展延」 */
         if(l && typeof l.note==='string' && /^(臨時停課|天災停課)展延/.test(l.note)
            && l.note.indexOf(_mark)>=0) _done[String(l.ticket_id)]=1;
+        /* 2026-12-21 Dot 第三次複驗：跟店休共用防重規則 —— 一張票、一個停課日只延一次。
+           這一天已在某一場店休裡延過，臨時停課就不再延（見 closureDayExtended）。 */
+        else if(l && closureDayExtended(l.note, ds)) _done[String(l.ticket_id)]=1;
       });
     }catch(e){ console.error('讀展延紀錄失敗，這次不展延以免重複',e);
       showToast('讀不到展延紀錄，這次先不展延票券（避免重複延）', 7000); _done=null; }
@@ -87724,6 +87727,15 @@ PAGES.coach_attendance=async function(){
    ⚠ 權限由後端每次重查（fn_closure_can_manage），前端的 isManagerUp 只是決定要不要畫入口。
    ⚠ 這幾張表不走 dbGetAll／簽章快取，全部走 RPC；展延後要 dbCacheClear 票券與帳本。 */
 const CLX_OP_KEY='clx_pending_op';
+/* 防重規則（臨時停課與店休共用，Dot 12/21 第三次複驗）：一張票、一個停課日只延一次。
+   這支回答「這筆帳本是不是店休展延、而且涵蓋 ds 這一天」——店休展延的帳本寫「｜涵蓋 起~迄」
+   （fn_closure_confirm）。反方向（臨時停課延過、店休不再延）在後端 fn_closure_candidates 的 emerg_day。 */
+function closureDayExtended(note, ds){
+  if(typeof note!=='string' || !/^店休展延|^臨時停課展延：.*｜涵蓋 /.test(note)) return false;
+  const m=note.match(/｜涵蓋 (\d{4}-\d{2}-\d{2})~(\d{4}-\d{2}-\d{2})/);
+  const d=String(ds||'').slice(0,10);
+  return !!(m && d && m[1]<=d && d<=m[2]);
+}
 function clxDay(ds){ const d=parseYmd(String(ds||'').slice(0,10)); return d?`${d.getMonth()+1}/${d.getDate()}（${WD[d.getDay()]}）`:String(ds||''); }
 function clxRange(c){ return c.start_date===c.end_date ? clxDay(c.start_date) : `${clxDay(c.start_date)}–${clxDay(c.end_date)}`; }
 function clxErrCode(err){
@@ -87838,7 +87850,8 @@ async function clxOpenPreview(id){
       <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">關閉</button></div>`);
     return;
   }
-  const ext=(p.items||[]).filter(i=>i.bucket==='extend'), rev=(p.items||[]).filter(i=>i.bucket==='review');
+  const ext=(p.items||[]).filter(i=>i.bucket==='extend'), rev=(p.items||[]).filter(i=>i.bucket==='review'),
+        alr=(p.items||[]).filter(i=>i.bucket==='already');
   const n=p.counts||{}, total=ext.length;
   const blk=p.blocked_by, inc=!!p.cancel_incomplete;
   window._clxPrev={id, hash:p.hash, title:c.title, total};
@@ -87852,6 +87865,8 @@ async function clxOpenPreview(id){
     <div class="clx-list">${ext.map(line).join('')||'<div class="clx-note">沒有符合的票。</div>'}</div>
     ${rev.length?`<div class="clx-sec">待人工核對（這次不會自動延）</div>
       <div class="clx-list">${rev.map(i=>`<div class="clx-it"><span><b>${escH(i.member||'—')}</b>・${escH(i.plan||'')}</span><span class="clx-why">${escH(i.reason||'')}</span></div>`).join('')}</div>`:''}
+    ${alr.length?`<div class="clx-sec">這段已因臨時停課延過，這一場不再延（一天只延一次）</div>
+      <div class="clx-list">${alr.map(i=>`<div class="clx-it"><span><b>${escH(i.member||'—')}</b>・${escH(i.plan||'')}</span><span class="clx-dt">${escH(i.reason||'')}</span></div>`).join('')}</div>`:''}
     <div class="clx-note">只改到期日，不改堂數、點數、收款、退費資格或既有預約。按返回或 Esc 不會寫入。</div>
     <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">返回</button>
       <button class="btn btn-green" id="clx-go" ${blk||inc||!total?'disabled style="opacity:.5"':''} onclick="clxConfirm()">確認展延 ${total} 張</button></div>`);

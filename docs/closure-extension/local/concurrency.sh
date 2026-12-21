@@ -65,3 +65,24 @@ HASH3=$(q -c "select set_config('test.uid',(select auth_id::text from employees 
 q -c "select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr'),false); select fn_closure_confirm('$CID2','$HASH3',gen_random_uuid())" >/dev/null
 E3=$(q -c "select expire_date from member_tickets where id='zzs-last'")
 [ "$E3" = "2027-03-12" ] && echo "PASS 重新預覽再確認：用完的那批不延" || { echo "FAIL 重新確認 expire=$E3"; exit 1; }
+
+# Dot 第三次複驗：兩個主管同時新增重疊店休 → 只能成一場，另一位回「日期重疊」。
+q <<'SQL' >/dev/null
+update closure_periods set status='cancelled' where status='scheduled';
+SQL
+( q <<'SQL'
+select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr'),false);
+begin; select fn_closure_save(null,'planned','主管A的春節','2027-02-14','2027-02-17')->>'ok'; select pg_sleep(2); commit;
+SQL
+) > /tmp/cl_o1 2>&1 &
+sleep 0.7
+O2=$(q 2>&1 <<'SQL' | grep -m1 -E "ERROR|^(true|false)$"
+select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr2'),false);
+select fn_closure_save(null,'planned','主管B的春節','2027-02-16','2027-02-20')->>'ok';
+SQL
+)
+wait
+NO=$(q -c "select count(*) from closure_periods where status<>'cancelled' and daterange(start_date,end_date,'[]') && daterange('2027-02-14','2027-02-20','[]')")
+if echo "$O2" | grep -q "CLOSURE.OVERLAP" && [ "$NO" = "1" ]; then
+  echo "PASS 兩個主管同時新增重疊店休：只成一場，另一位回日期重疊"
+else echo "FAIL 重疊 o2=$O2 n=$NO"; exit 1; fi

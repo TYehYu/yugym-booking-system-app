@@ -32,6 +32,8 @@ select ok(not exists(select 1 from jsonb_array_elements(current_setting('t.pa'):
 select ok(exists(select 1 from jsonb_array_elements(current_setting('t.pa')::jsonb->'items') i
   where i->>'ticket_id'='zzs-booked' and i->>'bucket'='review'), '只預約未到場的贈點列待核對');
 select ok(current_setting('t.pa')::jsonb->'blocked_by' = 'null'::jsonb, 'A 沒有更早未處理的場次');
+select ok((current_setting('t.pa')::jsonb->'counts'->>'already')::int = 1 and exists(select 1 from jsonb_array_elements(current_setting('t.pa')::jsonb->'items') i
+  where i->>'ticket_id'='zzt-emerg-done' and i->>'bucket'='already'), '共用防重：1/11 已被臨時停課延過的票列「已延過」，不在會延名單');
 
 -- 先確認 B 會被擋（要照時間順序）
 select ok(t_err(format($$select fn_closure_confirm(%L,%L,gen_random_uuid())$$, current_setting('t.b'),
@@ -57,7 +59,7 @@ update member_tickets set status='refunded' where id='zzt-chain';
 select ok(t_err(format($$select fn_closure_confirm(%L,%L,gen_random_uuid())$$, current_setting('t.a'),
   current_setting('t.pa')::jsonb->>'hash'))='CLOSURE.STALE', '預覽後票被退費 → 停止');
 update member_tickets set status='usable' where id='zzt-chain';
-select ok((select count(*) from closure_extensions)=0 and (select count(*) from ticket_logs where action='adjust')=0, '三次停止都沒寫入');
+select ok((select count(*) from closure_extensions)=0 and (select count(*) from ticket_logs where note like '店休展延%')=0, '三次停止都沒寫入');
 
 -- 停用主管：預覽時還在職，確認前被停用
 select t_as('zz-old');
@@ -78,6 +80,9 @@ select ok(exp('zzt-end-on-start')='2027-01-17' and exp('zzt-start-on-end')='2027
 select ok(exp('zzs-b1')='2027-01-17' and exp('zzs-b2')='2027-01-18', '同人兩批點數分開延（1/10→1/17、1/11→1/18）');
 select ok(exp('zzs-booked')='2027-01-11' and exp('zzs-noshow')='2027-01-12', '只預約未到場、未到場的贈點沒延');
 select ok(exp('zzt-end-before')='2027-01-09' and exp('zzt-start-after')='2027-03-01', '邊界外沒延');
+select ok(exp('zzt-emerg-done')='2027-01-20', '共用防重：臨時停課延過的那張，店休沒有再延');
+select ok(exp('zzt-end-on-start')='2027-01-17', '共用防重：店休範圍外的舊停課紀錄（10/23）不影響');
+select ok((select note from ticket_logs where ticket_id='zzt-end-on-start' and note like '店休展延：%') like '%｜涵蓋 2027-01-10~2027-01-13', '店休展延帳本寫上涵蓋日期，臨時停課讀得到');
 select ok(exp('zzt-massage')='2027-02-01' and exp('zzt-makeup')='2027-01-12' and exp('zzs-nolog')='2027-01-11', '按摩、補課券、沒有發點帳的贈點沒延');
 select ok(exp('zzt-expired')='2027-01-11' and (select status::text from member_tickets where id='zzt-expired')='expired', '過期狀態的票沒延、狀態沒被改回可用');
 
@@ -100,9 +105,12 @@ select ok(exp('zzt-chain')='2027-01-25', 'chain 票 1/11 → 1/18 → 1/25');
 -- 只改到期日
 select ok(not exists(select 1 from member_tickets m join zz_snap s using(id) where m.sessions_remaining<>s.sessions_remaining or m.sessions_total<>s.sessions_total), '堂數、點數沒動');
 select ok((select count(*) from member_tickets where extended_from is not null or no_refund)=0, '沒寫「已展延不得退費」旗標');
-select ok((select count(*) from ticket_logs where action='adjust' and delta=0 and (note like '店休展延：%' or note like '臨時停課展延：%'))=(select count(*) from closure_extensions), '每張都有操作紀錄');
+select ok((select count(*) from ticket_logs where action='adjust' and delta=0 and note like '%｜涵蓋 %')=(select count(*) from closure_extensions), '每張都有操作紀錄');
 select ok((select count(*) from bookings where status::text<>'booked' and id='zzb-booked')=0, '既有預約沒動');
 select ok(t_err(format($$select fn_closure_save(%L,'planned','改','2027-01-10','2027-01-14')$$, current_setting('t.a')))='CLOSURE.LOCKED', '已展延的場次不能再改');
+/* Dot 第三次複驗：重疊店休要在資料庫擋（繞過函式直接寫也擋） */
+select ok(t_err($$insert into closure_periods(id,title,start_date,end_date) values ('zz-bypass','直接寫','2027-01-12','2027-01-20')$$) like '%closure_periods_no_overlap%', '繞過函式直接寫重疊店休 → 資料庫擋下');
+select ok(t_err($$insert into closure_periods(id,title,start_date,end_date,status) values ('zz-bypass2','取消的不算','2027-01-12','2027-01-20','cancelled')$$)='NO_ERROR', '已取消的場次不佔日期');
 /* 後端仍保留臨時停課（kind=emergency）的護欄，前端這一輪沒接（Dot 第二次複驗：臨時停課照舊）。 */
 /* Dot：臨時停課取消沒成功就不能展延 */
 insert into bookings values ('zzb-left','zzm1','2027-02-03','booked',false,null,null);

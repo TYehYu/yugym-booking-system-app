@@ -1,7 +1,7 @@
 /* 本機隔離測試用的最小骨架（不是 migration，正式庫不要跑）。
    只放店休與展延用得到的欄位；auth.uid() 讀 test.uid，hr08.caller_blocked() 讀 test.blocked。 */
 do $$ begin perform 1; if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; create role service_role; create role anon; end if; end $$;
-create schema auth; create schema hr08;
+create schema auth; create schema hr08; create extension if not exists btree_gist;
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid',true),'')::uuid $$;
 create function hr08.caller_blocked() returns boolean language sql stable as $$ select coalesce(nullif(current_setting('test.blocked',true),'')::boolean,false) $$;
 create type staff_role as enum ('admin','coach','front_desk');

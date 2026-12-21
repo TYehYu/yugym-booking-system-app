@@ -33,7 +33,10 @@ create table if not exists public.closure_periods (
   extended_at timestamptz,
   extended_by text,
   ext_op_id uuid,
-  check (end_date >= start_date)
+  check (end_date >= start_date),
+  /* Dot 第三次複驗：兩個主管同時新增重疊店休，要在資料庫擋（不是只靠函式先查再寫）。 */
+  constraint closure_periods_no_overlap exclude using gist
+    (daterange(start_date, end_date, '[]') with &&) where (status <> 'cancelled')
 );
 
 create table if not exists public.closure_extensions (
@@ -104,6 +107,10 @@ $$;
      這一批確實有發點帳（ticket_logs 有這張票的 grant，delta>0）、未回收、仍有剩餘；每批分開。
      購買的點數不延（skip）。
    ・只收 status='usable' 的票。已是過期狀態的票不自動救回 → 待人工核對（不改狀態）。
+   ・防重規則（跟臨時停課共用，Dot 第三次複驗）：一張票、一個停課日只延一次。
+     這段店休裡任何一天已經被臨時停課延過（ticket_logs「臨時停課展延／天災停課展延 …｜YYYY-MM-DD 全館停課」），
+     這一場就不再延 → bucket 'already'。反方向（店休延過、又按臨時停課）由前端 closureDayExtended 認
+     本函式寫的「｜涵蓋 起~迄」。
    有效期：expire_date >= 店休起日，且（start_date／purchase_date 沒填，或不晚於店休迄日）。 */
 create or replace function public.fn_closure_candidates(p_start date, p_end date)
 returns table(ticket_id text, member_id text, kind text, bucket text, reason text,
@@ -113,7 +120,11 @@ language sql stable security definer set search_path to 'public','pg_temp' as $$
     select mt.*, tt.category::text as cat, b.status::text as bk_status,
            b.reward_issued as bk_reward, b.no_show as bk_no_show, (b.id is not null) as bk_found,
            (b.checked_in_at is not null) as bk_ci,
-           exists(select 1 from ticket_logs l where l.ticket_id = mt.id and l.action = 'grant' and l.delta > 0) as has_grant_log
+           exists(select 1 from ticket_logs l where l.ticket_id = mt.id and l.action = 'grant' and l.delta > 0) as has_grant_log,
+           (select min((regexp_match(l.note, '｜(\d{4}-\d{2}-\d{2}) 全館停課'))[1]::date)
+              from ticket_logs l
+             where l.ticket_id = mt.id and l.note ~ '^(臨時停課|天災停課)展延'
+               and (regexp_match(l.note, '｜(\d{4}-\d{2}-\d{2}) 全館停課'))[1]::date between p_start and p_end) as emerg_day
       from member_tickets mt
       left join ticket_types tt on tt.id = mt.ticket_type_id
       left join bookings b on b.id = mt.source_booking_id
@@ -126,6 +137,7 @@ language sql stable security definer set search_path to 'public','pg_temp' as $$
   ), cls as (
     select base.*,
       case
+        when emerg_day is not null then 'already:'||to_char(emerg_day,'FMMM/FMDD')||' 臨時停課已延過'
         when source = 'checkin_grant' then
           case
             when source_type is distinct from 'checkin' then 'review:贈點來源不明'
@@ -159,7 +171,7 @@ returns text language sql stable security definer set search_path to 'public','p
   select md5(coalesce(c.start_date::text,'')||'|'||coalesce(c.end_date::text,'')||'|'||c.status||'|'||
          coalesce((select string_agg(x.ticket_id||':'||x.bucket||':'||x.from_date||':'||x.kind, ',' order by x.ticket_id)
                      from fn_closure_candidates(c.start_date, c.end_date) x
-                    where x.bucket in ('extend','review')),''))
+                    where x.bucket in ('extend','review','already')),''))
     from closure_periods c where c.id = p_id;
 $$;
 revoke all on function public.fn_closure_hash(text) from public, anon, authenticated;
@@ -189,6 +201,9 @@ begin
   if p_start is null or p_end is null or p_end < p_start then raise exception 'CLOSURE.BAD_DATES'; end if;
   if coalesce(trim(p_title),'') = '' then raise exception 'CLOSURE.NO_TITLE'; end if;
   if coalesce(p_kind,'planned') not in ('planned','emergency') then raise exception 'CLOSURE.BAD_KIND'; end if;
+  /* 同時存檔排隊：第二個人等第一個人做完，再看得到對方那一場，回 OVERLAP 而不是撞約束。
+     約束（closure_periods_no_overlap）是最後一道：繞過這支直接寫也擋得住。 */
+  perform pg_advisory_xact_lock(hashtext('closure_periods'));
   if p_id is not null then
     select * into v_old from closure_periods where id = p_id for update;
     if not found then raise exception 'CLOSURE.NOT_FOUND'; end if;
@@ -214,6 +229,8 @@ begin
            note=p_note, updated_at=now() where id = p_id;
   end if;
   return jsonb_build_object('ok',true,'id',v_id,'reused',false);
+exception when exclusion_violation then
+  raise exception 'CLOSURE.OVERLAP:%', '另一場店休';
 end $$;
 
 create or replace function public.fn_closure_cancel(p_id text)
@@ -251,13 +268,14 @@ begin
            'category',x.category,'remaining',x.sessions_remaining) order by x.bucket, m.name, x.from_date),'[]'::jsonb)
     into v_items
     from fn_closure_candidates(c.start_date, c.end_date) x left join members m on m.id = x.member_id
-   where x.bucket in ('extend','review');
+   where x.bucket in ('extend','review','already');
   return jsonb_build_object('closure',to_jsonb(c),'done',false,
     'hash',fn_closure_hash(c.id),
     'counts',(select jsonb_build_object(
         'course',count(*) filter (where bucket='extend' and kind='course'),
         'self_batch',count(*) filter (where bucket='extend' and kind='self_batch'),
         'review',count(*) filter (where bucket='review'),
+        'already',count(*) filter (where bucket='already'),
         'skip',count(*) filter (where bucket='skip'))
        from fn_closure_candidates(c.start_date, c.end_date)),
     'cancel_incomplete', (c.kind = 'emergency' and exists(select 1 from bookings b
@@ -302,7 +320,7 @@ begin
      先把候選票全部鎖住（別人的扣點要等我們做完，或我們等它做完），鎖到之後才算 hash；
      READ COMMITTED 下這一句看得到鎖之前別人已提交的變動，所以用掉的點會讓 hash 對不上 → STALE。 */
   perform 1 from member_tickets mt
-   where mt.id in (select x.ticket_id from fn_closure_candidates(c.start_date, c.end_date) x where x.bucket in ('extend','review'))
+   where mt.id in (select x.ticket_id from fn_closure_candidates(c.start_date, c.end_date) x where x.bucket in ('extend','review','already'))
    order by mt.id for update;
   if p_hash is distinct from fn_closure_hash(c.id) then raise exception 'CLOSURE.STALE'; end if;
   select count(*) into v_review from fn_closure_candidates(c.start_date, c.end_date) where bucket='review';
@@ -323,7 +341,8 @@ begin
     values ('LG-CL-'||substr(md5(c.id||'|'||r.ticket_id),1,20), r.ticket_id, 'adjust', 0, null, v_name,
             (case when c.kind='emergency' then '臨時停課展延：' else '店休展延：' end)
             ||r.from_date||' → '||r.to_date||'（7 天）｜'||c.title||' '||c.start_date
-            ||case when c.end_date<>c.start_date then '–'||c.end_date else '' end);
+            ||case when c.end_date<>c.start_date then '–'||c.end_date else '' end
+            ||'｜涵蓋 '||c.start_date||'~'||c.end_date);
     if r.kind='course' then v_n_course := v_n_course+1; else v_n_self := v_n_self+1; end if;
   end loop;
   update closure_periods set status='extended', extended_at=now(), extended_by=v_emp, ext_op_id=p_op_id,
