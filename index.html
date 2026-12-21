@@ -18395,6 +18395,25 @@ html body .ycl-design[data-d03-calendar] .cal-ev.yslot .yslot-c-main>strong{flex
 }
 #modal-bg .yda-invoice-check strong{display:inline-block;white-space:nowrap;font-weight:850;text-decoration:underline;text-underline-offset:3px;}
 
+
+/* Desktop attendance visual only: a non-interactive dot in the existing header row. */
+html body .ycl-design[data-d03-calendar] .yslot-front .yslot-present-dot{
+ --yslot-dot:14px; display:inline-grid; place-items:center; flex:0 0 var(--yslot-dot);
+ inline-size:var(--yslot-dot); block-size:var(--yslot-dot); aspect-ratio:1; box-sizing:border-box;
+ padding:0; border:0; border-radius:50%; background:#28523b; color:#fff;
+ font:800 10px/1 system-ui,sans-serif; pointer-events:none;
+}
+html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-present-dot{
+ --yslot-dot:10px;font-size:8px;
+}
+@container (max-width:36px) or (max-height:57px){
+ html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-present-dot{
+  --yslot-dot:8px;font-size:7px;
+ }
+ html body .ycl-design[data-d03-calendar] .yslot-c-head:has(>.yslot-present-dot)>time{
+  font-size:8px;letter-spacing:-.22px;line-height:1;
+ }
+}
 </style>
 </head>
 <body>
@@ -18706,8 +18725,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1357';
-const APP_VERSION_LABEL = 'v261221.1357';
+const APP_VERSION = '261221.1403';
+const APP_VERSION_LABEL = 'v261221.1403';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -34314,7 +34333,7 @@ async function renderCalendar(opts){
         : (_allLeave || bkIsCoachLeave(b)) ? 'leave'
         : bkIsGroup(b) ? (checkedEverySeat?'present':'')
         : (_isCheckedIn||_isMakeup) ? 'present' : '';
-      evHtml+=`<div class="cal-ev ${cls} ${editable?'':'readonly'} ${wCls} ${tipUp?'tip-up':''} ${hideMember?'bk-masked':''}${_viewOnly?' cal-ev-view':''} cal-ev-day cal-ev-std ${_densityCls} ${_courseCls} ${_checkedCls} ${_pendCls} ${_pastCls}${_alertCls}" data-bid="${b.id}" data-time="${b.start_time}" data-tip="${_tipStr}" data-yc-state="${_previewAtt}"
+      evHtml+=`<div class="cal-ev ${cls} ${editable?'':'readonly'} ${wCls} ${tipUp?'tip-up':''} ${hideMember?'bk-masked':''}${_viewOnly?' cal-ev-view':''} cal-ev-day cal-ev-std ${_densityCls} ${_courseCls} ${_checkedCls} ${_pendCls} ${_pastCls}${_alertCls}" data-bid="${b.id}" data-time="${b.start_time}" data-tip="${_tipStr}" data-yc-state="${_previewAtt}"${_previewAtt==='present'&&_isCheckedIn?' data-yc-checked="1"':''}
         style="${_coachBarVar}${position}"
         ${/* 2026-08-01 使用者指示：「教練的行事曆，非本人的課卡一樣正常顯示課卡內容，
              但是要移除互動的功能，手機跟桌機都是」——內容照舊畫，只是不掛任何點擊。
@@ -37886,6 +37905,14 @@ window.mountCompactCalendarToolbar=function(){
   const unmodifiedDark=card.classList.contains('cal-ev-dark');
   const status=card.dataset.ycState;
   const exceptional=status==='noshow'?'未到':status==='leave'?'請假':'';
+  const showCheckedDot=status==='present'&&card.dataset.ycChecked==='1'&&!isMobileLayout();
+  const makeCheckedDot=()=>{
+   const el=document.createElement('span');
+   el.className='yslot-present-dot';
+   el.title='已簽到';el.setAttribute('role','img');el.setAttribute('aria-label','已簽到');
+   const tick=document.createElement('span');tick.textContent='✓';tick.setAttribute('aria-hidden','true');
+   el.append(tick);return el;
+  };
   const makeAttendance=()=>{
    const el=document.createElement('span');el.className='yslot-attendance is-'+status;
    el.title=exceptional;el.setAttribute('aria-label',exceptional);
@@ -37913,8 +37940,14 @@ window.mountCompactCalendarToolbar=function(){
     [otherStamp,'yslot-out','停課'],
     [mid,'yslot-note','開始時間']
   ].filter(q=>q[0]);
-  const node=document.createElement('div');node.className='yslot-front'+(badges.length?' has-status':'');
-  if(badges.length||exceptional){const top=document.createElement('div');top.className='yslot-top';for(const [t,cls,tip] of badges){const span=document.createElement('span');span.textContent=t;span.title=tip;if(cls)span.className=cls;top.append(span);}if(exceptional)top.append(makeAttendance());node.append(top);}
+  const node=document.createElement('div');node.className='yslot-front'+((badges.length||showCheckedDot)?' has-status':'');
+  if(badges.length||exceptional||showCheckedDot){
+    const top=document.createElement('div');top.className='yslot-top';
+    if(showCheckedDot)top.append(makeCheckedDot());
+    const chips=showCheckedDot?[...badges.filter(q=>q[1]==='yslot-note'),...badges.filter(q=>q[1]!=='yslot-note')]:badges;
+    for(const [t,cls,tip] of chips){const span=document.createElement('span');span.textContent=t;span.title=tip;if(cls)span.className=cls;top.append(span);}
+    if(exceptional)top.append(makeAttendance());node.append(top);
+  }
   const finance=!isHold?(isRenew?'續約':isPay?'分期':''):'';
   const makeFinance=(lower=false)=>{
    const el=document.createElement('span');
@@ -37944,6 +37977,7 @@ window.mountCompactCalendarToolbar=function(){
   const compact=document.createElement('div');compact.className='yslot-compact';
   const row=(cls)=>{const el=document.createElement('div');el.className=cls;compact.append(el);return el;};
   const header=row('yslot-c-head');
+  if(showCheckedDot)header.append(makeCheckedDot());
   if(mid){const tm=document.createElement('time');tm.textContent=mid;header.append(tm);}
   if(exceptional)header.append(makeAttendance());
   else if(otherStamp){const mark=document.createElement('span');mark.className='yslot-c-sign';mark.textContent=otherStamp;mark.title='停課';header.append(mark);}
