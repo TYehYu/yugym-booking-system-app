@@ -1,0 +1,333 @@
+/* ══ 店休與展延（2026-12-21 使用者需求）═══════════════════════════════════
+   「休館批次展延」：主管／管理員在桌機（班表 → 店休與展延）和手機（右上選單）
+   設定店休，另外預覽、確認後才把票券到期日延 7 天。臨時停課併進來、用同一套展延規則。
+
+   ⚠ 兩個動作分開：
+     ・fn_closure_save   只存店休日期（不取消預約、不退券、不展延）
+     ・fn_closure_preview 只讀，列出會延哪些票、哪些待人工核對
+     ・fn_closure_confirm 真正展延；名單或權限跟預覽時不一樣就整筆不寫（STALE）
+   ⚠ 每一場店休對同一張票只延一次 7 天：closure_extensions (closure_id, ticket_id) 唯一。
+   ⚠ 兩人同時送、重按、換裝置：確認時先鎖該場店休那一列，已展延過就回「已完成」；
+     同一個 op_id 重送回原結果（closure_ops），不會再延一次。
+   ⚠ 斷線沒收到回應：前端只呼叫 fn_closure_op_result 查原操作，不自動重送。
+   ⚠ 只改 member_tickets.expire_date（過期狀態的票延完若仍有效才改回 usable），
+     不改堂數、點數、收款、退費資格（extended_from 是「已展延不得退費」旗標，刻意不寫）、
+     既有預約或個別展延規則。每張寫一筆 ticket_logs（adjust, delta 0）。
+   ⚠ 權限：預覽與確認都重查。要在職（status 不是 inactive）、未被 HR08 擋，
+     且是管理員或主管（role='coach' 且 is_manager）。已停用主管開著舊頁也確認不了。
+   ⚠ 日期一律用台灣日期；起訖日都算。
+*/
+
+-- ① 建表
+create table if not exists public.closure_periods (
+  id text primary key,
+  kind text not null default 'planned' check (kind in ('planned','emergency')),
+  title text not null,
+  start_date date not null,
+  end_date date not null,
+  status text not null default 'scheduled' check (status in ('scheduled','extended','cancelled')),
+  note text,
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  extended_at timestamptz,
+  extended_by text,
+  ext_op_id uuid,
+  check (end_date >= start_date)
+);
+
+create table if not exists public.closure_extensions (
+  id bigint generated always as identity primary key,
+  closure_id text not null references public.closure_periods(id),
+  ticket_id text not null,
+  kind text not null check (kind in ('course','self_batch')),
+  from_date date not null,
+  to_date date not null,
+  op_id uuid not null,
+  actor text,
+  created_at timestamptz not null default now(),
+  unique (closure_id, ticket_id)
+);
+create index if not exists closure_extensions_ticket_idx on public.closure_extensions(ticket_id);
+
+create table if not exists public.closure_ops (
+  op_id uuid primary key,
+  closure_id text not null references public.closure_periods(id),
+  actor text,
+  result jsonb not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists closure_ops_closure_idx on public.closure_ops(closure_id);
+
+-- ② RLS
+alter table public.closure_periods enable row level security;
+alter table public.closure_extensions enable row level security;
+alter table public.closure_ops enable row level security;
+
+-- ③ GRANT（2026/10/30 之後新表一定要寫）
+grant select, insert, update, delete on public.closure_periods to authenticated;
+grant select, insert, update, delete on public.closure_periods to service_role;
+grant select, insert, update, delete on public.closure_extensions to authenticated;
+grant select, insert, update, delete on public.closure_extensions to service_role;
+grant select, insert, update, delete on public.closure_ops to authenticated;
+grant select, insert, update, delete on public.closure_ops to service_role;
+
+-- 權限判斷（預覽、確認、存檔都用這一支）
+create or replace function public.fn_closure_can_manage()
+returns boolean language sql stable security definer
+set search_path to 'public','pg_temp' as $$
+  select (not hr08.caller_blocked()) and exists(
+    select 1 from employees e
+     where e.auth_id = auth.uid()
+       and e.status is distinct from 'inactive'
+       and (e.role = 'admin' or (e.role = 'coach' and coalesce(e.is_manager,false))));
+$$;
+
+-- ④ Policy：只讀給主管以上；寫入一律走下面的 security definer 函式（沒有寫入 policy）
+drop policy if exists closure_periods_read on public.closure_periods;
+create policy closure_periods_read on public.closure_periods for select using (fn_closure_can_manage());
+drop policy if exists closure_extensions_read on public.closure_extensions;
+create policy closure_extensions_read on public.closure_extensions for select using (fn_closure_can_manage());
+drop policy if exists closure_ops_read on public.closure_ops;
+create policy closure_ops_read on public.closure_ops for select using (fn_closure_can_manage());
+
+create or replace function public.fn_closure_tw_today()
+returns date language sql stable set search_path to 'public','pg_temp' as $$
+  select (now() at time zone 'Asia/Taipei')::date;
+$$;
+
+/* 候選名單（內部用）。bucket：extend＝會延、review＝待人工核對、skip＝規則上不延（只計數）。
+   課程券：不是簽到贈點、票種不是自主訓練，店休期間任一天有效且有剩餘堂數。
+   自主訓練：只延簽到贈點批次，且該堂確實到場、確實發放、未回收、仍有剩餘；每批分開。
+   有效期：expire_date >= 店休起日，且（start_date／purchase_date 沒填，或不晚於店休迄日）。 */
+create or replace function public.fn_closure_candidates(p_start date, p_end date)
+returns table(ticket_id text, member_id text, kind text, bucket text, reason text,
+              from_date date, to_date date, category text, plan_name text, sessions_remaining int)
+language sql stable security definer set search_path to 'public','pg_temp' as $$
+  with base as (
+    select mt.*, tt.category::text as cat, b.status::text as bk_status,
+           b.reward_issued as bk_reward, b.no_show as bk_no_show, (b.id is not null) as bk_found
+      from member_tickets mt
+      left join ticket_types tt on tt.id = mt.ticket_type_id
+      left join bookings b on b.id = mt.source_booking_id
+     where mt.expire_date is not null
+       and mt.expire_date >= p_start
+       and coalesce(mt.start_date, mt.purchase_date, p_start) <= p_end
+       and coalesce(mt.sessions_remaining,0) > 0
+       and mt.status::text in ('usable','expired')
+  ), cls as (
+    select base.*,
+      case
+        when source = 'checkin_grant' then
+          case
+            when source_type = 'checkin_revoked' then 'skip:贈點已回收'
+            when source_type is distinct from 'checkin' then 'review:贈點來源不明'
+            when not bk_found then 'review:找不到發點的那堂課'
+            when bk_status not in ('checked_in','completed') or coalesce(bk_no_show,false) then 'review:發點的那堂課不是到場狀態'
+            when not coalesce(bk_reward,false) then 'review:發點紀錄未確認'
+            else 'extend:self_batch'
+          end
+        when cat is null then 'review:票種不明'
+        when cat = '自主訓練' then 'skip:購買的自主訓練點數（只延贈點批次）'
+        else 'extend:course'
+      end as cls
+      from base
+  )
+  select id, member_id,
+         case when cls = 'extend:self_batch' or source = 'checkin_grant' then 'self_batch' else 'course' end,
+         split_part(cls, ':', 1),
+         case when cls like 'extend:%' then null else split_part(cls, ':', 2) end,
+         expire_date, expire_date + 7, cat, plan_name, sessions_remaining
+    from cls;
+$$;
+revoke all on function public.fn_closure_candidates(date,date) from public, anon, authenticated;
+
+create or replace function public.fn_closure_hash(p_id text)
+returns text language sql stable security definer set search_path to 'public','pg_temp' as $$
+  select md5(coalesce(c.start_date::text,'')||'|'||coalesce(c.end_date::text,'')||'|'||c.status||'|'||
+         coalesce((select string_agg(x.ticket_id||':'||x.bucket||':'||x.from_date||':'||x.kind, ',' order by x.ticket_id)
+                     from fn_closure_candidates(c.start_date, c.end_date) x
+                    where x.bucket in ('extend','review')),''))
+    from closure_periods c where c.id = p_id;
+$$;
+revoke all on function public.fn_closure_hash(text) from public, anon, authenticated;
+
+-- 列表（含每場已展延張數）
+create or replace function public.fn_closure_list()
+returns jsonb language plpgsql stable security definer set search_path to 'public','pg_temp' as $$
+begin
+  if not fn_closure_can_manage() then raise exception 'CLOSURE.FORBIDDEN'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object(
+      'id',c.id,'kind',c.kind,'title',c.title,'start_date',c.start_date,'end_date',c.end_date,
+      'status',c.status,'note',c.note,'updated_at',c.updated_at,'extended_at',c.extended_at,
+      'extended_count',(select count(*) from closure_extensions e where e.closure_id=c.id))
+      order by c.start_date, c.created_at)
+    from closure_periods c where c.status <> 'cancelled'), '[]'::jsonb);
+end $$;
+
+/* 存店休（新增或修改）。只存日期，不碰預約與票券。
+   已展延的場次不能改（改了就對不上當初延的名單）。日期不能和其他場重疊。
+   臨時停課（kind=emergency）那天若已在某一場店休裡，直接回那一場，不另開一場（避免同一天延兩次）。 */
+create or replace function public.fn_closure_save(p_id text, p_kind text, p_title text,
+  p_start date, p_end date, p_note text default null)
+returns jsonb language plpgsql security definer set search_path to 'public','pg_temp' as $$
+declare v_emp text := current_employee_id(); v_id text; v_old closure_periods; v_hit closure_periods;
+begin
+  if not fn_closure_can_manage() then raise exception 'CLOSURE.FORBIDDEN'; end if;
+  if p_start is null or p_end is null or p_end < p_start then raise exception 'CLOSURE.BAD_DATES'; end if;
+  if coalesce(trim(p_title),'') = '' then raise exception 'CLOSURE.NO_TITLE'; end if;
+  if coalesce(p_kind,'planned') not in ('planned','emergency') then raise exception 'CLOSURE.BAD_KIND'; end if;
+  if p_id is not null then
+    select * into v_old from closure_periods where id = p_id for update;
+    if not found then raise exception 'CLOSURE.NOT_FOUND'; end if;
+    if v_old.status <> 'scheduled' then raise exception 'CLOSURE.LOCKED'; end if;
+  end if;
+  select * into v_hit from closure_periods c
+   where c.status <> 'cancelled' and c.id is distinct from p_id
+     and daterange(c.start_date, c.end_date, '[]') && daterange(p_start, p_end, '[]')
+   order by c.start_date limit 1;
+  if found then
+    if p_id is null and p_kind = 'emergency' and v_hit.start_date <= p_start and v_hit.end_date >= p_end then
+      return jsonb_build_object('ok',true,'id',v_hit.id,'reused',true,'title',v_hit.title);
+    end if;
+    raise exception 'CLOSURE.OVERLAP:%', v_hit.title;
+  end if;
+  if p_id is null then
+    v_id := 'CL-'||to_char(now() at time zone 'Asia/Taipei','YYMMDDHH24MISS')||'-'||substr(md5(random()::text),1,6);
+    insert into closure_periods(id,kind,title,start_date,end_date,note,created_by)
+    values (v_id, coalesce(p_kind,'planned'), trim(p_title), p_start, p_end, p_note, v_emp);
+  else
+    v_id := p_id;
+    update closure_periods set title=trim(p_title), start_date=p_start, end_date=p_end,
+           note=p_note, updated_at=now() where id = p_id;
+  end if;
+  return jsonb_build_object('ok',true,'id',v_id,'reused',false);
+end $$;
+
+create or replace function public.fn_closure_cancel(p_id text)
+returns jsonb language plpgsql security definer set search_path to 'public','pg_temp' as $$
+declare v closure_periods;
+begin
+  if not fn_closure_can_manage() then raise exception 'CLOSURE.FORBIDDEN'; end if;
+  select * into v from closure_periods where id = p_id for update;
+  if not found then raise exception 'CLOSURE.NOT_FOUND'; end if;
+  if v.status <> 'scheduled' then raise exception 'CLOSURE.LOCKED'; end if;
+  update closure_periods set status='cancelled', updated_at=now() where id = p_id;
+  return jsonb_build_object('ok',true);
+end $$;
+
+-- 預覽（只讀）
+create or replace function public.fn_closure_preview(p_id text)
+returns jsonb language plpgsql stable security definer set search_path to 'public','pg_temp' as $$
+declare c closure_periods; v_earlier closure_periods; v_items jsonb;
+begin
+  if not fn_closure_can_manage() then raise exception 'CLOSURE.FORBIDDEN'; end if;
+  select * into c from closure_periods where id = p_id;
+  if not found or c.status = 'cancelled' then raise exception 'CLOSURE.NOT_FOUND'; end if;
+  if c.status = 'extended' then
+    return jsonb_build_object('closure',to_jsonb(c),'done',true,
+      'items',coalesce((select jsonb_agg(jsonb_build_object('ticket_id',e.ticket_id,'kind',e.kind,
+          'from',e.from_date,'to',e.to_date,'member',m.name,'plan',mt.plan_name) order by m.name, e.from_date)
+        from closure_extensions e left join member_tickets mt on mt.id=e.ticket_id
+        left join members m on m.id=mt.member_id where e.closure_id=c.id),'[]'::jsonb));
+  end if;
+  select * into v_earlier from closure_periods e
+   where e.status='scheduled' and e.id<>c.id and e.start_date < c.start_date
+   order by e.start_date limit 1;
+  select coalesce(jsonb_agg(jsonb_build_object('ticket_id',x.ticket_id,'kind',x.kind,'bucket',x.bucket,
+           'reason',x.reason,'from',x.from_date,'to',x.to_date,'member',m.name,'plan',x.plan_name,
+           'category',x.category,'remaining',x.sessions_remaining) order by x.bucket, m.name, x.from_date),'[]'::jsonb)
+    into v_items
+    from fn_closure_candidates(c.start_date, c.end_date) x left join members m on m.id = x.member_id
+   where x.bucket in ('extend','review');
+  return jsonb_build_object('closure',to_jsonb(c),'done',false,
+    'hash',fn_closure_hash(c.id),
+    'counts',(select jsonb_build_object(
+        'course',count(*) filter (where bucket='extend' and kind='course'),
+        'self_batch',count(*) filter (where bucket='extend' and kind='self_batch'),
+        'review',count(*) filter (where bucket='review'),
+        'skip',count(*) filter (where bucket='skip'))
+       from fn_closure_candidates(c.start_date, c.end_date)),
+    'blocked_by', case when v_earlier.id is null then null
+       else jsonb_build_object('id',v_earlier.id,'title',v_earlier.title,
+            'start_date',v_earlier.start_date,'end_date',v_earlier.end_date) end,
+    'items',v_items);
+end $$;
+
+-- 確認展延
+create or replace function public.fn_closure_confirm(p_id text, p_hash text, p_op_id uuid)
+returns jsonb language plpgsql security definer set search_path to 'public','pg_temp' as $$
+declare c closure_periods; v_prev jsonb; v_emp text; v_name text; v_n_course int := 0; v_n_self int := 0;
+        v_review int; r record; v_today date := fn_closure_tw_today(); v_res jsonb; v_upd int;
+begin
+  if not fn_closure_can_manage() then raise exception 'CLOSURE.FORBIDDEN'; end if;
+  if p_op_id is null then raise exception 'CLOSURE.NO_OP'; end if;
+  select * into c from closure_periods where id = p_id for update;   -- 同一場同時只有一個人在確認
+  if not found then raise exception 'CLOSURE.NOT_FOUND'; end if;
+  select result into v_prev from closure_ops where op_id = p_op_id;
+  if found then return v_prev || jsonb_build_object('replay',true); end if;
+  v_emp := current_employee_id();
+  select coalesce(name,id) into v_name from employees where id = v_emp;
+  if c.status = 'extended' then
+    v_res := jsonb_build_object('ok',true,'already',true,'closure_id',c.id,'extended_at',c.extended_at,
+             'course',(select count(*) from closure_extensions where closure_id=c.id and kind='course'),
+             'self_batch',(select count(*) from closure_extensions where closure_id=c.id and kind='self_batch'));
+    insert into closure_ops(op_id,closure_id,actor,result) values (p_op_id,c.id,v_emp,v_res);
+    return v_res;
+  end if;
+  if c.status = 'cancelled' then raise exception 'CLOSURE.NOT_FOUND'; end if;
+  if exists(select 1 from closure_periods e where e.status='scheduled' and e.id<>c.id and e.start_date < c.start_date) then
+    raise exception 'CLOSURE.EARLIER_PENDING';
+  end if;
+  if p_hash is distinct from fn_closure_hash(c.id) then raise exception 'CLOSURE.STALE'; end if;
+  select count(*) into v_review from fn_closure_candidates(c.start_date, c.end_date) where bucket='review';
+  for r in select * from fn_closure_candidates(c.start_date, c.end_date) where bucket='extend' order by ticket_id loop
+    insert into closure_extensions(closure_id,ticket_id,kind,from_date,to_date,op_id,actor)
+    values (c.id, r.ticket_id, r.kind, r.from_date, r.to_date, p_op_id, v_emp)
+    on conflict (closure_id, ticket_id) do nothing;
+    if not found then continue; end if;
+    update member_tickets
+       set expire_date = r.to_date,
+           status = case when status::text='expired' and r.to_date >= v_today then 'usable'::ticket_status else status end
+     where id = r.ticket_id and expire_date = r.from_date;
+    get diagnostics v_upd = row_count;
+    if v_upd <> 1 then raise exception 'CLOSURE.STALE'; end if;
+    insert into ticket_logs(id,ticket_id,action,delta,booking_id,operator,note)
+    values ('LG-CL-'||substr(md5(c.id||'|'||r.ticket_id),1,20), r.ticket_id, 'adjust', 0, null, v_name,
+            (case when c.kind='emergency' then '臨時停課展延：' else '店休展延：' end)
+            ||r.from_date||' → '||r.to_date||'（7 天）｜'||c.title||' '||c.start_date
+            ||case when c.end_date<>c.start_date then '–'||c.end_date else '' end);
+    if r.kind='course' then v_n_course := v_n_course+1; else v_n_self := v_n_self+1; end if;
+  end loop;
+  update closure_periods set status='extended', extended_at=now(), extended_by=v_emp, ext_op_id=p_op_id,
+         updated_at=now() where id = c.id;
+  v_res := jsonb_build_object('ok',true,'already',false,'closure_id',c.id,'course',v_n_course,
+           'self_batch',v_n_self,'review',v_review,'extended_at',now());
+  insert into closure_ops(op_id,closure_id,actor,result) values (p_op_id,c.id,v_emp,v_res);
+  return v_res;
+end $$;
+
+-- 斷線後只查原操作結果，不重送
+create or replace function public.fn_closure_op_result(p_op_id uuid)
+returns jsonb language plpgsql stable security definer set search_path to 'public','pg_temp' as $$
+declare v jsonb;
+begin
+  if not fn_closure_can_manage() then raise exception 'CLOSURE.FORBIDDEN'; end if;
+  select result into v from closure_ops where op_id = p_op_id;
+  if found then return jsonb_build_object('found',true,'result',v); end if;
+  return jsonb_build_object('found',false);
+end $$;
+
+revoke all on function public.fn_closure_list() from public, anon;
+revoke all on function public.fn_closure_save(text,text,text,date,date,text) from public, anon;
+revoke all on function public.fn_closure_cancel(text) from public, anon;
+revoke all on function public.fn_closure_preview(text) from public, anon;
+revoke all on function public.fn_closure_confirm(text,text,uuid) from public, anon;
+revoke all on function public.fn_closure_op_result(uuid) from public, anon;
+grant execute on function public.fn_closure_list() to authenticated;
+grant execute on function public.fn_closure_save(text,text,text,date,date,text) to authenticated;
+grant execute on function public.fn_closure_cancel(text) to authenticated;
+grant execute on function public.fn_closure_preview(text) to authenticated;
+grant execute on function public.fn_closure_confirm(text,text,uuid) to authenticated;
+grant execute on function public.fn_closure_op_result(uuid) to authenticated;
+grant execute on function public.fn_closure_can_manage() to authenticated;
