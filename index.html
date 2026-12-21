@@ -10060,6 +10060,21 @@ body.memh2-shell .bottom-nav .bn-lb{color:inherit;}
 .ds-card-tap:hover{border-color:var(--green);box-shadow:0 3px 12px rgba(31,111,84,.14);}
 .ds-card-tap:active{transform:scale(.98);}
 /* 名單彈窗：一列一筆（姓名／方案／金額），金額靠右對齊 */
+.modal.yrn-modal{width:min(620px,calc(100vw - 48px));max-width:none;max-height:calc(100dvh - 56px);overflow:hidden;padding:0;box-sizing:border-box}
+.yrn-dialog{display:flex;flex-direction:column;max-height:calc(100dvh - 56px);color:var(--r3-text,var(--text))}
+.yrn-head,.yrn-foot{padding:16px 22px;flex:none}
+.yrn-head h2{margin:0 0 4px;font-size:26px;line-height:1.2}
+.yrn-head>div{font-size:15px;color:var(--r3-muted,var(--t2))}
+.yrn-list{list-style:none;margin:0;padding:2px 22px;min-height:0;overflow:auto;overscroll-behavior:contain}
+.yrn-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:13px 0;border-top:1px solid var(--r3-line,var(--bd))}
+.yrn-name,.yrn-amount{font-size:18px;line-height:1.35;overflow-wrap:anywhere}
+.yrn-plan{font-size:15px;line-height:1.45;overflow-wrap:anywhere}
+.yrn-meta{text-align:right}
+.yrn-amount{white-space:nowrap;font-variant-numeric:tabular-nums}
+.yrn-meta small{display:block;font-size:14px;color:var(--r3-muted,var(--t2))}
+.yrn-foot{display:flex;justify-content:flex-end;border-top:1px solid var(--r3-line,var(--bd))}
+.yrn-foot .btn{font-size:17px;min-height:42px;min-width:100px}
+.yrn-dialog :focus-visible{outline:2px solid var(--r3-forest,var(--green));outline-offset:-2px}
 .nl-list{display:flex;flex-direction:column;gap:8px;max-height:56vh;overflow-y:auto;margin:2px 0 4px;}
 /* 一列一位＝白底框（2026-08-23）：原本是米底方塊，而彈窗底本來就是米底，
    在「表現與薪資」那張卡上幾乎看不出分列；薪資單那邊又是白卡，米底方塊也不對。
@@ -18691,8 +18706,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.0912';
-const APP_VERSION_LABEL = 'v261221.0912';
+const APP_VERSION = '261221.0941';
+const APP_VERSION_LABEL = 'v261221.0941';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -56285,11 +56300,46 @@ function openTodayRevList(homeTrigger){
 }
 /* 續約名單彈窗（2026-07-31 使用者指示）：姓名／方案／費用；金額取實收，沒有收款紀錄
    就用票券上的金額，兩者都沒有顯示「—」，不要憑空生一個數字。 */
-function openRenewList(){
+function openRenewList(trigger,month){
   const rows=window._renewRows||[];
   if(!rows.length){ showToast('本月沒有續約'); return; }
   const total=rows.reduce((s,r)=>s+(Number(r.amount)||0),0);
   const esc=t=>String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  if(!isMobileLayout()){
+    const period=/^\d{4}-(0[1-9]|1[0-2])$/.test(month||'')?month:'';
+    showModal(`<section class="yrn-dialog">
+      <header class="yrn-head"><h2 id="yrn-title">續約名單</h2><div>${period?esc(period)+' ・ ':''}${rows.length} 筆</div></header>
+      <ul class="yrn-list" tabindex="0" aria-label="續約紀錄">${rows.map(r=>{
+        const amount=Number(r.amount);
+        const date=/^\d{4}-\d{2}-\d{2}/.test(String(r.date||''))?String(r.date).slice(5,10).replace('-','/'):'';
+        return `<li class="yrn-row">
+          <div><strong class="yrn-name">${esc(r.name||'—')}</strong><div class="yrn-plan">${esc(r.plan||'—')}${r.sessions?' ・ '+esc(r.sessions)+' 堂':''}</div></div>
+          <div class="yrn-meta"><strong class="yrn-amount" aria-label="${amount>0?'收款金額':'金額未記錄'}">${amount>0?'$'+Math.round(amount).toLocaleString():'—'}</strong>${date?'<small>'+esc(date)+'</small>':''}</div>
+        </li>`;
+      }).join('')}</ul>
+      <footer class="yrn-foot"><button type="button" class="btn btn-ghost" onclick="closeModal()">關閉</button></footer>
+    </section>`);
+    const bg=document.getElementById('modal-bg'), dialog=bg?.querySelector('.modal');
+    if(dialog){
+      dialog.classList.add('yrn-modal');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-labelledby','yrn-title');
+      const close=dialog.querySelector('.yrn-foot button'), list=dialog.querySelector('.yrn-list');
+      close.focus({preventScroll:true});
+      dialog.addEventListener('keydown',e=>{
+        if(e.key!=='Tab')return;
+        e.preventDefault();
+        (document.activeElement===close?list:close).focus({preventScroll:true});
+      });
+      if(trigger?.isConnected){
+        const observe=new MutationObserver(()=>{
+          if(bg.isConnected)return;
+          observe.disconnect();
+          if(trigger.isConnected&&!document.getElementById('modal-bg')&&document.activeElement===document.body)trigger.focus({preventScroll:true});
+        });
+        observe.observe(document.body,{childList:true});
+      }
+    }
+    return;
+  }
   showModal(`<div class="modal-title">本月續約（${rows.length}）</div>
     <div class="nl-list">${rows.map(r=>`<div class="nl-row">
       <span class="nl-nm">${esc(r.name||'—')}</span>
@@ -88125,7 +88175,8 @@ async function renderSalaryContent(TARGET, withHead){
         + z(groupDone,'團課堂數',groupDone, '這個月沒有帶團體課。')
         + z(renewCount,'續約數',renewCount,
             '這個月沒有續約單 —— 只有賣票時約別標記為「續約」的才算，新約與分期後續期數不計。',
-            {cls:' ds-card-tap', attr:' onclick="openRenewList()" title="點看續約名單"', arrow:true});
+            {cls:' ds-card-tap', attr:isMobileLayout()?' onclick="openRenewList()" title="點看續約名單"':
+              ` role="button" tabindex="0" onclick="openRenewList(this,'${escH(month)}')" onkeydown="if((event.key==='Enter'||event.key===' ')&&!event.repeat){event.preventDefault();this.click();}" title="點看續約名單"`, arrow:true});
     })()}
   </div>`+
   /* ── 特休卡片已移除（2026-08-23 使用者指示：「教練薪資單不用列出特休，特休在個人資料
