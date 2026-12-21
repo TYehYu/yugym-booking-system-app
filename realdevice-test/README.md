@@ -20,7 +20,7 @@
 1. GitHub 這個分支 → Code → Download ZIP，解壓縮。打開 `realdevice-test` 資料夾 → 空白處按右鍵 →「在終端機中開啟」。
 2. 執行 `powershell -ExecutionPolicy Bypass -File .\serve-candidate-test.ps1`（不要加 -PhoneIP）。
    - 視窗要顯示「PR #7 候選版 v261221.1722（只連測試專案 kucvxpjatptfckhlxptj.supabase.co，本輪 pr7rd-r4-20261221）已啟動」和「只開本機：桌機開 http://127.0.0.1:8766/」。中文是亂碼或出現紅字錯誤，就停在這裡，把畫面拍下來。
-3. 桌機瀏覽器開 `http://127.0.0.1:8766/`。**不要登入。**
+3. 桌機瀏覽器開一個**無痕視窗**（Chrome：Ctrl+Shift+N），進 `http://127.0.0.1:8766/`。**不要登入、不要送出任何東西。**
    - 幾秒內底部條要從紅色「確認中・送出鎖：鎖住」變成綠色「已確認連到測試專案 … ・ 送出鎖：已解開」，而且「用戶端連線」是 kucvxpjatptfckhlxptj.supabase.co、「擋下非測試庫」是 0。
 4. 另開分頁 `http://127.0.0.1:8766/README.md`，要看到 Not found（白名單以外的檔案不給）。
 5. 回到檔案總管，直接雙擊解壓後的 `index.html`（不經啟動腳本），要看到紅色停止畫面。
