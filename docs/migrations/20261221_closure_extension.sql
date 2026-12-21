@@ -53,6 +53,19 @@ create table if not exists public.closure_extensions (
 );
 create index if not exists closure_extensions_ticket_idx on public.closure_extensions(ticket_id);
 
+/* 防重紀錄（Dot 第四次複驗）：一張票、一個停課日一列。臨時停課（fn_cday_extend）和店休（fn_closure_confirm）
+   兩條路都在同一筆交易裡「先佔這一列、再改效期、再寫帳」；佔不到＝那天已經延過。
+   主鍵就是互斥：兩邊同時送出時，後到的等前一筆交易結束，接著撞主鍵、跳過（或整筆 STALE）。
+   寫帳失敗時這一列跟著一起退回，下次重按才會延，而且只延一次。 */
+create table if not exists public.closure_day_marks (
+  ticket_id text not null,
+  day date not null,
+  source text not null check (source in ('emergency','planned','legacy')),
+  closure_id text,
+  created_at timestamptz not null default now(),
+  primary key (ticket_id, day)
+);
+
 create table if not exists public.closure_ops (
   op_id uuid primary key,
   closure_id text not null references public.closure_periods(id),
@@ -66,6 +79,7 @@ create index if not exists closure_ops_closure_idx on public.closure_ops(closure
 alter table public.closure_periods enable row level security;
 alter table public.closure_extensions enable row level security;
 alter table public.closure_ops enable row level security;
+alter table public.closure_day_marks enable row level security;
 
 -- ③ GRANT（2026/10/30 之後新表一定要寫）
 grant select, insert, update, delete on public.closure_periods to authenticated;
@@ -74,6 +88,8 @@ grant select, insert, update, delete on public.closure_extensions to authenticat
 grant select, insert, update, delete on public.closure_extensions to service_role;
 grant select, insert, update, delete on public.closure_ops to authenticated;
 grant select, insert, update, delete on public.closure_ops to service_role;
+grant select, insert, update, delete on public.closure_day_marks to authenticated;
+grant select, insert, update, delete on public.closure_day_marks to service_role;
 
 -- 權限判斷（預覽、確認、存檔都用這一支）
 create or replace function public.fn_closure_can_manage()
@@ -93,6 +109,8 @@ drop policy if exists closure_extensions_read on public.closure_extensions;
 create policy closure_extensions_read on public.closure_extensions for select using (fn_closure_can_manage());
 drop policy if exists closure_ops_read on public.closure_ops;
 create policy closure_ops_read on public.closure_ops for select using (fn_closure_can_manage());
+drop policy if exists closure_day_marks_read on public.closure_day_marks;
+create policy closure_day_marks_read on public.closure_day_marks for select using (fn_closure_can_manage());
 
 create or replace function public.fn_closure_tw_today()
 returns date language sql stable set search_path to 'public','pg_temp' as $$
@@ -107,10 +125,8 @@ $$;
      這一批確實有發點帳（ticket_logs 有這張票的 grant，delta>0）、未回收、仍有剩餘；每批分開。
      購買的點數不延（skip）。
    ・只收 status='usable' 的票。已是過期狀態的票不自動救回 → 待人工核對（不改狀態）。
-   ・防重規則（跟臨時停課共用，Dot 第三次複驗）：一張票、一個停課日只延一次。
-     這段店休裡任何一天已經被臨時停課延過（ticket_logs「臨時停課展延／天災停課展延 …｜YYYY-MM-DD 全館停課」），
-     這一場就不再延 → bucket 'already'。反方向（店休延過、又按臨時停課）由前端 closureDayExtended 認
-     本函式寫的「｜涵蓋 起~迄」。
+   ・防重規則（跟臨時停課共用）：一張票、一個停課日只延一次。這段店休裡任何一天在 closure_day_marks
+     已有一列（臨時停課、別場店休或遷移前的舊停課紀錄）→ bucket 'already'，這一場不再延。
    有效期：expire_date >= 店休起日，且（start_date／purchase_date 沒填，或不晚於店休迄日）。 */
 create or replace function public.fn_closure_candidates(p_start date, p_end date)
 returns table(ticket_id text, member_id text, kind text, bucket text, reason text,
@@ -121,10 +137,8 @@ language sql stable security definer set search_path to 'public','pg_temp' as $$
            b.reward_issued as bk_reward, b.no_show as bk_no_show, (b.id is not null) as bk_found,
            (b.checked_in_at is not null) as bk_ci,
            exists(select 1 from ticket_logs l where l.ticket_id = mt.id and l.action = 'grant' and l.delta > 0) as has_grant_log,
-           (select min((regexp_match(l.note, '｜(\d{4}-\d{2}-\d{2}) 全館停課'))[1]::date)
-              from ticket_logs l
-             where l.ticket_id = mt.id and l.note ~ '^(臨時停課|天災停課)展延'
-               and (regexp_match(l.note, '｜(\d{4}-\d{2}-\d{2}) 全館停課'))[1]::date between p_start and p_end) as emerg_day
+           (select min(d.day) from closure_day_marks d
+             where d.ticket_id = mt.id and d.day between p_start and p_end) as emerg_day
       from member_tickets mt
       left join ticket_types tt on tt.id = mt.ticket_type_id
       left join bookings b on b.id = mt.source_booking_id
@@ -137,7 +151,7 @@ language sql stable security definer set search_path to 'public','pg_temp' as $$
   ), cls as (
     select base.*,
       case
-        when emerg_day is not null then 'already:'||to_char(emerg_day,'FMMM/FMDD')||' 臨時停課已延過'
+        when emerg_day is not null then 'already:'||to_char(emerg_day,'FMMM/FMDD')||' 已延過'
         when source = 'checkin_grant' then
           case
             when source_type is distinct from 'checkin' then 'review:贈點來源不明'
@@ -329,6 +343,13 @@ begin
     values (c.id, r.ticket_id, r.kind, r.from_date, r.to_date, p_op_id, v_emp)
     on conflict (closure_id, ticket_id) do nothing;
     if not found then continue; end if;
+    /* 先佔防重（每一天一列），再改效期、再寫帳。佔不到＝預覽之後有人（臨時停課）先延了 → 整筆 STALE。 */
+    begin
+      insert into closure_day_marks(ticket_id, day, source, closure_id)
+      select r.ticket_id, g::date, 'planned', c.id from generate_series(c.start_date, c.end_date, interval '1 day') g;
+    exception when unique_violation then
+      raise exception 'CLOSURE.STALE';
+    end;
     /* 只改到期日；狀態不動（Dot 複驗：過期狀態的票不自動救回，候選名單已排除）。
        條件帶原到期日與 usable：預覽後有人改過這張票就整筆停下。 */
     update member_tickets
@@ -364,6 +385,58 @@ begin
   return jsonb_build_object('found',false);
 end $$;
 
+/* 臨時停課的展延（Dot 第四次複驗）：原本在前端逐張「改效期 → 寫帳」，同時送出或寫帳失敗會重延。
+   改成這一支：每張票一個子交易，「佔 closure_day_marks → 改效期 → 寫帳」三步一起成或一起退。
+   計算方式照原本的 tkMgrExtTo（已過期的從今天起算；過期狀態改回 usable），帳本格式也照舊。 */
+create or replace function public.fn_cday_extend(p_date date, p_ticket_ids text[], p_days int, p_reason text)
+returns jsonb language plpgsql security definer set search_path to 'public','pg_temp' as $$
+declare v_tid text; t member_tickets; v_from date; v_to date; v_today date := fn_closure_tw_today();
+        v_ext int := 0; v_skip int := 0; v_fail int := 0; v_name text;
+begin
+  if not fn_closure_can_manage() then raise exception 'CLOSURE.FORBIDDEN'; end if;
+  if p_date is null or coalesce(p_days,0) < 1 or p_days > 60 then raise exception 'CLOSURE.BAD_DAYS'; end if;
+  select coalesce(name,id) into v_name from employees where id = current_employee_id();
+  for v_tid in select distinct x from unnest(p_ticket_ids) x where x is not null order by 1 loop
+    begin
+      insert into closure_day_marks(ticket_id, day, source) values (v_tid, p_date, 'emergency');
+      select * into t from member_tickets where id = v_tid for update;
+      if not found then raise exception 'CLOSURE.NO_TICKET'; end if;
+      v_from := coalesce(t.expire_date, v_today);
+      v_to := greatest(v_from, v_today) + p_days;
+      update member_tickets set expire_date = v_to,
+             status = case when status::text = 'expired' then 'usable'::ticket_status else status end
+       where id = v_tid;
+      insert into ticket_logs(id,ticket_id,action,delta,booking_id,operator,note)
+      values ('LG-CD-'||substr(md5(v_tid||'|'||p_date),1,20), v_tid, 'adjust', 0, null, v_name,
+              '臨時停課展延：'||v_from||' → '||v_to||'（'||p_days||' 天）｜'||p_date||' 全館停課　'||coalesce(p_reason,''));
+      v_ext := v_ext + 1;
+    exception
+      when unique_violation then v_skip := v_skip + 1;   -- 這張票這一天已經延過（臨時停課或店休）
+      when others then v_fail := v_fail + 1;              -- 這張整個退回（含防重那一列），下次重按會再試一次
+    end;
+  end loop;
+  return jsonb_build_object('ok',true,'extended',v_ext,'skipped',v_skip,'failed',v_fail);
+end $$;
+
+/* 遷移前的臨時停課／天災停課展延（只記在帳本）補進防重紀錄，之後兩條路都認得到。可重跑。 */
+create or replace function public.fn_closure_backfill_marks()
+returns int language plpgsql security definer set search_path to 'public','pg_temp' as $$
+declare n int;
+begin
+  insert into closure_day_marks(ticket_id, day, source)
+  select distinct l.ticket_id, (regexp_match(l.note, '｜(\d{4}-\d{2}-\d{2}) 全館停課'))[1]::date, 'legacy'
+    from ticket_logs l
+   where l.ticket_id is not null and l.note ~ '^(臨時停課|天災停課)展延'
+     and regexp_match(l.note, '｜(\d{4}-\d{2}-\d{2}) 全館停課') is not null
+  on conflict do nothing;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke all on function public.fn_closure_backfill_marks() from public, anon, authenticated;
+select public.fn_closure_backfill_marks();
+
+revoke all on function public.fn_cday_extend(date,text[],int,text) from public, anon;
+grant execute on function public.fn_cday_extend(date,text[],int,text) to authenticated;
 revoke all on function public.fn_closure_list() from public, anon;
 revoke all on function public.fn_closure_save(text,text,text,date,date,text) from public, anon;
 revoke all on function public.fn_closure_cancel(text) from public, anon;

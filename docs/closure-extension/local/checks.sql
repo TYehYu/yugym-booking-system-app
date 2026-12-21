@@ -82,7 +82,7 @@ select ok(exp('zzs-booked')='2027-01-11' and exp('zzs-noshow')='2027-01-12', '�
 select ok(exp('zzt-end-before')='2027-01-09' and exp('zzt-start-after')='2027-03-01', '邊界外沒延');
 select ok(exp('zzt-emerg-done')='2027-01-20', '共用防重：臨時停課延過的那張，店休沒有再延');
 select ok(exp('zzt-end-on-start')='2027-01-17', '共用防重：店休範圍外的舊停課紀錄（10/23）不影響');
-select ok((select note from ticket_logs where ticket_id='zzt-end-on-start' and note like '店休展延：%') like '%｜涵蓋 2027-01-10~2027-01-13', '店休展延帳本寫上涵蓋日期，臨時停課讀得到');
+select ok((select count(*) from closure_day_marks where ticket_id='zzt-end-on-start' and source='planned')=4, '店休展延先佔了 1/10～1/13 四天的防重紀錄');
 select ok(exp('zzt-massage')='2027-02-01' and exp('zzt-makeup')='2027-01-12' and exp('zzs-nolog')='2027-01-11', '按摩、補課券、沒有發點帳的贈點沒延');
 select ok(exp('zzt-expired')='2027-01-11' and (select status::text from member_tickets where id='zzt-expired')='expired', '過期狀態的票沒延、狀態沒被改回可用');
 
@@ -111,6 +111,31 @@ select ok(t_err(format($$select fn_closure_save(%L,'planned','改','2027-01-10',
 /* Dot 第三次複驗：重疊店休要在資料庫擋（繞過函式直接寫也擋） */
 select ok(t_err($$insert into closure_periods(id,title,start_date,end_date) values ('zz-bypass','直接寫','2027-01-12','2027-01-20')$$) like '%closure_periods_no_overlap%', '繞過函式直接寫重疊店休 → 資料庫擋下');
 select ok(t_err($$insert into closure_periods(id,title,start_date,end_date,status) values ('zz-bypass2','取消的不算','2027-01-12','2027-01-20','cancelled')$$)='NO_ERROR', '已取消的場次不佔日期');
+/* Dot 第四次複驗：臨時停課的展延改走 fn_cday_extend，跟店休共用 closure_day_marks */
+select t_as('zz-mgr');
+insert into member_tickets(id,member_id,ticket_type_id,plan_name,start_date,expire_date,sessions_total,sessions_remaining,status) values
+ ('zzc-1','zzm1','zz-tt-pt','教練課','2026-12-01','2027-04-10',5,5,'usable'),
+ ('zzc-2','zzm1','zz-tt-pt','教練課','2026-12-01','2027-04-10',5,5,'usable'),
+ ('zzc-fail','zzm1','zz-tt-pt','教練課','2026-12-01','2027-04-10',5,5,'usable');
+select ok((fn_cday_extend('2027-04-01', array['zzc-1','zzc-2'], 7, '颱風停課')->>'extended')::int=2 and exp('zzc-1')='2027-04-17', '臨時停課展延：佔防重、改效期、寫帳一起完成');
+select ok((select count(*) from ticket_logs where ticket_id='zzc-1' and note like '臨時停課展延：2027-04-10 → 2027-04-17（7 天）｜2027-04-01 全館停課%')=1, '帳本格式照舊（舊的同日判斷、票券卡都讀得到）');
+select ok((fn_cday_extend('2027-04-01', array['zzc-1','zzc-2'], 7, '颱風停課')->>'skipped')::int=2 and exp('zzc-1')='2027-04-17', '同一天重按：兩張都跳過，沒有再延');
+-- 寫帳失敗：這張整個退回（含防重那一列），其他張照常；修好後重按只延一次
+create function zz_fail_log() returns trigger language plpgsql as $f$ begin
+  if new.ticket_id='zzc-fail' then raise exception 'disk full'; end if; return new; end $f$;
+create trigger zz_fail_log before insert on ticket_logs for each row execute function zz_fail_log();
+select set_config('t.r', fn_cday_extend('2027-04-02', array['zzc-1','zzc-fail'], 7, '停電')::text, false);
+select ok((current_setting('t.r')::jsonb->>'failed')::int=1 and (current_setting('t.r')::jsonb->>'extended')::int=1, '寫帳失敗那張算失敗，另一張照常延');
+select ok(exp('zzc-fail')='2027-04-10' and not exists(select 1 from closure_day_marks where ticket_id='zzc-fail'), '寫帳失敗：效期和防重紀錄都退回，不會半套');
+drop trigger zz_fail_log on ticket_logs;
+select ok((fn_cday_extend('2027-04-02', array['zzc-1','zzc-fail'], 7, '停電')->>'extended')::int=1 and exp('zzc-fail')='2027-04-17' and exp('zzc-1')='2027-04-24',
+  '修好後重按：失敗那張延一次，已延過的那張跳過');
+-- 兩條路互認
+select ok((fn_cday_extend('2027-01-12', array['zzt-end-on-start'], 7, '颱風停課')->>'skipped')::int=1 and exp('zzt-end-on-start')='2027-01-17', '店休已延過的那天按臨時停課：跳過（店休 → 臨時停課）');
+select set_config('t.f', (fn_closure_save(null,'planned','四月店休','2027-04-01','2027-04-03'))->>'id', false);
+select ok(exists(select 1 from jsonb_array_elements(fn_closure_preview(current_setting('t.f'))->'items') i where i->>'ticket_id'='zzc-1' and i->>'bucket'='already'), '臨時停課已延過的票，店休預覽列已延過（臨時停課 → 店休）');
+select ok(t_err($$select fn_cday_extend('2027-04-05', array['zzc-1'], 0, 'x')$$)='CLOSURE.BAD_DAYS', '天數 0 不收');
+select t_as('zz-fd'); select ok(t_err($$select fn_cday_extend('2027-04-05', array['zzc-1'], 7, 'x')$$)='CLOSURE.FORBIDDEN', '櫃檯不能臨時停課展延'); select t_as('zz-mgr');
 /* 後端仍保留臨時停課（kind=emergency）的護欄，前端這一輪沒接（Dot 第二次複驗：臨時停課照舊）。 */
 /* Dot：臨時停課取消沒成功就不能展延 */
 insert into bookings values ('zzb-left','zzm1','2027-02-03','booked',false,null,null);

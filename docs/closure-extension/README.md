@@ -5,7 +5,10 @@
 - 桌機：頂列〔班表〕→ 左側〔店休與展延〕（主管、管理員；櫃檯看得到班表但沒有這一項）
 - 手機：右上選單 →〔店休與展延〕（只有手機、只有主管以上；不加底部分頁）
 - 臨時停課：這一輪照舊，行事曆上的原入口、取消、通知與原本的展延都跟 master 一字不差，不接這一頁（Dot 12/21 第二次複驗：先把計畫店休＋展延獨立驗收，入口之後再合）。
-- 防重規則兩邊共用（Dot 12/21 第三次複驗）：一張票、一個停課日只延一次。店休範圍裡任一天已被臨時停課延過的票，這一場列「已延過」不再延；反過來，臨時停課那天已在某場店休裡延過的票，臨時停課也跳過（帳本「｜涵蓋 起~迄」，`closureDayExtended`）。臨時停課其餘照 master。
+- 防重規則兩邊共用（Dot 12/21 第三、四次複驗）：一張票、一個停課日只延一次，記在 `closure_day_marks`（主鍵＝票＋日）。
+  - 店休確認：每張票先佔起訖每一天，再改效期、再寫帳；佔不到（預覽後有人先延了）整筆 `CLOSURE.STALE`。預覽時已有紀錄的票列「已延過」。
+  - 臨時停課：展延改走後端 `fn_cday_extend`，每張票一個子交易「先佔那一天 → 改效期 → 寫帳」，一起成或一起退；計算方式與帳本格式照舊（已過期從今天起算、過期狀態改回 usable、「｜日期 全館停課」）。前端 `_cdayRun` 只換了這一段。
+  - 遷移時 `fn_closure_backfill_marks()` 把舊的「臨時停課／天災停課展延」帳本補進防重紀錄（可重跑）。
 - 後端另留 kind='emergency' 與 `CLOSURE.CANCEL_INCOMPLETE`（那幾天還有沒取消的課就不能展延），本機有驗，前端沒接。
 
 ## 規則（照使用者規格）
@@ -30,15 +33,15 @@
 
 ## 檔案
 
-- `docs/migrations/20261221_closure_extension.sql`／`_rollback.sql`：新表 closure_periods、closure_extensions、closure_ops 與 RPC。**還沒套用到任何 Supabase 專案。**
+- `docs/migrations/20261221_closure_extension.sql`／`_rollback.sql`：新表 closure_periods、closure_extensions、closure_day_marks、closure_ops 與 RPC。⚠ 前端的臨時停課展延要靠 `fn_cday_extend`，前後端要一起上、一起退。**還沒套用到任何 Supabase 專案。**
 - `local/`：本機隔離測試（全新 Postgres 資料庫＋假資料，不連正式庫、測試庫）。
-  - `run.sh`：後端驗收 51 項＋併發 4 項（兩人同時確認、確認中另一台用掉最後一點、重新預覽再確認、兩人同時新增重疊店休）。
+  - `run.sh`：後端驗收 61 項＋併發 6 項（兩人同時確認、確認中另一台用掉最後一點、重新預覽再確認、兩人同時新增重疊店休、兩台同時臨時停課展延、臨時停課與店休確認同時送出）。
   - `ui_setup.sh`＋`ui_check.js`：用真的 index.html，在無頭瀏覽器以主管／櫃檯／停用主管身分點桌機與手機，後端接本機資料庫。17 項。需要 `PW_MODULES`（playwright-core、@sparticuz/chromium、@supabase/supabase-js 的 node_modules 路徑）。
 - `shots/`：點驗截圖。
-- `tests/closureexttest.js`：前端入口、權限顯示、臨時停課除共用防重外與 master 逐字相同、共用防重、只查不重送（28 項）。
+- `tests/closureexttest.js`：前端入口、權限顯示、臨時停課除展延那一段外與 master 逐字相同、共用防重、只查不重送（26 項）。`tests/cdaytest.js` 的展延防重斷言改成驗後端交易。
 
 ## 還沒驗
 
 - 沒有套到 Supabase（測試庫或正式庫），沒用真帳號登入真機點。
-- 臨時停課只加了共用防重那一段；整段沒在有課的資料上用真頁面跑。
+- 臨時停課只換了展延那一段；整段（取消課＋通知＋展延）沒在有課的資料上用真頁面跑。
 - 春節日期還沒給，清單裡沒有春節。

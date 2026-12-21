@@ -86,3 +86,31 @@ NO=$(q -c "select count(*) from closure_periods where status<>'cancelled' and da
 if echo "$O2" | grep -q "CLOSURE.OVERLAP" && [ "$NO" = "1" ]; then
   echo "PASS 兩個主管同時新增重疊店休：只成一場，另一位回日期重疊"
 else echo "FAIL 重疊 o2=$O2 n=$NO"; exit 1; fi
+
+# Dot 第四次複驗：同時送出也不會重延 —— 兩台同時按臨時停課展延；臨時停課和店休確認同時送出。
+q <<'SQL' >/dev/null
+update closure_periods set status='cancelled' where status='scheduled';
+insert into member_tickets(id,member_id,ticket_type_id,plan_name,start_date,expire_date,sessions_total,sessions_remaining)
+ values ('zzr-1','zzm1','zz-tt-pt','併發臨時停課','2026-12-01','2027-05-20',5,5),('zzr-2','zzm1','zz-tt-pt','臨停對店休','2026-12-01','2027-06-20',5,5);
+SQL
+MGR="select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr'),false);"
+MGR2="select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr2'),false);"
+( q -c "$MGR begin; select fn_cday_extend('2027-05-01', array['zzr-1'], 7, '颱風'); select pg_sleep(2); commit;" ) >/dev/null 2>&1 &
+sleep 0.7
+C2=$(q -c "$MGR2 select fn_cday_extend('2027-05-01', array['zzr-1'], 7, '颱風')->>'skipped'" | tail -1)
+wait
+E=$(q -c "select expire_date from member_tickets where id='zzr-1'")
+if [ "$C2" = "1" ] && [ "$E" = "2027-05-27" ]; then echo "PASS 兩台同時按臨時停課展延：後到的等前一筆做完再跳過，只延一次（5/20→5/27）"
+else echo "FAIL 臨停併發 c2=$C2 expire=$E"; exit 1; fi
+q -c "$MGR select fn_closure_save(null,'planned','六月店休','2027-06-10','2027-06-11')" >/dev/null
+CID4=$(q -c "select id from closure_periods where title='六月店休'")
+H4=$(q -c "$MGR select fn_closure_preview('$CID4')->>'hash'" | tail -1)
+( q -c "$MGR begin; select fn_cday_extend('2027-06-10', array['zzr-2'], 7, '颱風'); select pg_sleep(2); commit;" ) >/dev/null 2>&1 &
+sleep 0.7
+C3=$(q 2>&1 -c "$MGR2 select fn_closure_confirm('$CID4','$H4',gen_random_uuid())->>'ok'" | grep -m1 -E "ERROR|^(true|false)$")
+wait
+E4=$(q -c "select expire_date from member_tickets where id='zzr-2'")
+S4=$(q -c "select status from closure_periods where id='$CID4'")
+if echo "$C3" | grep -q "CLOSURE.STALE" && [ "$E4" = "2027-06-27" ] && [ "$S4" = "scheduled" ]; then
+  echo "PASS 臨時停課與店休確認同時送出：店休那筆撞到同一列防重、整筆停下，票只延一次（6/20→6/27）"
+else echo "FAIL 臨停對店休 c3=$C3 expire=$E4 status=$S4"; exit 1; fi
