@@ -25,7 +25,7 @@
 
 ## 1. 施工原則（三個 PR 共用）
 
-1. **只在手機生效的開關**：`#app-screen` 加一個 class `m-v2`，只在 `isMobileLayout()` 為真**而且主要輸入是觸控**（`matchMedia('(hover: none) and (pointer: coarse)')`）時加上（跟 `desktop-wide`／`coach-wide` 同一個地方切換，轉向時重算）。只看寬度不夠：桌機把視窗拉窄也會被判成手機（Dot 12/21）。新樣式全部寫在 `.m-v2` 底下；新的版面函式只在 `.m-v2` 時才走，否則走原本的函式。這樣桌機和 `coach-wide` 不會吃到任何新規則。
+1. **只在手機生效的開關**：`#app-screen` 加一個 class `m-v2`，只在 `isMobileLayout()` 為真**而且主要輸入是觸控**（`matchMedia('(hover: none) and (pointer: coarse)')`）時加上（跟 `desktop-wide`／`coach-wide` 同一個地方切換，轉向時重算）。只看寬度不夠：桌機把視窗拉窄也會被判成手機（Dot 12/21）。**iPad 也用新版**（魚太太 12/21）：iPad 直拿算觸控手機，會看到新版；iPad 橫拿時 `isMobileLayout()` 本來就不成立，整個系統照舊走桌機版面。新樣式全部寫在 `.m-v2` 底下；新的版面函式只在 `.m-v2` 時才走，否則走原本的函式。這樣桌機和 `coach-wide` 不會吃到任何新規則。
 2. **一鍵退回**：同一個判斷再加一個總開關（例如 `MOBILE_V2=true` 常數），改成 `false` 就整個回到舊手機版，不用 revert。
 3. **不碰資料層**：新畫面只呼叫正式版已有的函式（`checkInBooking`、`memGrpCardCheckin`、`fn_member_self_book` 等），不新增 `sb.from()` 寫入。
 4. **每個 PR**：更新 `APP_VERSION`／`APP_VERSION_LABEL`；acorn 語法檢查；跑相關 tests（清單見 §7）；手機 375／390／430 三種寬度截圖；桌機 1280 截圖與合併前一樣（像素比對）；另驗 Windows 125%／150% 縮放、桌機窄視窗 500px、手機橫拿 844×390。
