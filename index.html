@@ -18477,6 +18477,21 @@ html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-pre
 .gs-desk-notice{padding:12px;margin:8px 0;background:#f6ead7;border-radius:8px;color:#663e1f}
 .gs-desk-poster .modal-foot{margin-top:12px}
 </style>
+<style id="desk-refday-modal">
+#modal-bg:not(.modal-side) .modal:has(.drj-modal){width:min(650px,calc(100vw - 48px));max-width:650px}
+.drj-modal{color:var(--t1);font-size:14px;overflow-wrap:anywhere}
+.drj-modal .modal-title{font-size:22px;margin-bottom:8px}
+.drj-summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;margin-bottom:14px}
+.drj-summary strong{font-size:24px}.drj-summary span{font-size:14px;color:var(--t2)}
+.drj-list{max-height:52vh;overflow:auto;overscroll-behavior:contain;padding:2px 6px 2px 2px}
+.drj-row{padding:12px 14px;margin:0 0 9px;border-radius:10px;border:1px solid var(--bd);background:var(--card2)}
+.drj-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin-bottom:5px}
+.drj-main strong,.drj-delta{font-size:18px;font-weight:700}
+.drj-delta{margin-inline-start:auto;font-variant-numeric:tabular-nums;color:var(--t1)}
+.drj-plan,.drj-meta{font-size:13px;color:var(--t2)}
+.drj-note{font-size:14px;margin:5px 0;white-space:pre-wrap}
+.drj-close{min-height:44px}.drj-modal .modal-foot{margin-top:12px}
+</style>
 </head>
 <body>
 <!-- Lucide icons, ISC. -->
@@ -18790,8 +18805,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1805';
-const APP_VERSION_LABEL = 'v261221.1805';
+const APP_VERSION = '261221.2225';
+const APP_VERSION_LABEL = 'v261221.2225';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -86848,7 +86863,7 @@ async function finRefunds(){
     const ds=`${month}-${String(d).padStart(2,'0')}`;
     const list=byDay[ds]||[];
     const rN=list.filter(l=>l.action==='refund').length, aN=list.length-rN;
-    cells+=`<div class="frc-cell${list.length?' frc-has':''}${ds===ymd(TODAY)?' frc-today':''}" ${list.length?`onclick="openFinRefDay('${ds}')"`:''}>
+    cells+=`<div class="frc-cell${list.length?' frc-has':''}${ds===ymd(TODAY)?' frc-today':''}" ${list.length?`onclick="openFinRefDay('${ds}',this)"`:''}>
       <span class="frc-d num">${d}</span>
       ${rN?`<span class="frc-n frc-n-r">${rN}</span>`:''}${aN?`<span class="frc-n frc-n-a">${aN}</span>`:''}
     </div>`;
@@ -86872,9 +86887,54 @@ function finRefMonthMove(d){
   window._finRefMonth=`${nd.getFullYear()}-${String(nd.getMonth()+1).padStart(2,'0')}`;
   finRefunds();
 }
-function openFinRefDay(ds){
+function finRefOpenDeskDay(ds,D,list,trigger){
+  const e=escH;
+  const rows=list.map(l=>{
+    const tk=D.tkMap[l.ticket_id]||{};
+    const d=new Date(l.created_at||'');
+    const hm=isNaN(d)?'—':new Date(d.getTime()+8*3600000).toISOString().slice(11,16);
+    const delta=l.delta?`<span class="drj-delta">${l.delta>0?'+':''}${e(l.delta)} 堂</span>`:'';
+    return `<article class="drj-row"><div class="drj-main">
+       <strong>${e(D.memMap[tk.member_id]||'—')}</strong>
+       <span class="tag ${l.action==='refund'?'tag-danger':'tag-warn'}">${l.action==='refund'?'退回':'調整'}</span>${delta}</div>
+       <div class="drj-plan">${e(tk.plan_name||'—')}</div>
+       <div class="drj-note">${e(l.note||'—')}</div>
+       <div class="drj-meta">${hm}　·　經手：${e(D.staffMap[l.operator]||l.operator||'—')}</div>
+     </article>`;
+  }).join('');
+  const session=SESSION, page=CUR_PAGE;
+  showModal(`<section class="drj-modal" role="dialog" aria-modal="true" aria-labelledby="drj-title">
+     <div class="modal-title" id="drj-title">課程修改紀錄</div>
+     <div class="drj-summary"><strong>${e(ds.replace(/-/g,'/'))}</strong><span>${list.length} 筆</span></div>
+     <div class="drj-list" role="region" aria-label="明細" tabindex="0">${rows}</div>
+     <div class="modal-foot"><button class="btn btn-ghost drj-close" type="button">返回日曆</button></div>
+  </section>`);
+  const bg=document.getElementById('modal-bg'), button=bg.querySelector('.drj-close');
+  const close=()=>{
+    if(document.getElementById('modal-bg')!==bg)return;
+    closeModal();
+    if(trigger?.isConnected&&SESSION===session&&CUR_PAGE===page){
+      const hadTabIndex=trigger.hasAttribute('tabindex');
+      if(!hadTabIndex){
+        trigger.tabIndex=-1;
+        trigger.addEventListener('blur',()=>{
+          if(trigger.getAttribute('tabindex')==='-1')trigger.removeAttribute('tabindex');
+        },{once:true});
+      }
+      trigger.focus({preventScroll:true});
+    }
+  };
+  bg._grRequestClose=close;
+  button.addEventListener('click',close);
+  button.focus({preventScroll:true});
+}
+
+function openFinRefDay(ds,trigger){
   const D=window._finRefData||{}; const list=(D.byDay&&D.byDay[ds])||[];
   if(!list.length) return;
+  if(isDeskLike()&&!isMobileLayout()&&window.matchMedia('(hover:hover) and (pointer:fine)').matches){
+    return finRefOpenDeskDay(ds,D,list,trigger);
+  }
   const esc=t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
   const rows=list.map(l=>{
     const tk=D.tkMap[l.ticket_id]||{};
