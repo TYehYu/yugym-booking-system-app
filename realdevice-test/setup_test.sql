@@ -204,20 +204,23 @@ grant execute on function public.fn_pr7rd_marker() to anon, authenticated;
 -- 清理用：p_apply=false 只列出會做什麼（preview_cleanup_test.sql），p_apply=true 才動手（cleanup_test.sql）。
 -- 只刪可清理清單裡和快照一模一樣的預約，和快照裡記下的那幾筆扣堂紀錄（用扣堂紀錄 ID 刪，不用預約 ID 掃）。
 -- 票券只在「現在的值＝準備後的值＋快照扣堂紀錄的增減、而且沒有別人的紀錄或其他欄位變動」時才放回準備前的值，否則整支停下。
+-- 場地：準備時補的場地，在同一把鎖下核對整列和準備後快照一樣、沒有本輪以外的預約用到，才拿掉；被改過就整支停。
 -- 其他欄位包含狀態和啟用時間：只要和準備後不一樣（例如被其他操作改成用完、退費、過期或啟用），就整支停下，不會覆蓋回舊值。
 drop function if exists public.fn_pr7rd_cleanup(boolean);
 create or replace function public.fn_pr7rd_cleanup(p_apply boolean, p_run text default 'pr7rd-r4-20261221') returns table(項目 text, 內容 text) language plpgsql security definer set search_path to 'public','pg_catalog' as $f$
 declare
   r public._vwh_rd_run; ids text[]; lids text[]; k text; t jsonb; cur jsonb; aft jsonb; bef jsonb; d int; o int; cols text; vid text; n int;
-  problems text[] := '{}';
+  problems text[] := '{}'; vdel text[] := '{}';
 begin
   if (select md5(system_identifier::text) from pg_control_system())<>'dd3f15b319b142c234259b5746560bc2' then raise exception 'TEST_ONLY'; end if;
   select * into r from public._vwh_rd_run where run_id=p_run and closed_at is null;
   if r.run_id is null then raise exception '找不到未結束的本輪 %', p_run; end if;
   if p_apply then
-    -- 鎖定：清理期間清單、扣堂紀錄、兩張票、清單裡的預約都不能再被改
+    -- 鎖定：清理期間清單、扣堂紀錄、兩張票、預約表、場地表都不能再被別人新增或修改，所有核對和刪除都在這把鎖下做
     lock table public._vwh_rd_ids in share row exclusive mode;
     lock table public.ticket_logs in share row exclusive mode;
+    lock table public.bookings in share row exclusive mode;
+    lock table public.venues in share row exclusive mode;
     perform 1 from member_tickets where id in (select jsonb_object_keys(r.tickets)) for update;
     perform 1 from bookings where id in (select booking_id from public._vwh_rd_ids where run_id=p_run) for update;
   end if;
@@ -253,7 +256,7 @@ begin
     elsif exists (select 1 from bookings b where not (b.id = any(ids)) and (b.venue_unit = vid or b.venue_unit like vid||'\_%')) then
       項目:='場地保留（還有本輪以外的預約用到）'; 內容:=vid; return next;
     else
-      項目:='場地拿掉（本輪補的）'; 內容:=vid; return next;
+      vdel := vdel || vid; 項目:='場地拿掉（本輪補的）'; 內容:=vid; return next;
     end if;
   end loop;
   if not p_apply then return; end if;
@@ -269,8 +272,13 @@ begin
     update member_tickets set sessions_remaining=(bef->>'sessions_remaining')::int, expire_date=(bef->>'expire_date')::date,
       status=(bef->>'status')::ticket_status, activated_at=(bef->>'activated_at')::timestamptz where id=k;
   end loop;
-  delete from venues v where v.id in (select jsonb_array_elements_text(r.venues->'added'))
-    and not exists (select 1 from bookings b where b.venue_unit = v.id or b.venue_unit like v.id||'\_%');
+  -- 場地：只刪上面判定要拿掉的，刪的當下再核對一次整列和準備後快照一樣、沒有任何預約用到，筆數不對就整支停
+  foreach vid in array vdel loop
+    delete from venues v where v.id = vid and to_jsonb(v) is not distinct from (r.venues->'after_setup'->vid)
+      and not exists (select 1 from bookings b where b.venue_unit = v.id or b.venue_unit like v.id||'\_%');
+    get diagnostics n = row_count;
+    if n <> 1 then raise exception '場地 % 刪除前核對不符，停止', vid; end if;
+  end loop;
   update public._vwh_rd_run set closed_at=now() where run_id=p_run;
   項目:='完成'; 內容:='本輪已結束'; return next;
 end $f$;

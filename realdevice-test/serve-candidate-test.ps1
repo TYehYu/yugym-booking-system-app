@@ -11,7 +11,7 @@
 # 只送出白名單裡的檔案（index.html、config.js、sw.js、manifest.json、兩個 icon、img 資料夾裡的圖片），其他一律 404。
 # 瀏覽器只准連測試專案（伺服器送 Content-Security-Policy 的 connect-src），連正式庫的請求會被瀏覽器擋下。
 # 畫面底部的條：紅色＝還沒確認；綠色＝已用只存在測試庫的函式確認連到本輪測試庫。
-# 不是綠色時，系統本身會擋下所有送出（新增、改期、取消、登入都送不出去），不靠人看紅條停手。
+# 不是綠色時（包含每分鐘重新確認的那一下），系統本身會當場擋下所有送出（新增、改期、取消、登入都送不出去），不排隊、轉綠後也不會自動補送，不靠人看紅條停手。
 param([string]$PhoneIP = "")
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -50,29 +50,27 @@ $Config = @'
 window.YUGYM_CONFIG = { url: '__URL__', anonKey: '__ANON__', lineLiffId: '', lineLoginChannelId: '' };
 (function () {
   var TEST_HOST = '__HOST__', RUN = '__RUN__', VER = '__VER__';
-  // 送出鎖：state 是 pending（還在確認）、ok（已確認連到本輪測試庫）、fail（確認沒過）。
-  // 連測試庫的請求在 pending 時先排隊、不送出；確認後只有 ok 才放行寫入（POST／PATCH／PUT／DELETE，包含登入）。
-  // fail 時寫入一律在瀏覽器裡擋下、根本不送到網路上；只放行讀取（GET／HEAD）。之後每次重新確認沒過，也會立刻回到上鎖。
-  var state = 'pending', waiters = [], clientHost = '', bar = null;
+  // 送出鎖：state 是 pending（確認中）、ok（已確認連到本輪測試庫）、fail（確認沒過）。
+  // 只有「state 是 ok、而且上次確認通過還不到 90 秒」才放行寫入（POST／PATCH／PUT／DELETE，包含登入）。
+  // 其他時候（確認中、重新確認中、確認沒過、太久沒確認）寫入一律當場擋下、不排隊、不送到網路上；之後轉綠也不會自動補送，要人重新按。
+  // 讀取（GET／HEAD）只連得到測試庫，照常放行。每次重新確認一開始就先回到上鎖，不沿用舊綠條。
+  var state = 'pending', okAt = 0, seq = 0, clientHost = '', bar = null;
+  var FRESH_MS = 90000;
   var seen = { test: 0, blocked: 0, locked: 0, other: 0 };
   function hostOf(u) { try { return new URL(String(u && u.url || u), location.href).host; } catch (e) { return ''; } }
   function methodOf(input, init) { return String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase(); }
   function isRead(m) { return m === 'GET' || m === 'HEAD' || m === 'OPTIONS'; }
   function otherSupabase(h) { return h !== TEST_HOST && (/supabase\.(co|in)$/.test(h) || h.indexOf('rlpiomzplckzqnqrvrwc') >= 0); }
-  function settle(s) { state = s; var w = waiters; waiters = []; for (var i = 0; i < w.length; i++) w[i](); paint(); }
-  function whenSettled() { return state === 'pending' ? new Promise(function (res) { waiters.push(res); }) : Promise.resolve(); }
-  function lockedError() { seen.locked++; paint(); return new Error('PR7_LOCKED: 還沒確認連到本輪測試庫，系統已擋下這次送出'); }
+  function isOpen() { return state === 'ok' && (Date.now() - okAt) < FRESH_MS; }
+  function lockedError() { seen.locked++; paint(); return new Error('PR7_LOCKED: 還沒確認連到本輪測試庫，系統已擋下這次送出（不會自動補送）'); }
   var realFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
     var h = hostOf(input);
     if (otherSupabase(h)) { seen.blocked++; paint(); return Promise.reject(new Error('PR7_TEST_ONLY: 擋下非測試專案的連線 ' + h)); }
     if (h !== TEST_HOST) { seen.other++; return realFetch(input, init); }
-    var m = methodOf(input, init);
-    return whenSettled().then(function () {
-      if (state !== 'ok' && !isRead(m)) throw lockedError();
-      seen.test++;
-      return realFetch(input, init);
-    });
+    if (!isRead(methodOf(input, init)) && !isOpen()) return Promise.reject(lockedError());
+    seen.test++;
+    return realFetch(input, init);
   };
   var RealXHR = window.XMLHttpRequest;
   if (RealXHR) {
@@ -81,23 +79,23 @@ window.YUGYM_CONFIG = { url: '__URL__', anonKey: '__ANON__', lineLiffId: '', lin
     RealXHR.prototype.send = function () {
       var t = this.__pr7 || { m: 'GET', h: '' };
       if (otherSupabase(t.h)) { seen.blocked++; paint(); throw new Error('PR7_TEST_ONLY'); }
-      if (t.h === TEST_HOST && !isRead(t.m) && state !== 'ok') throw lockedError();
+      if (t.h === TEST_HOST && !isRead(t.m) && !isOpen()) throw lockedError();
       return xSend.apply(this, arguments);
     };
   }
   if (navigator.sendBeacon) {
     var realBeacon = navigator.sendBeacon.bind(navigator);
-    navigator.sendBeacon = function (u, d) { var h = hostOf(u); if (otherSupabase(h)) { seen.blocked++; return false; } if (h === TEST_HOST && state !== 'ok') { lockedError(); return false; } return realBeacon(u, d); };
+    navigator.sendBeacon = function (u, d) { var h = hostOf(u); if (otherSupabase(h)) { seen.blocked++; return false; } if (h === TEST_HOST && !isOpen()) { lockedError(); return false; } return realBeacon(u, d); };
   }
   var RealWS = window.WebSocket;
   window.WebSocket = function (u, p) { if (otherSupabase(hostOf(u))) { seen.blocked++; throw new Error('PR7_TEST_ONLY'); } return p === undefined ? new RealWS(u) : new RealWS(u, p); };
   window.WebSocket.prototype = RealWS.prototype;
   function paint() {
     if (!bar) return;
-    var ok = state === 'ok';
-    bar.style.background = ok ? '#2f6b3f' : '#b5372e';
-    bar.textContent = (ok ? '已確認連到測試專案 ' + TEST_HOST + '（本輪 ' + RUN + '）・ 送出鎖：已解開'
-                          : (state === 'pending' ? '確認中，系統先不送出任何資料' : '還沒確認連到測試專案・ 送出鎖：鎖住，系統會擋下所有送出')) +
+    var open = isOpen();
+    bar.style.background = open ? '#2f6b3f' : '#b5372e';
+    bar.textContent = (open ? '已確認連到測試專案 ' + TEST_HOST + '（本輪 ' + RUN + '）・ 送出鎖：已解開'
+                            : (state === 'pending' ? '確認中・ 送出鎖：鎖住，現在送出會被擋下' : '還沒確認連到測試專案・ 送出鎖：鎖住，系統會擋下所有送出')) +
       ' ・ PR #7 候選版 v' + VER + ' ・ 用戶端連線：' + (clientHost || '未知') +
       ' ・ 測試庫請求 ' + seen.test + '、擋下非測試庫 ' + seen.blocked + '、鎖住擋下送出 ' + seen.locked;
   }
@@ -105,6 +103,9 @@ window.YUGYM_CONFIG = { url: '__URL__', anonKey: '__ANON__', lineLiffId: '', lin
     try { var c = (typeof sb !== 'undefined' && sb) ? (sb.supabaseUrl || (sb.rest && sb.rest.url) || '') : ''; clientHost = hostOf(c); } catch (e) { clientHost = ''; }
   }
   function verify() {
+    var my = ++seq;
+    state = 'pending'; paint();   // 重新確認一開始就上鎖
+    function settle(s) { if (my !== seq) return; state = s; if (s === 'ok') okAt = Date.now(); paint(); }
     realFetch('https://' + TEST_HOST + '/rest/v1/rpc/fn_pr7rd_marker', { method: 'POST',
       headers: { 'apikey': window.YUGYM_CONFIG.anonKey, 'Authorization': 'Bearer ' + window.YUGYM_CONFIG.anonKey, 'Content-Type': 'application/json' }, body: '{}' })
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -115,7 +116,7 @@ window.YUGYM_CONFIG = { url: '__URL__', anonKey: '__ANON__', lineLiffId: '', lin
       })
       .catch(function () { settle('fail'); });
   }
-  window.__pr7Gate = { state: function () { return state; }, seen: seen };
+  window.__pr7Gate = { state: function () { return state; }, open: isOpen, seen: seen };
   if (location.protocol !== 'http:' || !/^(127\.0\.0\.1|localhost|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(location.hostname)) {
     window.YUGYM_CONFIG = null;
     state = 'fail';

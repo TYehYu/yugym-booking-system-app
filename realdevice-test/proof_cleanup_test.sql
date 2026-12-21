@@ -2,7 +2,9 @@
 -- 先套用 setup_test.sql 再跑這支。用另一個本輪 pr7rd-proof、另一天 2027-03-02 做一份小資料，證明清理只認核准的確切 ID 和快照：
 --   A. 備註帶 PR7RD-R4 的預約只進待核對清單，不會自動進可清理清單。
 --   B. 核准只收待核對清單裡、測試帳號建立的確切 ID；不在清單、不是測試帳號建立、或整批裡有一筆不過，都不收。
---   C. 正常清理：只刪占位、核准的預約和它們快照裡的扣堂紀錄；沒核准的測試預約、無關預約和它的扣堂紀錄都留著；測試票放回原值；12/29 那 14 筆占位沒被碰。
+--   C. 正常清理：只刪占位、核准的預約和它們快照裡的扣堂紀錄；沒核准的測試預約、無關預約和它的扣堂紀錄都留著；測試票放回原值；
+--      本輪補的證明場地拿掉；清理期間預約表和場地表都在同一把鎖下；12/29 那 14 筆占位沒被碰。
+--   E. 場地：準備後被改過 → 整支停、場地留著；有本輪以外的預約用到 → 清理照做、場地留著、那筆預約也留著。
 --   D. 占位改日期／改時段／改台號／被刪、核准後改期、核准後多一筆扣堂、本輪外用測試票扣堂、測試票狀態被改、測試票啟用時間被改：
 --      清理整支停，占位、預約、扣堂紀錄全部留著，被改的票券狀態和啟用時間也留著、不會被蓋回舊值。
 do $p$
@@ -22,11 +24,12 @@ begin
   select sessions_remaining into pt0 from member_tickets where id=pt;
   select jsonb_agg(to_jsonb(b) order by b.id) into r4_before from bookings b where b.date='2026-12-29';
 
+  insert into venues(id,name,capacity,categories,active,sort_order) values ('zzpfv','證明場地',1,'["私人教練"]'::jsonb,false,99);
   insert into public._vwh_rd_run(run_id, started_at, seed_ids, tester_uids, tickets, venues, test_date) values (v_run, now(),
     array['zzpf-s1','zzpf-s2','zzpf-s3'], array[v_fd, v_mem],
     jsonb_build_object(pt, jsonb_build_object('before',(select to_jsonb(t) from member_tickets t where id=pt),'after_setup',(select to_jsonb(t) from member_tickets t where id=pt)),
                        sf, jsonb_build_object('before',(select to_jsonb(t) from member_tickets t where id=sf),'after_setup',(select to_jsonb(t) from member_tickets t where id=sf))),
-    '{"added":[],"after_setup":{}}'::jsonb, v_date);
+    jsonb_build_object('added', '["zzpfv"]'::jsonb, 'after_setup', jsonb_build_object('zzpfv', (select to_jsonb(v) from venues v where v.id='zzpfv'))), v_date);
   insert into bookings(id,member_id,coach_id,category,date,start_time,duration,status,venue_unit,note) values
     ('zzpf-s1',null,'e_admin','私人教練',v_date,'10:00',60,'booked','multi_1','證明占位'),
     ('zzpf-s2',null,'e_admin','私人教練',v_date,'11:00',60,'booked','multi_2','證明占位'),
@@ -71,7 +74,7 @@ begin
   res := res || format('%s B5 T1 核准入清單，快照＝現在整列＋1 筆扣堂紀錄', case when ok then 'PASS' else 'FAIL' end);
 
   -- C、D：每個情境做完都回復，下一個情境從同一份資料開始
-  foreach sc in array array['C 正常清理','D1 占位改日期','D2 占位改時段','D3 占位改台號','D4 占位被刪','D5 核准後改期','D6 核准後多一筆扣堂','D7 本輪外用測試票扣堂','D8 測試票狀態被改','D9 測試票啟用時間被改'] loop
+  foreach sc in array array['C 正常清理','D1 占位改日期','D2 占位改時段','D3 占位改台號','D4 占位被刪','D5 核准後改期','D6 核准後多一筆扣堂','D7 本輪外用測試票扣堂','D8 測試票狀態被改','D9 測試票啟用時間被改','E1 場地準備後被改','E2 本輪外預約用到場地'] loop
     begin
       case sc
         when 'D1 占位改日期' then update bookings set date='2027-03-03' where id='zzpf-s1';
@@ -89,6 +92,12 @@ begin
           update member_tickets set sessions_remaining=sessions_remaining-1 where id=pt;
         when 'D8 測試票狀態被改' then update member_tickets set status='expired' where id=pt;
         when 'D9 測試票啟用時間被改' then update member_tickets set activated_at='2027-03-02 01:23:45+00' where id=sf;
+        when 'E1 場地準備後被改' then update venues set name='證明場地（改過）' where id='zzpfv';
+        when 'E2 本輪外預約用到場地' then
+          alter table bookings disable trigger trg_bookings_venue_whole_hour;
+          insert into bookings(id,member_id,coach_id,category,date,start_time,duration,status,venue_unit,note) values
+            ('zzpf-u3',null,'e_admin','私人教練','2027-03-10','10:00',60,'booked','zzpfv_1','本輪外用證明場地');
+          alter table bookings enable trigger trg_bookings_venue_whole_hour;
         else null;
       end case;
       begin
@@ -96,14 +105,19 @@ begin
         m := '清理完成';
       exception when others then m := '整支停：'||sqlerrm;
       end;
-      if sc='C 正常清理' then
+      if sc in ('C 正常清理','E2 本輪外預約用到場地') then
         ok := m='清理完成'
+          and exists (select 1 from pg_locks where pid=pg_backend_pid() and granted and mode='ShareRowExclusiveLock' and relation='public.venues'::regclass)
+          and exists (select 1 from pg_locks where pid=pg_backend_pid() and granted and mode='ShareRowExclusiveLock' and relation='public.bookings'::regclass)
+          and (case when sc='C 正常清理' then not exists (select 1 from venues where id='zzpfv')
+                    else exists (select 1 from venues where id='zzpfv') and exists (select 1 from bookings where id='zzpf-u3') end)
           and not exists (select 1 from bookings where id in ('zzpf-s1','zzpf-s2','zzpf-s3','zzpf-t1'))
           and not exists (select 1 from ticket_logs where id='zzpf-l1')
           and exists (select 1 from bookings where id='zzpf-t2')
           and exists (select 1 from bookings where id='zzpf-u1') and exists (select 1 from ticket_logs where id='zzpf-lu1')
           and (select sessions_remaining from member_tickets where id=pt)=pt0;
-        m := m || format('；剩下 T2=%s U1=%s U1扣堂=%s，私人教練票 %s 堂（原 %s）', 
+        m := m || format('；證明場地%s；預約表和場地表在同一把鎖下', case when exists (select 1 from venues where id='zzpfv') then '保留' else '已拿掉' end)
+               || format('；剩下 T2=%s U1=%s U1扣堂=%s，私人教練票 %s 堂（原 %s）', 
           (select count(*) from bookings where id='zzpf-t2'), (select count(*) from bookings where id='zzpf-u1'),
           (select count(*) from ticket_logs where id='zzpf-lu1'), (select sessions_remaining from member_tickets where id=pt), pt0);
       else
@@ -116,7 +130,8 @@ begin
           and (sc<>'D1 占位改日期' or exists (select 1 from bookings where id='zzpf-s1' and date='2027-03-03'))
           and (sc<>'D3 占位改台號' or exists (select 1 from bookings where id='zzpf-s1' and venue_unit='multi_3'))
           and (sc<>'D8 測試票狀態被改' or exists (select 1 from member_tickets where id=pt and status='expired'))
-          and (sc<>'D9 測試票啟用時間被改' or exists (select 1 from member_tickets where id=sf and activated_at='2027-03-02 01:23:45+00'));
+          and (sc<>'D9 測試票啟用時間被改' or exists (select 1 from member_tickets where id=sf and activated_at='2027-03-02 01:23:45+00'))
+          and (sc<>'E1 場地準備後被改' or exists (select 1 from venues where id='zzpfv' and name='證明場地（改過）'));
       end if;
       ok := ok and (select jsonb_agg(to_jsonb(b) order by b.id) from bookings b where b.date='2026-12-29') is not distinct from r4_before;
       if not ok then fails := fails + 1; end if;
@@ -126,6 +141,6 @@ begin
       if sqlerrm <> 'SCN_ROLLBACK' then fails := fails + 1; res := res || format('FAIL %s 例外：%s', sc, sqlerrm); end if;
     end;
   end loop;
-  fails := fails + (select count(*) from unnest(res) x where x like 'FAIL%' and x not like 'FAIL D%' and x not like 'FAIL C%');
+  fails := fails + (select count(*) from unnest(res) x where x like 'FAIL%' and x not like 'FAIL D%' and x not like 'FAIL C%' and x not like 'FAIL E%');
   raise exception E'PROOF_RESULT（故意整支回復，測試庫沒有留下任何東西）失敗 % 項\n%', fails, array_to_string(res, E'\n');
 end $p$;
