@@ -205,6 +205,7 @@ grant execute on function public.fn_pr7rd_marker() to anon, authenticated;
 -- 只刪可清理清單裡和快照一模一樣的預約，和快照裡記下的那幾筆扣堂紀錄（用扣堂紀錄 ID 刪，不用預約 ID 掃）。
 -- 票券只在「現在的值＝準備後的值＋快照扣堂紀錄的增減、而且沒有別人的紀錄或其他欄位變動」時才放回準備前的值，否則整支停下。
 -- 場地：準備時補的場地，在同一把鎖下核對整列和準備後快照一樣、沒有本輪以外的預約用到，才拿掉；被改過就整支停。
+-- 「有沒有預約用到」先用預約系統的 fn_venue_unit_norm 把台號轉成統一寫法再比，舊寫法（大小寫、空白、連字號、補零、只寫場地類型）也算用到。
 -- 其他欄位包含狀態和啟用時間：只要和準備後不一樣（例如被其他操作改成用完、退費、過期或啟用），就整支停下，不會覆蓋回舊值。
 drop function if exists public.fn_pr7rd_cleanup(boolean);
 create or replace function public.fn_pr7rd_cleanup(p_apply boolean, p_run text default 'pr7rd-r4-20261221') returns table(項目 text, 內容 text) language plpgsql security definer set search_path to 'public','pg_catalog' as $f$
@@ -215,6 +216,8 @@ begin
   if (select md5(system_identifier::text) from pg_control_system())<>'dd3f15b319b142c234259b5746560bc2' then raise exception 'TEST_ONLY'; end if;
   select * into r from public._vwh_rd_run where run_id=p_run and closed_at is null;
   if r.run_id is null then raise exception '找不到未結束的本輪 %', p_run; end if;
+  -- 場地有沒有被用到，台號先用和預約系統相同的 fn_venue_unit_norm 轉成統一寫法再比（'Multi 2'、'MULTI-02'、' multi ' 都算 multi）
+  if to_regprocedure('public.fn_venue_unit_norm(text)') is null then raise exception '找不到預約系統的台號轉換規則 fn_venue_unit_norm，停止'; end if;
   if p_apply then
     -- 鎖定：清理期間清單、扣堂紀錄、兩張票、預約表、場地表都不能再被別人新增或修改，所有核對和刪除都在這把鎖下做
     lock table public._vwh_rd_ids in share row exclusive mode;
@@ -253,7 +256,7 @@ begin
   for vid in select jsonb_array_elements_text(r.venues->'added') loop
     if (select to_jsonb(v) from venues v where v.id=vid) is distinct from (r.venues->'after_setup'->vid) then
       problems := problems || format('場地 %s 在準備後被改過', vid); 項目:='場地對不上，停'; 內容:=vid; return next;
-    elsif exists (select 1 from bookings b where not (b.id = any(ids)) and (b.venue_unit = vid or b.venue_unit like vid||'\_%')) then
+    elsif exists (select 1 from bookings b where not (b.id = any(ids)) and (public.fn_venue_unit_norm(b.venue_unit) = vid or public.fn_venue_unit_norm(b.venue_unit) like vid||'\_%')) then
       項目:='場地保留（還有本輪以外的預約用到）'; 內容:=vid; return next;
     else
       vdel := vdel || vid; 項目:='場地拿掉（本輪補的）'; 內容:=vid; return next;
@@ -275,7 +278,7 @@ begin
   -- 場地：只刪上面判定要拿掉的，刪的當下再核對一次整列和準備後快照一樣、沒有任何預約用到，筆數不對就整支停
   foreach vid in array vdel loop
     delete from venues v where v.id = vid and to_jsonb(v) is not distinct from (r.venues->'after_setup'->vid)
-      and not exists (select 1 from bookings b where b.venue_unit = v.id or b.venue_unit like v.id||'\_%');
+      and not exists (select 1 from bookings b where public.fn_venue_unit_norm(b.venue_unit) = v.id or public.fn_venue_unit_norm(b.venue_unit) like v.id||'\_%');
     get diagnostics n = row_count;
     if n <> 1 then raise exception '場地 % 刪除前核對不符，停止', vid; end if;
   end loop;

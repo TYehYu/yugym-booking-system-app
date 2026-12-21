@@ -5,6 +5,7 @@
 --   C. 正常清理：只刪占位、核准的預約和它們快照裡的扣堂紀錄；沒核准的測試預約、無關預約和它的扣堂紀錄都留著；測試票放回原值；
 --      本輪補的證明場地拿掉；清理期間預約表和場地表都在同一把鎖下；12/29 那 14 筆占位沒被碰。
 --   E. 場地：準備後被改過 → 整支停、場地留著；有本輪以外的預約用到 → 清理照做、場地留著、那筆預約也留著。
+--      用到的預約是舊寫法（'ZZPFV-01'、' Zzpfv ' 只寫場地類型、'zzpfv 1'）也一樣算用到，台號照預約系統的 fn_venue_unit_norm 轉換後比。
 --   D. 占位改日期／改時段／改台號／被刪、核准後改期、核准後多一筆扣堂、本輪外用測試票扣堂、測試票狀態被改、測試票啟用時間被改：
 --      清理整支停，占位、預約、扣堂紀錄全部留著，被改的票券狀態和啟用時間也留著、不會被蓋回舊值。
 do $p$
@@ -74,7 +75,7 @@ begin
   res := res || format('%s B5 T1 核准入清單，快照＝現在整列＋1 筆扣堂紀錄', case when ok then 'PASS' else 'FAIL' end);
 
   -- C、D：每個情境做完都回復，下一個情境從同一份資料開始
-  foreach sc in array array['C 正常清理','D1 占位改日期','D2 占位改時段','D3 占位改台號','D4 占位被刪','D5 核准後改期','D6 核准後多一筆扣堂','D7 本輪外用測試票扣堂','D8 測試票狀態被改','D9 測試票啟用時間被改','E1 場地準備後被改','E2 本輪外預約用到場地'] loop
+  foreach sc in array array['C 正常清理','D1 占位改日期','D2 占位改時段','D3 占位改台號','D4 占位被刪','D5 核准後改期','D6 核准後多一筆扣堂','D7 本輪外用測試票扣堂','D8 測試票狀態被改','D9 測試票啟用時間被改','E1 場地準備後被改','E2 本輪外預約用到場地','E3 舊寫法 ZZPFV-01 用到場地','E4 舊寫法只寫場地類型用到場地','E5 舊寫法 zzpfv 1 用到場地'] loop
     begin
       case sc
         when 'D1 占位改日期' then update bookings set date='2027-03-03' where id='zzpf-s1';
@@ -98,6 +99,12 @@ begin
           insert into bookings(id,member_id,coach_id,category,date,start_time,duration,status,venue_unit,note) values
             ('zzpf-u3',null,'e_admin','私人教練','2027-03-10','10:00',60,'booked','zzpfv_1','本輪外用證明場地');
           alter table bookings enable trigger trg_bookings_venue_whole_hour;
+        when 'E3 舊寫法 ZZPFV-01 用到場地', 'E4 舊寫法只寫場地類型用到場地', 'E5 舊寫法 zzpfv 1 用到場地' then
+          alter table bookings disable trigger trg_bookings_venue_whole_hour;
+          insert into bookings(id,member_id,coach_id,category,date,start_time,duration,status,venue_unit,note) values
+            ('zzpf-u3',null,'e_admin','私人教練','2027-03-10','10:00',60,'booked',
+             case sc when 'E3 舊寫法 ZZPFV-01 用到場地' then 'ZZPFV-01' when 'E4 舊寫法只寫場地類型用到場地' then ' Zzpfv ' else 'zzpfv 1' end, '本輪外舊寫法');
+          alter table bookings enable trigger trg_bookings_venue_whole_hour;
         else null;
       end case;
       begin
@@ -105,7 +112,7 @@ begin
         m := '清理完成';
       exception when others then m := '整支停：'||sqlerrm;
       end;
-      if sc in ('C 正常清理','E2 本輪外預約用到場地') then
+      if sc = 'C 正常清理' or sc like 'E2%' or sc like 'E3%' or sc like 'E4%' or sc like 'E5%' then
         ok := m='清理完成'
           and exists (select 1 from pg_locks where pid=pg_backend_pid() and granted and mode='ShareRowExclusiveLock' and relation='public.venues'::regclass)
           and exists (select 1 from pg_locks where pid=pg_backend_pid() and granted and mode='ShareRowExclusiveLock' and relation='public.bookings'::regclass)
