@@ -1,21 +1,42 @@
 # PR #7 真機點驗用候選版（只連測試專案 yugym-sprint3-test，絕不連正式庫）。
 # 這個分支（claude/venue-whole-hour-rc）只給點驗，不要合併、不要推到 master。
 #
-# 用法（Windows 桌機，跟手機連同一個 Wi-Fi）：
-#   1. 在這個資料夾按右鍵 → 「在終端機中開啟」，輸入：
-#        powershell -ExecutionPolicy Bypass -File .\serve-candidate-test.ps1
-#   2. Windows 防火牆問要不要允許，選「允許」（私人網路）。
-#   3. 視窗會印出網址：桌機開 http://127.0.0.1:8766/ ，手機開 http://<這台電腦的IP>:8766/
-#   4. 點驗完關掉這個視窗就停了。
-# 畫面最上面有一條紅色橫幅「測試專案 kucvx… 候選版」，沒看到就不要送任何預約。
+# 桌機點驗（預設只開本機 127.0.0.1，同網路的其他裝置連不到）：
+#   powershell -ExecutionPolicy Bypass -File .\serve-candidate-test.ps1
+#   → 桌機開 http://127.0.0.1:8766/
+# 手機點驗（只開你指定的那一個私人網路 IP；不指定就不開給手機）：
+#   powershell -ExecutionPolicy Bypass -File .\serve-candidate-test.ps1 -PhoneIP 192.168.1.23
+#   → 桌機和手機都開 http://192.168.1.23:8766/ （這時 127.0.0.1 不開）
+#   IP 必須是這台電腦自己的、屬於 10.x / 172.16–31.x / 192.168.x 私人網段，否則腳本會停。
+# 只送出白名單裡的檔案（index.html、config.js、sw.js、manifest.json、兩個 icon、img 資料夾裡的圖片），其他一律 404。
+# 瀏覽器只准連測試專案（伺服器送 Content-Security-Policy 的 connect-src），連正式庫的請求會被瀏覽器擋下。
+# 畫面底部的條：紅色＝還沒確認；綠色＝已用只存在測試庫的函式確認連到本輪測試庫。不是綠色就不要送任何預約。
+param([string]$PhoneIP = "")
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Repo = Split-Path -Parent $Here
 $Port = 8766
-$TestUrl = "https://kucvxpjatptfckhlxptj.supabase.co"
+$TestHost = "kucvxpjatptfckhlxptj.supabase.co"
+$TestUrl = "https://$TestHost"
 $TestAnon = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt1Y3Z4cGphdHB0ZmNraGx4cHRqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQxODQ4MDEsImV4cCI6MjA5OTc2MDgwMX0.T6ztLSdX0rRXKMzg9LYgL3emjLqtGjb1ey5Mjjl05BU"
+$RunId = "pr7rd-r4-20261221"
 
-# 只把網站需要的檔案複製到暫存資料夾，config.js 換成測試專案、關掉離線快取（sw.js 空的）
+# 1. 決定要開哪個介面
+$Bind = [System.Net.IPAddress]::Loopback
+$HostOk = @("127.0.0.1:$Port", "localhost:$Port")
+if ($PhoneIP -ne "") {
+  $Ip = $null
+  if (-not [System.Net.IPAddress]::TryParse($PhoneIP, [ref]$Ip) -or $Ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { throw "PhoneIP 不是 IPv4：$PhoneIP" }
+  $B = $Ip.GetAddressBytes()
+  $Private = ($B[0] -eq 10) -or ($B[0] -eq 172 -and $B[1] -ge 16 -and $B[1] -le 31) -or ($B[0] -eq 192 -and $B[1] -eq 168)
+  if (-not $Private) { throw "PhoneIP 不是私人網路位址（10.x、172.16–31.x、192.168.x）：$PhoneIP" }
+  $Mine = @(Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { $_.IPAddress })
+  if ($Mine -notcontains $PhoneIP) { throw "這台電腦沒有 $PhoneIP 這個位址。這台電腦的位址：$($Mine -join ', ')" }
+  $Bind = $Ip
+  $HostOk = @("${PhoneIP}:$Port")
+}
+
+# 2. 在暫存資料夾組出網站：只複製需要的檔案；config.js 換成只連測試專案；sw.js 是空的（不做離線快取）
 $Site = Join-Path $env:TEMP "yugym-pr7-candidate"
 if (Test-Path $Site) { Remove-Item -Recurse -Force $Site }
 New-Item -ItemType Directory -Path $Site | Out-Null
@@ -24,44 +45,121 @@ if (Test-Path (Join-Path $Repo "img")) { Copy-Item -Recurse (Join-Path $Repo "im
 Set-Content -Path (Join-Path $Site "sw.js") -Value "" -Encoding UTF8
 $Ver = (Select-String -Path (Join-Path $Site "index.html") -Pattern "^const APP_VERSION = '([^']+)'" | Select-Object -First 1).Matches[0].Groups[1].Value
 if ($Ver -notmatch '^\d{6}\.\d{4}$') { throw "讀不到版號" }
-$Config = @"
-window.YUGYM_CONFIG = { url: '$TestUrl', anonKey: '$TestAnon', lineLiffId: '', lineLoginChannelId: '' };
-(function(){
-  if (window.YUGYM_CONFIG.url.indexOf('kucvxpjatptfckhlxptj') < 0) { document.write('<h1 style=\"color:red\">不是測試專案，停止</h1>'); throw new Error('NOT_TEST'); }
-  document.addEventListener('DOMContentLoaded', function(){
-    var b=document.createElement('div');
-    b.textContent='測試專案 kucvxpjatptfckhlxptj ・ PR #7 候選版 v$Ver ・ 只用測試帳號與假資料';
-    b.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:#b5372e;color:#fff;font:600 12px/1.4 sans-serif;text-align:center;padding:4px 6px;pointer-events:none;';
-    document.body.appendChild(b);
+$Config = @'
+window.YUGYM_CONFIG = { url: '__URL__', anonKey: '__ANON__', lineLiffId: '', lineLoginChannelId: '' };
+(function () {
+  var TEST_HOST = '__HOST__', RUN = '__RUN__', VER = '__VER__';
+  var seen = { test: 0, blocked: 0, other: 0 };
+  function hostOf(u) { try { return new URL(String(u && u.url || u), location.href).host; } catch (e) { return ''; } }
+  function gate(u) {
+    var h = hostOf(u);
+    if (h === TEST_HOST) { seen.test++; return true; }
+    if (/supabase\.(co|in)$/.test(h) || h.indexOf('rlpiomzplckzqnqrvrwc') >= 0) { seen.blocked++; return false; }
+    seen.other++; return true;
+  }
+  var realFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    if (!gate(input)) return Promise.reject(new Error('PR7_TEST_ONLY: 擋下非測試專案的連線 ' + hostOf(input)));
+    return realFetch(input, init);
+  };
+  var RealWS = window.WebSocket;
+  window.WebSocket = function (u, p) { if (!gate(u)) throw new Error('PR7_TEST_ONLY'); return p === undefined ? new RealWS(u) : new RealWS(u, p); };
+  window.WebSocket.prototype = RealWS.prototype;
+  var bar, ok = false, clientHost = '';
+  function paint() {
+    if (!bar) return;
+    bar.style.background = ok ? '#2f6b3f' : '#b5372e';
+    bar.textContent = (ok ? '已確認連到測試專案 ' + TEST_HOST + '（本輪 ' + RUN + '）'
+                          : '還沒確認連到測試專案，先不要送任何預約') +
+      ' ・ PR #7 候選版 v' + VER + ' ・ 用戶端連線：' + (clientHost || '未知') +
+      ' ・ 測試庫請求 ' + seen.test + '、擋下 ' + seen.blocked;
+  }
+  function verify() {
+    try { var c = (typeof sb !== 'undefined' && sb) ? (sb.supabaseUrl || (sb.rest && sb.rest.url) || '') : ''; clientHost = hostOf(c); } catch (e) { clientHost = ''; }
+    realFetch('https://' + TEST_HOST + '/rest/v1/rpc/fn_pr7rd_marker', { method: 'POST',
+      headers: { 'apikey': window.YUGYM_CONFIG.anonKey, 'Authorization': 'Bearer ' + window.YUGYM_CONFIG.anonKey, 'Content-Type': 'application/json' }, body: '{}' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { ok = !!(j && j.run_id === RUN && j.project === 'yugym-sprint3-test' && clientHost === TEST_HOST); paint(); })
+      .catch(function () { ok = false; paint(); });
+  }
+  if (location.protocol !== 'http:' || !/^(127\.0\.0\.1|localhost|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(location.hostname)) {
+    window.YUGYM_CONFIG = null;
+    document.write('<div style="position:fixed;inset:0;z-index:2147483647;background:#b5372e;color:#fff;font:600 18px/1.6 sans-serif;padding:32px">請用 serve-candidate-test.ps1 開啟。</div>');
+    try { window.stop(); } catch (e) {}
+    return;
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    bar = document.createElement('div');
+    bar.id = 'pr7-test-bar';
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;color:#fff;font:600 12px/1.4 sans-serif;text-align:center;padding:4px 6px;pointer-events:none;';
+    document.body.appendChild(bar);
+    paint();
+    setTimeout(verify, 500);
+    setInterval(paint, 2000);
+    setInterval(verify, 60000);
   });
 })();
-"@
+'@
+$Config = $Config.Replace('__URL__', $TestUrl).Replace('__ANON__', $TestAnon).Replace('__HOST__', $TestHost).Replace('__RUN__', $RunId).Replace('__VER__', $Ver)
 Set-Content -Path (Join-Path $Site "config.js") -Value $Config -Encoding UTF8
 
-$Mime = @{ ".html"="text/html; charset=utf-8"; ".js"="text/javascript; charset=utf-8"; ".json"="application/json; charset=utf-8"; ".png"="image/png"; ".jpg"="image/jpeg"; ".jpeg"="image/jpeg"; ".svg"="image/svg+xml"; ".webp"="image/webp" }
-$Listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $Port)
+# 3. 檔案白名單：網址路徑完全相符才送，其他一律 404
+$Files = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::Ordinal)
+foreach ($f in @("index.html","config.js","sw.js","manifest.json","icon-192.png","icon-512.png")) { $Files["/$f"] = Join-Path $Site $f }
+$Files["/"] = Join-Path $Site "index.html"
+$ImgExt = @(".png",".jpg",".jpeg",".svg",".webp",".gif")
+$ImgDir = Join-Path $Site "img"
+if (Test-Path $ImgDir) {
+  $SitePrefix = ([System.IO.Path]::GetFullPath($Site)).TrimEnd('\') + '\'
+  Get-ChildItem -Path $ImgDir -Recurse -File | Where-Object { $ImgExt -contains $_.Extension.ToLowerInvariant() } | ForEach-Object {
+    $Rel = $_.FullName.Substring($SitePrefix.Length).Replace('\', '/')
+    if ($Rel -match '^[A-Za-z0-9._/-]+$') { $Files["/$Rel"] = $_.FullName }
+  }
+}
+$Mime = @{ ".html"="text/html; charset=utf-8"; ".js"="text/javascript; charset=utf-8"; ".json"="application/json; charset=utf-8"; ".png"="image/png"; ".jpg"="image/jpeg"; ".jpeg"="image/jpeg"; ".svg"="image/svg+xml"; ".webp"="image/webp"; ".gif"="image/gif" }
+$Csp = "connect-src 'self' $TestUrl wss://$TestHost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
+function Send($Stream, [int]$Status, [string]$Reason, [string]$Type, [byte[]]$Body, [bool]$HeadOnly) {
+  $H = "HTTP/1.1 $Status $Reason`r`nContent-Type: $Type`r`nContent-Length: $($Body.Length)`r`nCache-Control: no-store`r`nX-Content-Type-Options: nosniff`r`nReferrer-Policy: no-referrer`r`nContent-Security-Policy: $Csp`r`nConnection: close`r`n`r`n"
+  $Hb = [System.Text.Encoding]::ASCII.GetBytes($H)
+  $Stream.Write($Hb, 0, $Hb.Length)
+  if (-not $HeadOnly) { $Stream.Write($Body, 0, $Body.Length) }
+}
+
+# 4. 啟動
+$Listener = [System.Net.Sockets.TcpListener]::new($Bind, $Port)
 $Listener.Start()
-Write-Host "PR #7 候選版 v$Ver（測試專案）已啟動。"
-Write-Host "桌機： http://127.0.0.1:$Port/"
-Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | ForEach-Object { Write-Host ("手機（同一個 Wi-Fi）： http://" + $_.IPAddress + ":$Port/") }
-Write-Host "點驗完關掉這個視窗即停止。"
-$RootPath = [System.IO.Path]::GetFullPath($Site)
+Write-Host "PR #7 候選版 v$Ver（只連測試專案 $TestHost，本輪 $RunId）已啟動。"
+if ($PhoneIP -eq "") {
+  Write-Host "只開本機：桌機開 http://127.0.0.1:$Port/"
+  $Cand = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -match '^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)' } | ForEach-Object { $_.IPAddress })
+  if ($Cand.Count -gt 0) { Write-Host ("要給手機點驗，關掉這個視窗後改用 -PhoneIP 指定這台電腦的私人網路位址，例如：" + ($Cand -join '、')) }
+} else {
+  Write-Host "只開 $PhoneIP：桌機和手機都開 http://${PhoneIP}:$Port/ （127.0.0.1 不開）"
+}
+Write-Host "畫面底部要是綠色「已確認連到測試專案」才開始點驗。點驗完關掉這個視窗即停止。"
+
+$Bad = [System.Text.Encoding]::UTF8.GetBytes("Not found")
 while ($true) {
   $Client = $Listener.AcceptTcpClient()
   try {
+    $Client.ReceiveTimeout = 5000
     $Stream = $Client.GetStream()
     $Buf = New-Object byte[] 8192
     $Read = $Stream.Read($Buf, 0, $Buf.Length)
     if ($Read -le 0) { continue }
-    $Line = ([System.Text.Encoding]::ASCII.GetString($Buf, 0, $Read) -split "`r?`n")[0]
-    $Parts = $Line -split " "
-    $Path = if ($Parts.Length -ge 2) { [System.Uri]::UnescapeDataString($Parts[1].Split("?")[0]) } else { "/" }
-    if ($Path -eq "/" -or $Path -eq "") { $Path = "/index.html" }
-    $File = [System.IO.Path]::GetFullPath((Join-Path $Site ($Path.TrimStart("/").Replace("/", [System.IO.Path]::DirectorySeparatorChar))))
-    if (!$File.StartsWith($RootPath) -or !(Test-Path $File -PathType Leaf)) { $Status = 404; $Type = "text/plain; charset=utf-8"; $Body = [System.Text.Encoding]::UTF8.GetBytes("Not found") }
-    else { $Status = 200; $Ext = [System.IO.Path]::GetExtension($File).ToLowerInvariant(); $Type = if ($Mime.ContainsKey($Ext)) { $Mime[$Ext] } else { "application/octet-stream" }; $Body = [System.IO.File]::ReadAllBytes($File) }
-    $Reason = if ($Status -eq 200) { "OK" } else { "Not Found" }
-    $Head = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $Status $Reason`r`nContent-Type: $Type`r`nContent-Length: $($Body.Length)`r`nCache-Control: no-store`r`nConnection: close`r`n`r`n")
-    $Stream.Write($Head, 0, $Head.Length); $Stream.Write($Body, 0, $Body.Length)
+    $Lines = [System.Text.Encoding]::ASCII.GetString($Buf, 0, $Read) -split "`r?`n"
+    $Parts = $Lines[0] -split " "
+    $HostHeader = ""
+    foreach ($L in $Lines) { if ($L -match '^(?i)host:\s*(\S+)\s*$') { $HostHeader = $Matches[1].ToLowerInvariant(); break } }
+    if ($Parts.Length -lt 3 -or ($Parts[0] -ne "GET" -and $Parts[0] -ne "HEAD")) { Send $Stream 405 "Method Not Allowed" "text/plain; charset=utf-8" $Bad $false; continue }
+    if ($HostOk -notcontains $HostHeader) { Send $Stream 403 "Forbidden" "text/plain; charset=utf-8" $Bad $false; continue }
+    $Target = $Parts[1].Split("?")[0].Split("#")[0]
+    $HeadOnly = ($Parts[0] -eq "HEAD")
+    if (-not ($Target -match '^/[A-Za-z0-9._/-]*$') -or -not $Files.ContainsKey($Target)) { Send $Stream 404 "Not Found" "text/plain; charset=utf-8" $Bad $HeadOnly; continue }
+    $File = $Files[$Target]
+    $Ext = [System.IO.Path]::GetExtension($File).ToLowerInvariant()
+    $Type = if ($Mime.ContainsKey($Ext)) { $Mime[$Ext] } else { "application/octet-stream" }
+    Send $Stream 200 "OK" $Type ([System.IO.File]::ReadAllBytes($File)) $HeadOnly
   } catch {} finally { $Client.Close() }
 }
