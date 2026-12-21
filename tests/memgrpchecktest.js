@@ -8,20 +8,23 @@ let pass=0,fail=0;
 const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
 const grabFn=n=>{const i=src.indexOf('function '+n+'(');if(i<0)return'';let d=0;for(let k=src.indexOf('{',i);k<src.length;k++){if(src[k]==='{')d++;else if(src[k]==='}'){d--;if(!d)return src.slice(i,k+1);}}return'';};
 
-ok('★ 掃碼候選課含團課（本人名額還沒簽到/請假的）',
-   /const _grpSelfLeft=b=>\{/.test(src)
-   && /seatKeys\(b\)\.some\(k=>seatMid\(k\)===String\(SESSION\.id\)&&\['checked_in','leave'\]\.indexOf\(att\[k\]\|\|''\)<0\)/.test(src));
+/* 2026-12-21 使用者：「已經移除會員掃碼簽到的功能 所以可以刪除了」——
+   掃碼那條路（含掃碼分流到團課簽到的 memberGroupCheckin）整套拿掉；團課簽到改由課卡按鈕守住同樣的規則。 */
+ok('★ 會員掃碼簽到整套移除（掃碼視窗、掃碼頁、會員碼、go=scan 入口）',
+   !/function openMemberScanModal\(/.test(src) && !/PAGES\.member_scan_checkin\s*=/.test(src)
+   && !/MEMBER_QR_CODE/.test(src) && !/go==='scan'/.test(src) && !/function memberGroupCheckin\(/.test(src));
+ok('★ 員工掃碼打卡還在（員工碼、掃碼頁、開相機）',
+   /const STAFF_QR_CODE='YUGYM-STAFF-CHECKIN'/.test(src) && /PAGES\.scan_checkin=async function\(\)\{/.test(src)
+   && /function openStaffScanModal\(\)\{/.test(src) && /async function startScan\(\)\{/.test(src)
+   && /if\(val===STAFF_QR_CODE\)\{ _scanBusy=true; stopScan\(\); doScanPunch\(\); \}/.test(grabFn('handleScanValue')));
 ok('★ 團課簽到走 RPC（不動前端 dbPut）',
-   /sb\.rpc\('fn_member_group_checkin',\{p_booking_id:b\.id\}\)/.test(grabFn('memberGroupCheckin')));
-ok('★ 單堂與多堂挑選兩條路都分流到團課簽到',
-   /if\(bkIsGroup\(c0\)\)\{ await memberGroupCheckin\(c0\); return; \}/.test(src)
-   && /if\(b&&bkIsGroup\(b\)\)\{ await memberGroupCheckin\(b\); return; \}/.test(src));
+   /sb\.rpc\('fn_member_group_checkin',\{p_booking_id:id\}\)/.test(grabFn('memGrpCardCheckin')));
 ok('★ 錯誤碼有人話（太早／已結束／已簽過／不在名單）',
-   /尚未開放簽到（課程開始前 30 分鐘起）/.test(grabFn('memberGroupCheckin'))
-   && /這堂課已結束，請洽櫃檯補簽/.test(grabFn('memberGroupCheckin'))
-   && /這堂課已簽到過了/.test(grabFn('memberGroupCheckin')));
+   /尚未開放簽到（課程開始前 30 分鐘起）/.test(grabFn('memGrpCardCheckin'))
+   && /這堂課已結束，請洽櫃檯補簽/.test(grabFn('memGrpCardCheckin'))
+   && /這堂課已簽到過了/.test(grabFn('memGrpCardCheckin')));
 ok('　　第二個名額的訊息標名額序', /（第 \$\{data\.seat\} 個名額）/.test(src));
-ok('　　簽完清快取（行事曆與名單立即反映）', /dbCacheClear\(\['bookings'\]\);/.test(grabFn('memberGroupCheckin')));
+ok('　　簽完清快取（行事曆與名單立即反映）', /dbCacheClear\(\['bookings'\]\);/.test(grabFn('memGrpCardCheckin')));
 /* 2026-08-05 使用者補充：「目前會員統一都是點選課卡選簽到，就沒有掃碼了」——
    課卡按鈕也接上（原本被「團課由教練點名」擋住）。 */
 ok('★ 課卡的簽到鈕也接團課（看自己名額，不看整堂 status）',
