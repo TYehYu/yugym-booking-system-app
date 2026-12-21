@@ -13333,6 +13333,10 @@ button.tdl-row:hover{background:#ECF1E3;border-color:var(--green);}
 /* 付款方式（2026-08-03）：現金＝綠、匯款＝金（匯款要對帳，醒目一階） */
 .mc-rev-pay{flex:none;font-size:11px;font-weight:600;padding:1px 7px;border-radius:var(--radius-full);background:#eef4ee;color:#2f6b39;}
 .mc-rev-pay-tr{background:#f7efe0;color:#8a5e28;}
+.ui-final-home .uih-kpi button.uih-daily-log{width:100%;min-width:0;text-align:left;color:inherit;cursor:pointer;font:inherit}
+.ui-final-home .uih-kpi button.uih-daily-log:hover:not(:disabled){outline:1px solid #839882;outline-offset:-2px}
+.ui-final-home .uih-kpi button.uih-daily-log:focus-visible{outline:2px solid #3d624d;outline-offset:2px}
+.ui-final-home .uih-kpi .uih-daily-log-state{font-size:13px}
 /* 課程修改紀錄月曆（2026-08-04）：逐日筆數徽章，紅＝退款/退課、金＝調整 */
 .frc-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;}
 .frc-head{margin-bottom:6px;font-size:11px;color:var(--t3);text-align:center;}
@@ -18767,8 +18771,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.0015';
-const APP_VERSION_LABEL = 'v261222.0015';
+const APP_VERSION = '261222.0032';
+const APP_VERSION_LABEL = 'v261222.0032';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -28607,6 +28611,74 @@ function homeRosterSignature(date, shifts, staff){
   return JSON.stringify([a.sort(),b.sort()]);
 }
 
+function homeDailyLogAllowed(){
+  return isDeskLike()&&!isMobileLayout()&&(typeof HR08==='undefined'||!HR08.restricted);
+}
+function homeDailyLogCard(date, icon){
+  return '<button type="button" class="kr uih-daily-log" data-home-daily-log="'+escH(date)+'" aria-label="'+escH(date)+' 課程修改紀錄"><span class="kr-l">'+icon+'課程修改紀錄</span><span class="kr-n" data-home-log-value aria-live="polite">讀取中</span></button>';
+}
+function bindHomeDailyLog(button){
+  if(!button||!homeDailyLogAllowed())return;
+  const session=SESSION, date=button.dataset.homeDailyLog, label=button.querySelector('[data-home-log-value]');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!label)return;
+  let busy=false;
+  const live=()=>button.isConnected&&SESSION===session&&CUR_PAGE==='g_dashboard'&&homeDailyLogAllowed();
+  function state(value, count=false, disabled=false){
+    if(!live())return;
+    label.replaceChildren(document.createTextNode(String(value)));
+    if(count){const unit=document.createElement('small');unit.textContent='筆';label.append(unit);}
+    label.classList.toggle('uih-daily-log-state',!count);
+    button.disabled=disabled;
+  }
+  async function request(detail,offset){
+    const {data,error}=await sb.rpc('fn_home_course_log_day',{p_day:date,p_show_detail:detail,p_offset:offset});
+    if(error)throw error;
+    if(data?.day!==date||!Number.isSafeInteger(data.count)||data.count<0||!Array.isArray(data.rows))throw new Error('BAD_REPLY');
+    return data;
+  }
+  async function load(open){
+    if(busy||!live())return;
+    const focusAt=_ashModalEpoch;
+    busy=true;button.setAttribute('aria-busy','true');state('讀取中');
+    try{
+      const result=await request(open,0);
+      if(!live())return;
+      if(!open){state(result.count,true);return;}
+      const rows=[...result.rows];
+      while(rows.length<result.count&&live()){
+        const n=await request(true,rows.length);
+        if(n.count!==result.count||!n.rows.length)throw new Error('DAY_CHANGED');
+        rows.push(...n.rows);
+      }
+      if(rows.length!==result.count)throw new Error('DAY_CHANGED');
+      if(!live())return;
+      state(result.count,true);
+      if(_ashModalEpoch!==focusAt)return;
+      if(rows.length){
+        const D={tkMap:Object.create(null),memMap:Object.create(null),staffMap:Object.create(null)};
+        const logs=rows.map((r,i)=>{
+          const key=String(i);
+          D.tkMap[key]={member_id:key,plan_name:r.plan_name};
+          D.memMap[key]=r.member_name;
+          D.staffMap[key]=r.operator_name||'—';
+          return {...r,ticket_id:key,operator:key};
+        });
+        return finRefOpenDeskDay(date,D,logs,button,'返回首頁');
+      }
+      showModal('<div class="modal-title">課程修改紀錄</div><p>'+escH(date)+' 沒有紀錄</p><div class="modal-foot"><button type="button" class="btn btn-ghost">返回首頁</button></div>');
+      const bg=document.getElementById('modal-bg'), closeBtn=bg?.querySelector('button');
+      if(bg&&closeBtn){
+        const close=()=>{if(document.getElementById('modal-bg')!==bg)return;closeModal();if(live())button.focus({preventScroll:true});};
+        bg._grRequestClose=close;closeBtn.onclick=close;closeBtn.focus({preventScroll:true});
+      }
+    }catch(error){if(error?.code==='42501')state('無查看權限',false,true);else state('讀取失敗，可重試');}
+    finally{busy=false;button.removeAttribute('aria-busy');}
+  }
+  button.onclick=()=>void load(true);
+  void load(false);
+}
+
+
 PAGES.g_dashboard=async function(){
   const desktopHome=!isMobileLayout();
   const today=ymd(TODAY);
@@ -29657,7 +29729,7 @@ PAGES.g_dashboard=async function(){
           ⚠ 只拆桌機這一條；手機的 _revCard 保留（那邊沒有右欄面板）。
           ⚠ 要還原就把 `''` 換回原本那個三段陣列（_revCash／_revBank／_revOther 都還在算）。 */
        [OPS_TODO_IC.money,'今日營收',moneyTrust||`$${_fm(_revTotal)}`,''],
-      ].map(([ic,l,n,u])=>`<div class="kr"><span class="kr-l">${ic}${l}</span>`
+      ].map(([ic,l,n,u])=>l==='今日營收'&&desktopHome&&homeDailyLogAllowed()?homeDailyLogCard(date,ICONS.cal):`<div class="kr"><span class="kr-l">${ic}${l}</span>`
         +`<span class="kr-n">${n}${u?`<small>${u}</small>`:''}</span></div>`).join('')}</div>`;
   let alertBox=`<div class="mc-alertleft"><!--ALERTS--></div>`;
 
@@ -30723,6 +30795,7 @@ PAGES.g_dashboard=async function(){
      「不會回到左邊了，但是都會左右閃一下，很像瞬間回去左邊又回來」）——
      原本放在 setTimeout(...,0) 的掛載函式裡，那時候瀏覽器已經把 scrollLeft=0 的狀態畫出來，
      下一格才跳回去，看起來就是閃一下。緊接在 C.innerHTML 之後設定，畫面只會出現最終位置。 */
+  if(desktopHome)bindHomeDailyLog(C.querySelector('[data-home-daily-log]'));
   try{ admhRestoreChips(); }catch(_){}
   document.querySelectorAll('body>.mc-lotto-fab,body>.mc-req-fab,#mc-sidebar .mc-lotto-fab,#mc-sidebar .mc-req-fab').forEach(el=>el.remove());
   const _rail=document.getElementById('mc-sidebar');
@@ -86858,7 +86931,7 @@ function finRefMonthMove(d){
   window._finRefMonth=`${nd.getFullYear()}-${String(nd.getMonth()+1).padStart(2,'0')}`;
   finRefunds();
 }
-function finRefOpenDeskDay(ds,D,list,trigger){
+function finRefOpenDeskDay(ds,D,list,trigger,returnLabel='返回日曆'){
   const e=escH;
   const rows=list.map(l=>{
     const tk=D.tkMap[l.ticket_id]||{};
@@ -86878,7 +86951,7 @@ function finRefOpenDeskDay(ds,D,list,trigger){
      <div class="modal-title" id="drj-title">課程修改紀錄</div>
      <div class="drj-summary"><strong>${e(ds.replace(/-/g,'/'))}</strong><span>${list.length} 筆</span></div>
      <div class="drj-list" role="region" aria-label="明細" tabindex="0">${rows}</div>
-     <div class="modal-foot"><button class="btn btn-ghost drj-close" type="button">返回日曆</button></div>
+     <div class="modal-foot"><button class="btn btn-ghost drj-close" type="button">${e(returnLabel)}</button></div>
   </section>`);
   const bg=document.getElementById('modal-bg'), button=bg.querySelector('.drj-close');
   const close=()=>{
