@@ -10659,15 +10659,10 @@ body:has(#wtl-page),body:has(.cag-wrap){overscroll-behavior-y:none;}
 .m-v2 .mv2cal .mv2-card.other .mv2-gn{font-size:11px;letter-spacing:-.2px;}
 .m-v2 .mv2cal .mv2-gs{display:flex;gap:2px;flex-wrap:wrap;align-items:center;}
 .m-v2 .mv2cal .mv2-vc{font-size:11px;font-weight:800;color:var(--mv2-muted);}
-.m-v2 .mv2cal .mv2-vt{font-size:11px;font-weight:800;background:#EAE6DE;color:#3F453A;border-radius:3px;padding:0 4px;white-space:nowrap;}
 .m-v2 .mv2cal .mv2-stamp{font-size:11px;font-weight:800;border-radius:4px;padding:0 4px;}
 .m-v2 .mv2cal .st-done{background:#DCEBDD;color:#24412F;}
 .m-v2 .mv2cal .st-ns{background:#F7E4E1;color:#A22116;}
 .m-v2 .mv2cal .st-lv{background:#EDE6F5;color:#553481;}
-.m-v2 .mv2cal .mv2-sibocc{position:absolute;z-index:2;border:1.5px dashed #8A8F82;border-radius:3px;background:repeating-linear-gradient(135deg,rgba(0,0,0,.035) 0 6px,transparent 6px 12px);display:flex;flex-direction:column;justify-content:flex-start;gap:1px;padding:3px 4px;overflow:hidden;pointer-events:none;}
-.m-v2 .mv2cal .mv2-sibocc .t{font-size:11px;font-weight:800;color:var(--mv2-muted);}
-.m-v2 .mv2cal .mv2-sibocc .n{font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.m-v2 .mv2cal .mv2-sibocc .r{font-size:11px;color:var(--mv2-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .m-v2 .mv2cal .mv2-wgrid{display:grid;grid-template-columns:28px repeat(7,minmax(0,1fr));margin-top:6px;}
 .m-v2 .mv2cal .mv2-whd{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:44px;border:0;background:none;font:inherit;cursor:pointer;padding:0;color:inherit;}
 .m-v2 .mv2cal .mv2-whd i{font-style:normal;font-size:11px;color:var(--mv2-muted);}
@@ -18771,8 +18766,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1139';
-const APP_VERSION_LABEL = 'v261221.1139';
+const APP_VERSION = '261221.1151';
+const APP_VERSION_LABEL = 'v261221.1151';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -38859,7 +38854,7 @@ async function _cagRevalidate(sigBefore){
    「教室／額滿」提示寫在時間軸上）、七日只看自己的課。資料、權限、點開課卡都照正式版。
    和示範不同、由正式資料決定的地方（PR 說明裡有完整清單）：
    ・沒有 venue_unit 的預約放「場地未記錄」一欄（Dot 12/21），不塞進某台訓練架。
-   ・同一堂占兩個不相鄰的訓練架時，第二台畫虛線「同堂」（相鄰的照示範跨兩欄、標「2 台」）。
+   ・一堂課只用一個場地（魚太太 12/21：「不論1V1還是1V2 一堂課都是用一個場地」），每筆預約只畫在自己那一欄。
    ・點自己的課打開的是正式版的課卡（openCourseCard）；別人的課照正式版不能點。
    ・保留正式版右下角「＋ 預約時段」；七日多了換週的 ‹ ›（示範只有本週）。
    這一版只讀資料：不新增任何寫入，也不掛長按拖曳改期。 */
@@ -38957,37 +38952,25 @@ function mv2CoachCalHTML(o){
     }
     axis+=`<div style="height:${HOUR_H}px"${lab?` class="ax-${lab==='額滿'?'full':'grp'}" data-band="${lab}"`:''}>${h}:00${lab?`<em>${lab}</em>`:''}</div>`;
   }
-  /* 同行（同一堂占第二台）：mergeSiblingUnits 已把同類型的第二台併進主卡，從還沒併的 bookings 找回來 */
-  const sibsOf=r=>(bookings||[]).filter(b=>b&&b.sibling_of===r.id&&live(b)&&known.has(vu(b))&&vu(b)!==vu(r)&&vu(b).split('_')[0]===vu(r).split('_')[0]).map(idxOf);
-  const items=dayB.map(b=>{const s=timeToMin(b.start_time);return {b,s,e:s+(b.duration||60),i:idxOf(b),sib:sibsOf(b)};});
-  let cards='', ghosts='';
-  /* 同一欄、同一時間有兩張以上（例如「場地未記錄」兩堂、或時間錯開半小時）：並排各占一條，不互相蓋住（Dot 12/21 複驗）。
-     跨兩欄的卡（相鄰兩台）只要其中一欄有別的卡重疊，就改成主卡在原本那台、另一台畫「同堂」，好並排。 */
+  const items=dayB.map(b=>{const s=timeToMin(b.start_time);return {b,s,e:s+(b.duration||60),i:idxOf(b)};});
+  let cards='';
+  /* 同一欄、同一時間有兩張以上（正式版每半小時算容量，台號偶爾會重複；或「場地未記錄」兩堂）：
+     不互相蓋住（Dot 12/21 複驗）。錯開開始的像階梯——先開始的照樣全寬，晚開始的往右縮半欄疊上去，
+     先開始那張的上半截和左半邊都還露著；同時開始的左右並排各一份。 */
   items.sort((x,y)=>x.s-y.s||String(x.b.id).localeCompare(String(y.b.id)));
-  items.forEach(it=>{ it.all=[it.i,...it.sib].sort((p,q)=>p-q); it.span=it.all.length>1&&it.all.every((v,k)=>k===0||v===it.all[k-1]+1); });
-  const occOf=()=>{ const vOcc=Array.from({length:N},()=>[]);
-    items.forEach(it=>{ (it.span?it.all:[it.i]).forEach(c=>vOcc[c].push({it,ghost:false})); if(!it.span) it.sib.forEach(c=>vOcc[c].push({it,ghost:true})); });
-    return vOcc; };
-  const ovl=(a,b)=>a.it.s<b.it.e&&b.it.s<a.it.e;
-  let vOcc=occOf();
-  items.forEach(it=>{ if(it.span && it.all.some(c=>vOcc[c].some(o=>o.it!==it&&ovl(o,{it})))) it.span=false; });
-  vOcc=occOf();
-  const lane=new Map(); // key: id|col → [lane, lanes]
-  vOcc.forEach((list,c)=>{
-    list.sort((x,y)=>x.it.s-y.it.s||String(x.it.b.id).localeCompare(String(y.it.b.id)));
-    let cl=[], end=-1; const flush=()=>{ const ends=[]; cl.forEach(o=>{ let k=ends.findIndex(e=>e<=o.it.s); if(k<0){k=ends.length;ends.push(0);} ends[k]=o.it.e; o.k=k; }); const same=new Set(cl.map(o=>o.it.s)).size<cl.length; cl.forEach(o=>lane.set(o.it.b.id+'|'+c+(o.ghost?'g':''),[o.k,ends.length,same?'split':'step'])); cl=[]; };
-    list.forEach(o=>{ if(cl.length&&o.it.s>=end) flush(); cl.push(o); end=Math.max(end,o.it.e); }); if(cl.length) flush();
+  const lane=new Map();
+  Array.from({length:N},(_,c)=>items.filter(it=>it.i===c)).forEach(list=>{
+    let cl=[], end=-1;
+    const flush=()=>{ const ends=[]; cl.forEach(it=>{ let k=ends.findIndex(e=>e<=it.s); if(k<0){k=ends.length;ends.push(0);} ends[k]=it.e; it.k=k; });
+      const same=new Set(cl.map(it=>it.s)).size<cl.length; cl.forEach(it=>lane.set(it.b.id,[it.k,ends.length,same?'split':'step'])); cl=[]; };
+    list.forEach(it=>{ if(cl.length&&it.s>=end) flush(); cl.push(it); end=Math.max(end,it.e); }); if(cl.length) flush();
   });
-  /* 重疊時兩種擺法：同時開始的並排各一份（split）；錯開開始的像階梯（step）——先開始的那張照樣全寬，
-     晚開始的往右縮一半疊在上面，先開始那張的上半截和左半邊都還露著、點得到。 */
-  const pos=(col,span,ln)=>{ const [k,n,mode]=ln||[0,1,'split']; const cw=100/N;
-    if(n>1&&mode==='step'){ const off=cw*0.5*k/(n-1); return `left:calc(${col*cw+off}% + 2px);width:calc(${span*cw-off}% - 4px);z-index:${2+k}`; }
-    const w=cw/n; return `left:calc(${col*cw+k*w}% + 2px);width:calc(${span*cw/n}% - 4px)`; };
+  const pos=(col,ln)=>{ const [k,n,mode]=ln||[0,1,'split']; const cw=100/N;
+    if(n>1&&mode==='step'){ const off=cw*0.5*k/(n-1); return `left:calc(${col*cw+off}% + 2px);width:calc(${cw-off}% - 4px);z-index:${2+k}`; }
+    const w=cw/n; return `left:calc(${col*cw+k*w}% + 2px);width:calc(${w}% - 4px)`; };
   items.forEach(it=>{
     const {b}=it; const mine=isMineBk(b);
-    const all=it.all;
-    const span=it.span?all.length:1, left=it.span?all[0]:it.i;
-    const ln=lane.get(b.id+'|'+left)||[0,1];
+    const ln=lane.get(b.id)||[0,1,'split'];
     const top=yOf(it.s)+2, h=Math.max((it.e-it.s)/60*HOUR_H-4,18);
     const cid=bkCoachId(b);
     let name, sub='';
@@ -38998,21 +38981,19 @@ function mv2CoachCalHTML(o){
       name = cid ? `<span style="color:${coachFg(cid)}">${esc(coachName(cid))}</span>` : '自主訓練';
     }
     const st=stampOf(b);
-    const tag=`<span class="mv2-gs">${sub}${span>1?'<span class="mv2-vt">'+span+' 台</span>':''}${st?`<span class="mv2-stamp ${st[1]}">${st[0]}</span>`:''}</span>`;
-    const style=`top:${top}px;height:${h}px;${pos(left,span,ln)}`;
+    const tag=`<span class="mv2-gs">${sub}${st?`<span class="mv2-stamp ${st[1]}">${st[0]}</span>`:''}</span>`;
+    const style=`top:${top}px;height:${h}px;${pos(it.i,ln)}`;
     const lab=`${esc(b.start_time)} ${mine?esc(name):esc(coachName(cid)||'自主訓練')+' 的課'}`;
+    const dl=`data-unit="${it.i}" data-lane="${ln[0]}/${ln[1]}${ln[1]>1?' '+ln[2]:''}"`;
     cards+= mine
-      ? `<button type="button" class="mv2-card course-${bkCC(b)}" style="${style}" data-bid="${esc(b.id)}" data-unit="${it.span?all.join('+'):it.i}" data-lane="${ln[0]}/${ln[1]}${ln[1]>1?' '+ln[2]:''}" aria-label="${lab}" onclick="wtlCardClick('${esc(b.id)}',this)"><span class="mv2-gn">${esc(name)}</span>${tag}</button>`
-      : `<div class="mv2-card other course-${bkCC(b)}" style="${style}" data-lid="${esc(b.id)}" data-unit="${it.span?all.join('+'):it.i}" data-lane="${ln[0]}/${ln[1]}${ln[1]>1?' '+ln[2]:''}" aria-label="${lab}"><span class="mv2-gn">${name}</span>${tag}</div>`;
-    if(!it.span) it.sib.forEach(si=>{
-      ghosts+=`<div class="mv2-sibocc" data-sib-of="${esc(b.id)}" style="top:${top}px;height:${h}px;${pos(si,1,lane.get(b.id+'|'+si+'g'))}"><span class="t">同堂</span><span class="n">${mine?esc(name):esc(coachName(cid))}</span><span class="r">主卡在${cols[it.i][1]}${cols[it.i][2]==='\u00a0'?'':' '+cols[it.i][2]}</span></div>`;
-    });
+      ? `<button type="button" class="mv2-card course-${bkCC(b)}" style="${style}" data-bid="${esc(b.id)}" ${dl} aria-label="${lab}" onclick="wtlCardClick('${esc(b.id)}',this)"><span class="mv2-gn">${esc(name)}</span>${tag}</button>`
+      : `<div class="mv2-card other course-${bkCC(b)}" style="${style}" data-lid="${esc(b.id)}" ${dl} aria-label="${lab}"><span class="mv2-gn">${name}</span>${tag}</div>`;
   });
   const lines=[]; for(let k=1;k<N;k++){ const p=(k*100/N).toFixed(3); lines.push(`transparent calc(${p}% - 1px)`,`#D8D2C2 calc(${p}% - 1px) ${p}%`,`transparent ${p}%`); }
   const vlines=`<div class="mv2-vlines" style="background:linear-gradient(to right,${lines.join(',')})"></div>`;
   const nowLine=(selDate===todayStr && nowMin>=AG_START && nowMin<=AG_END)?`<div class="mv2-now" style="top:${yOf(nowMin)}px"></div>`:'';
   const vhead=`<div class="mv2-vhead" id="mv2VenueHead" style="grid-template-columns:40px repeat(${N},minmax(0,1fr))"><div></div>${cols.map(c=>`<div class="${c[0]?'':'unrec'}">${c[1]}<small>${c[2]}</small></div>`).join('')}</div>`;
-  body=`<div class="mv2-cgrid" id="mv2Day"><div class="mv2-caxis">${axis}</div><div class="mv2-cbody" style="height:${gridH}px">${vlines}${nowLine}${ghosts}${cards}${addLayer||''}</div></div>`;
+  body=`<div class="mv2-cgrid" id="mv2Day"><div class="mv2-caxis">${axis}</div><div class="mv2-cbody" style="height:${gridH}px">${vlines}${nowLine}${cards}${addLayer||''}</div></div>`;
   return `<div class="cag-wrap mv2cal" id="cag-wrap"><div class="mv2-head">${seg}${dateRow}${vhead}</div><div class="cag-body" id="cag-body">${body}</div>`
     +`<button type="button" class="cag-fab${window._cagSlotOpen?' on':''}" onclick="cagToggleSlots()" title="預約時段">${window._cagSlotOpen?'✕':'＋ 預約時段'}</button></div>`;
 }

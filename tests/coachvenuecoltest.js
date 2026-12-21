@@ -97,12 +97,11 @@ ok('★★ 沒有 venue_unit → 放在「場地未記錄」那欄', /data-unit=
 ok('★ 照 venue_unit 放欄：訓練架 1 → 0、訓練架 2 → 1、教室 → 3', /data-unit="0"/.test(card('b1')) && /data-unit="1"/.test(card('b2')) && /data-unit="3"/.test(card('b4')));
 ok('★★ 自己的課：按鈕、點了照正式版 wtlCardClick 開課卡、顯示會員名（去掉括號）', /^<button/.test(card('b1')) && /onclick="wtlCardClick\('b1',this\)"/.test(card('b1')) && /陳小安/.test(card('b1')) && !/VIP/.test(card('b1')));
 ok('★★ 別人的課：照正式版不能點，只寫教練名不寫會員名', /^<div/.test(card('b2')) && !/onclick/.test(card('b2')) && /MANGO/.test(card('b2')) && !/林大明/.test(card('b2')));
-ok('★★ 同一堂占兩架不相鄰（1＋3）：主卡在 1，訓練架 3 畫「同堂」佔位（第二架不會看起來是空的）', /data-unit="0"/.test(card('b8')) && /class="mv2-sibocc" data-sib-of="b8"[\s\S]{0,400}同堂/.test(html));
-ok('★ 同一堂占兩架相鄰（2＋3）：照示範一張卡跨兩欄、標「2 台」', /data-unit="1\+2"/.test(card('b9')) && /2 台/.test(card('b9')));
+ok('★★ 一堂課只用一個場地（魚太太 12/21）：每筆預約只畫在自己那一欄，沒有「同堂」佔位、沒有跨兩欄', /data-unit="0"/.test(card('b8')) && /data-unit="1"/.test(card('b9')) && !/mv2-sibocc/.test(html) && !/\d 台/.test(html) && !/data-unit="\d\+/.test(html));
+ok('★ 新版不讀同行列（sibling_of）來畫第二台', !/sibling_of/.test(H));
 ok('★★ 同一台時間錯開重疊（訓練架 1 的 10:00 和 10:30）：先開始的照樣全寬，晚開始的往右縮一半疊上去，兩張都露著（Dot 12/21 複驗）', /data-lane="0\/2 step"/.test(card("b1")) && /data-lane="1\/2 step"/.test(card("b11")) && /data-unit="0"/.test(card('b11')), [card('b1').slice(0,200),card('b11').slice(0,200)]);
 ok('★★ 「場地未記錄」同時兩堂（16:00）：並排，自己的那堂是可以點的按鈕', /data-unit="4"/.test(card('b10')) && /^<button/.test(card('b10')) && (card('b6').match(/data-lane="(\d)\/2 split"/)||[])[1]!==(card('b10').match(/data-lane="(\d)\/2 split"/)||[])[1] && /data-lane="\d\/2 split"/.test(card("b6")));
 ok('★★ 日期下面的堂數只算自己的課（魚太太 12/21），不算別人的、團課教練不是自己也不算', /data-d="2026-12-17"[^>]*aria-label="12\/17 自己的課 4 堂"/.test(html) && /aria-label="12\/15 自己的課 2 堂"/.test(html), (html.match(/aria-label="12\/1[57][^"]*"/g)||[]));
-ok('★ 同堂佔位不能點', /\.m-v2 \.mv2cal \.mv2-sibocc\{[^}]*pointer-events:none/.test(src));
 ok('★ 「＋預約時段」沿用正式版那層', /class="cag-addlayer"/.test(html));
 let wk='';
 try{ vm.runInContext('_mv2CalMode="week"',ctx); wk=ctx.__H({allBk:BK,bookings:ALL,isMineBk:b=>b.coach_id==='c1',isGroupBk:()=>false,memMap:{},coachObj:COACHES,selDate:D,todayStr:D,AG_START:9,AG_END:22,HOUR_H:64,yOf:()=>0,nowMin:540,addLayer:''}); }catch(e){wk='ERR '+e.message;}
