@@ -30,3 +30,38 @@ N=$(q -c "select count(*) from closure_extensions where closure_id='$CID' and ti
 if [ "$R1" = "false" ] && [ "$R2" = "true" ] && [ "$E" = "2027-02-17" ] && [ "$N" = "1" ]; then
   echo "PASS 兩人同時確認：第二位等第一位完成後回「已完成」，票只延一次（2/10→2/17）"
 else echo "FAIL 併發 r1=$R1 r2=$R2 expire=$E n=$N"; exit 1; fi
+
+# Dot 第二次複驗：確認與寫入之間，另一台把最後一點用掉 → 確認要停，什麼都不寫。
+# 另一台先開交易把點數扣到 0（還沒送出），這時主管按確認（hash 還是舊的、會等鎖），另一台送出後，確認要回 STALE。
+q <<'SQL' >/dev/null
+select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr'),false);
+update closure_periods set status='cancelled' where status='scheduled';
+insert into member_tickets(id,member_id,ticket_type_id,plan_name,source,source_type,source_booking_id,start_date,expire_date,sessions_total,sessions_remaining)
+ values ('zzs-last','zzm2','zz-tt-self','自主訓練點數','checkin_grant','checkin','zzb-ok1','2027-03-01','2027-03-12',2,1);
+insert into ticket_logs(id,ticket_id,action,delta,operator,note) values ('zzl-last','zzs-last','grant',2,'櫃檯','簽到贈點');
+select fn_closure_save(null,'planned','最後一點測試','2027-03-10','2027-03-11');
+SQL
+CID2=$(q -c "select id from closure_periods where title='最後一點測試'")
+HASH2=$(q -c "select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr'),false); select fn_closure_preview('$CID2')->>'hash'" | tail -1)
+( q <<'SQL'
+begin; update member_tickets set sessions_remaining=0 where id='zzs-last'; select pg_sleep(2); commit;
+SQL
+) >/dev/null &
+sleep 0.7
+R3=$(q 2>&1 <<SQL | grep -m1 -E "ERROR|^(true|false)$"
+select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr'),false);
+select fn_closure_confirm('$CID2','$HASH2',gen_random_uuid())->>'ok';
+SQL
+)
+wait
+E2=$(q -c "select expire_date from member_tickets where id='zzs-last'")
+N2=$(q -c "select count(*) from closure_extensions where closure_id='$CID2'")
+S2=$(q -c "select status from closure_periods where id='$CID2'")
+if echo "$R3" | grep -q "CLOSURE.STALE" && [ "$E2" = "2027-03-12" ] && [ "$N2" = "0" ] && [ "$S2" = "scheduled" ]; then
+  echo "PASS 確認與寫入之間另一台用掉最後一點：確認停下（STALE），沒有延、沒有記錄、這一場仍是未展延"
+else echo "FAIL 最後一點 r=$R3 expire=$E2 n=$N2 status=$S2"; exit 1; fi
+# 同一場重新預覽後確認：用完的那批不在名單裡
+HASH3=$(q -c "select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr'),false); select fn_closure_preview('$CID2')->>'hash'" | tail -1)
+q -c "select set_config('test.uid',(select auth_id::text from employees where id='zz-mgr'),false); select fn_closure_confirm('$CID2','$HASH3',gen_random_uuid())" >/dev/null
+E3=$(q -c "select expire_date from member_tickets where id='zzs-last'")
+[ "$E3" = "2027-03-12" ] && echo "PASS 重新預覽再確認：用完的那批不延" || { echo "FAIL 重新確認 expire=$E3"; exit 1; }

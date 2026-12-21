@@ -103,6 +103,7 @@ select ok((select count(*) from member_tickets where extended_from is not null o
 select ok((select count(*) from ticket_logs where action='adjust' and delta=0 and (note like '店休展延：%' or note like '臨時停課展延：%'))=(select count(*) from closure_extensions), '每張都有操作紀錄');
 select ok((select count(*) from bookings where status::text<>'booked' and id='zzb-booked')=0, '既有預約沒動');
 select ok(t_err(format($$select fn_closure_save(%L,'planned','改','2027-01-10','2027-01-14')$$, current_setting('t.a')))='CLOSURE.LOCKED', '已展延的場次不能再改');
+/* 後端仍保留臨時停課（kind=emergency）的護欄，前端這一輪沒接（Dot 第二次複驗：臨時停課照舊）。 */
 /* Dot：臨時停課取消沒成功就不能展延 */
 insert into bookings values ('zzb-left','zzm1','2027-02-03','booked',false,null,null);
 insert into member_tickets(id,member_id,ticket_type_id,plan_name,start_date,expire_date,sessions_total,sessions_remaining)

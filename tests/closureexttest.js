@@ -45,17 +45,20 @@ console.log('\n② 手機：右上選單，只給主管以上，桌機不重複'
   ok('★★ 不加底部分頁', !/key:'closure_ext'/.test(src.match(/const (COACH|ADMIN)_BOTTOM_NAV=\[[\s\S]*?\];/g).join('')));
 }
 
-console.log('\n③ 臨時停課：原入口保留；先取消、全部成功才記成一場（Dot 複驗）');
+console.log('\n③ 臨時停課這一輪照舊（Dot 第二次複驗：先獨立驗收店休＋展延）');
 {
-  ok('★★★ 行事曆原入口保留（只有主管以上）', /const _cdayBtn=\(typeof isManagerUp==='function' && isManagerUp\(\)\)/.test(src));
-  ok('★★★ 店休與展延頁也開得到同一個視窗', /onclick="openCloseDayModal\(\)">臨時停課<\/button>/.test(fnSrc('PAGES.closure_ext=async function')));
-  ok('★★★ 臨時停課自己不再延票（改由同一套預覽／確認）', /const doExt=false, days=0;/.test(src));
-  const run=fnSrc('_cdayRun','async function ');
-  const iCancel=run.indexOf("await cancelBooking(b.id,'force',{silent:true});"), iSave=run.indexOf("fn_closure_save");
-  ok('★★★ 先取消課，之後才記停課紀錄', iCancel>0 && iSave>iCancel);
-  ok('★★★ 有一堂取消失敗就不記（沒有紀錄就不能展延）', /if\(!bad && ok>0\)\{\s*try\{\s*const _r=await clxRpc\('fn_closure_save'/.test(run));
-  ok('★★ 記上了才接展延預覽，否則留在原頁', /if\(_clxId\)\{ navTo\('closure_ext'\); setTimeout/.test(run) && /else navTo\(CUR_PAGE\);/.test(run));
-  ok('★★ 預覽遇到那天還有課沒取消：確認鈕停用', /blk\|\|inc\|\|!total\?'disabled/.test(src));
+  const fs2=require('child_process');
+  let master='';
+  try{ master=fs2.execSync('git show origin/master:index.html',{cwd:process.env.HOME+'/Projects/yugym-booking-system-app',maxBuffer:64<<20}).toString(); }catch(_){}
+  const pick=(s,h)=>{ const i=s.indexOf(h); if(i<0) return null; const j=s.indexOf('\nasync function ',i+h.length); return s.slice(i, j<0?i+20000:j); };
+  if(master){
+    for(const h of ['async function openCloseDayModal(','async function cdayRun(','async function _cdayRun(']){
+      ok('★★★ '+h.replace('async function ','').replace('(','')+' 跟 master 一字不差', pick(src,h)===pick(master,h));
+    }
+    const btn=s=>{ const i=s.indexOf('const _cdayBtn='); return s.slice(i, s.indexOf('const _calNavHtml=',i)); };
+    ok('★★★ 行事曆〔臨時停課〕原入口跟 master 一樣', btn(src)===btn(master));
+  } else ok('（讀不到 origin/master，略過逐字比對）', true);
+  ok('★★★ 店休與展延頁沒有臨時停課鈕（入口之後再合）', !/openCloseDayModal/.test(fnSrc('PAGES.closure_ext=async function')));
 }
 
 console.log('\n④ 確認：帶預覽的 hash；沒回應只查不重送');

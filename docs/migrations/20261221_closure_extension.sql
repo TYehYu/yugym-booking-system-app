@@ -298,6 +298,12 @@ begin
                                        and b.status::text = 'booked') then
     raise exception 'CLOSURE.CANCEL_INCOMPLETE';
   end if;
+  /* Dot 第二次複驗：確認與寫入之間另一台把最後一點用掉，寫入也要核對。
+     先把候選票全部鎖住（別人的扣點要等我們做完，或我們等它做完），鎖到之後才算 hash；
+     READ COMMITTED 下這一句看得到鎖之前別人已提交的變動，所以用掉的點會讓 hash 對不上 → STALE。 */
+  perform 1 from member_tickets mt
+   where mt.id in (select x.ticket_id from fn_closure_candidates(c.start_date, c.end_date) x where x.bucket in ('extend','review'))
+   order by mt.id for update;
   if p_hash is distinct from fn_closure_hash(c.id) then raise exception 'CLOSURE.STALE'; end if;
   select count(*) into v_review from fn_closure_candidates(c.start_date, c.end_date) where bucket='review';
   for r in select * from fn_closure_candidates(c.start_date, c.end_date) where bucket='extend' order by ticket_id loop
@@ -309,7 +315,8 @@ begin
        條件帶原到期日與 usable：預覽後有人改過這張票就整筆停下。 */
     update member_tickets
        set expire_date = r.to_date
-     where id = r.ticket_id and expire_date = r.from_date and status::text = 'usable';
+     where id = r.ticket_id and expire_date = r.from_date and status::text = 'usable'
+       and coalesce(sessions_remaining,0) > 0;   -- 寫入當下再核對一次餘額
     get diagnostics v_upd = row_count;
     if v_upd <> 1 then raise exception 'CLOSURE.STALE'; end if;
     insert into ticket_logs(id,ticket_id,action,delta,booking_id,operator,note)
