@@ -34,7 +34,8 @@ ok('★★★ 每個場地先用 validateBooking＋venue_pref 探一次（跟櫃
    && /（該時段已滿）/.test(R));
 ok('★★ 只列自主訓練能用的三個場地', /const MEM_VENUES=\['multi','group','treadmill'\];/.test(src));
 ok('★★★ 選跑步機才出現 1 人／2 人', /\$\{S\.pick==='treadmill'\?`<div class="wpe-row"/.test(R) && /\[1,2\]\.map\(n=>/.test(R));
-ok('★★★ 寫入走 RPC（會員沒有 bookings 寫入權）', /sb\.rpc\('fn_member_self_venue',\{p_booking_id:S\.bid, p_venue_unit:o\.unit\|\|S\.pick, p_units:want\}\)/.test(SV));
+/* 2026-12-21 PR #7 第三輪：一定送實際台號（treadmill_1 這種），不再退回只送場地類型（原本是 o.unit||S.pick） */
+ok('★★★ 寫入走 RPC（會員沒有 bookings 寫入權），送實際台號', /sb\.rpc\('fn_member_self_venue',\{p_booking_id:S\.bid, p_venue_unit:o\.unit, p_units:want\}\)/.test(SV));
 ok('★★ 另一台被約走 → 照實講只保留 1 人', /want>got\?'（另一台被約走了，只保留 1 人）'/.test(SV));
 ok('★★ 什麼都沒改就直接關掉，不打 RPC', /if\(o\.cur && \(S\.pick!=='treadmill' \|\| S\.units===S\.curUnits\)\)\{ closeModal\(\); return; \}/.test(SV));
 ok('★ 防連點＋寫完清快取', /return onceAct\('mvn:'\+S\.bid, _memVenueSave\);/.test(src) && /dbCacheClear\(\['bookings'\]\); try\{ occCacheClear\(\); \}catch\(_\)\{\}/.test(SV));

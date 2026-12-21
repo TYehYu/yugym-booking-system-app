@@ -34,9 +34,11 @@ ok('★★★ 沒有沒人用的縮寫函式（縮寫叫什麼記在註解裡就
 
 console.log('\n② 課卡用全名（2026-09-03 使用者定案：「課卡維持　完整場地名稱　史密斯訓練架」）');
 eq('★★★ 有 venue_unit → 全名', api.venueDisplay({venue_unit:'multi_2'}), '史密斯訓練架');
-eq('★★ 沒 venue_unit 的教練課 → 退回預設場地，一樣全名',
-   api.venueDisplay({category:'私人教練'}), '史密斯訓練架');
-eq('★★ 團課退回團課教室', api.venueDisplay({category:'小班肌力'}), '團課教室');
+/* 2026-12-21 魚太太（PR #7）：「舊資料沒台號就顯示『場地未記錄』，不猜、不批次補號」——
+   取代 0810「沒存 venue_unit 就顯示預設場地」那條：推成預設場地是猜的，櫃檯會以為那一台被占了。 */
+eq('★★ 沒 venue_unit 的教練課 → 場地未記錄（不猜預設場地）',
+   api.venueDisplay({category:'私人教練'}), '場地未記錄');
+eq('★★ 沒 venue_unit 的團課 → 場地未記錄', api.venueDisplay({category:'小班肌力'}), '場地未記錄');
 eq('★ 場租沒有場地', api.venueDisplay({category:'場租'}), '');
 /* 新名與舊名同為六個字，所以 0823 那次的寬度換算原封不動仍然成立。 */
 ok('★★ 寬度沒有新的截斷風險，理由寫在原地',

@@ -18752,8 +18752,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1524';
-const APP_VERSION_LABEL = 'v261221.1524';
+const APP_VERSION = '261221.1722';
+const APP_VERSION_LABEL = 'v261221.1722';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -19620,6 +19620,18 @@ function dbFriendlyError(e, store, op){
     msg = '沒有符合資格票券的卡位目前只能預約到 '+(_m?(_m[1]+'/'+_m[2]+'/'+_m[3]):'本月底（或已開放的下個月）')
         +'；每月最後一個星期一起開放下個月。請改選日期，或先購買票券';
     _hmCode='HOLD.MONTH_LIMIT';
+  }else if(/VENUE\.UNIT_BUSY/.test(raw)){
+    /* 2026-12-21（PR #7）：資料庫儲存當下發現那一台整段不是空的（trg_bookings_venue_whole_hour）——
+       通常是剛好有人同時約走了。整筆沒有寫入，原本的預約、場地、扣堂都沒變。 */
+    const _u=(raw.match(/VENUE\.UNIT_BUSY:([a-z]+_\d+)/)||[])[1]||'';
+    const _n=_u?((typeof venueName==='function'?venueName(_u):'')+' '+(_u.split('_')[1]||'')).trim():'這個場地';
+    msg = _n+' 這個時段剛被約走了（要整整一小時都空著才能排），這次沒有儲存；請重新開啟後再選一次';
+    _hmCode='VENUE.UNIT_BUSY';
+  }else if(/VENUE\.UNIT_(REQUIRED|INVALID)/.test(raw)){
+    /* 第三輪（2026-12-21）：新約／改期／拖曳／換場地都要存實際台號（訓練架 1、2、3 這種），
+       空的或只有場地類型的資料庫不收。整筆沒有寫入，原本的預約、場地、扣堂都沒變。 */
+    msg = '這次沒有分到實際台號，沒有儲存；請重新開啟後再選一次';
+    _hmCode='VENUE.UNIT_REQUIRED';
   }else if(/HOLD\.UNPAID_CHECKIN/.test(raw)){
     /* 待簽約卡位（沒綁票）不能簽到（資料庫 fn_hold_state_guard）：尚未簽約收款，不扣舊票、也不能當成已付款課程。 */
     msg = '這是尚未簽約收款的待簽約卡位，不能直接簽到；請先「轉正」（綁新票並扣堂）再簽到';
@@ -27816,8 +27828,20 @@ function benefitTypeOfTypeId(type_id){
 function spaceForBooking(category){
   return { space:'general', resource:'general_area' };
 }
+/* 資料庫儲存當下發現那一台整段不是空的（2026-12-21，trg_bookings_venue_whole_hour）會丟
+   VENUE.UNIT_BUSY:<台號>。各個 RPC 把它原樣放在 error_code 裡；跟原本的 BOOKING.RESOURCE_BUSY
+   是同一件事（場地剛被約走），統一成那個碼，沿用各處既有的提示文字。 */
+function bkErrCode(code){
+  /* 第三輪（2026-12-21）：沒帶台號（VENUE.UNIT_REQUIRED）或只帶場地類型、台號不存在（VENUE.UNIT_INVALID）
+     統一成 VENUE.UNIT_REQUIRED，各處提示表都有這一句 */
+  if(/^VENUE\.UNIT_(REQUIRED|INVALID)/.test(String(code||''))) return 'VENUE.UNIT_REQUIRED';
+  return /^VENUE\.UNIT_BUSY/.test(String(code||'')) ? 'BOOKING.RESOURCE_BUSY' : code;
+}
 // RPC 錯誤碼 → 中文提示
 function rpcBookingErrMsg(code){
+  /* 跟 bkErrCode 同一件事，寫在這裡面：tests 會把這支單獨抽出來跑 */
+  if(/^VENUE\.UNIT_BUSY/.test(String(code||''))) code='BOOKING.RESOURCE_BUSY';
+  if(/^VENUE\.UNIT_(REQUIRED|INVALID)/.test(String(code||''))) return '沒有分到實際台號，這次沒有儲存；請重新開啟後再選一次';
   if(String(code||'').indexOf('HOLD.MONTH_LIMIT')===0){
     /* 2026-11-16：代碼後面若帶了日期（HOLD.MONTH_LIMIT:YYYY-MM-DD）就講出來，不再吞掉日期 */
     const _d=String(code).split(':')[1]||'';
@@ -27852,7 +27876,7 @@ function rpcBookingErrMsg(code){
   return M[code]||('建立失敗：'+(code||'未知錯誤'));
 }
 // 呼叫 fn_create_booking；回傳 {ok:true} 或 {ok:false, reason}
-async function createBookingViaRpc(o, tk, ds, ts, idemKey){
+async function createBookingViaRpc(o, tk, ds, ts, idemKey, venueUnit){
   const bt=benefitTypeOfTypeId((tk&&tk.ticket_type_id)||o.type_id);
   if(!bt) return { ok:false, reason:'無法判斷票券類型（benefit_type）' };  // 保險：回報而非誤扣
   const sp=spaceForBooking(o.category);
@@ -27870,7 +27894,11 @@ async function createBookingViaRpc(o, tk, ds, ts, idemKey){
     p_date:ds, p_start_time:ts||o.time, p_duration:o.duration||60,
     p_space_id:sp.space, p_resource_id:sp.resource, p_note:null,
     p_ticket_id:(tk&&tk.id)||null,
-    p_idempotency_key:idemKey||null   // 2026-11-01：同一次操作重試/網路重送不會建出第二筆
+    p_idempotency_key:idemKey||null,  // 2026-11-01：同一次操作重試/網路重送不會建出第二筆
+    /* 2026-12-21（PR #7）：validateBooking 算好的實際台號／教室一起送，同一筆 insert 寫入；
+       原本只送「一般區」，台號整個遺失（魚太太：「畫面算出了台號或教室，但送到後端只有一般區」）。
+       資料庫的 trg_bookings_venue_whole_hour 在儲存當下再確認整段有空，撞到回 VENUE.UNIT_BUSY。 */
+    p_venue_unit:venueUnit||null
   });
   // RPC 在 DB 端會動 bookings / member_tickets / ticket_logs / notifications 多張表，
   // 且不經過 dbPut → 必須自行清快取，否則行事曆會顯示不到剛建立的課。
@@ -36616,11 +36644,20 @@ function venueDisplay(b){
      一度改成縮寫（那一欄約 72px、六個字 ≒ 66px 有點緊），但使用者要看完整名稱。
      ⚠ 新名與舊名同樣是六個字，所以寬度與 0823 那次換算相同，沒有新的截斷風險。
      ⚠ 全站沒有縮寫版（見上面 venueName 旁那段說明）。 */
-  const n=venueName(b&&b.venue_unit); if(n) return n;
+  /* 2026-12-21（PR #7）魚太太：「點開課卡能看到實際台號即可」「舊資料沒台號就顯示『場地未記錄』，不猜、不批次補號」——
+     有台號：場地名＋號碼（史密斯訓練架 2、跑步機 1；只有一間的團課教室不加號碼）。
+     沒台號：寫「場地未記錄」，不再推成預設的史密斯訓練架／團課教室（那是猜的，櫃檯會以為那一台被占了）。
+     ⚠ 場地「邏輯」（換場地視窗的目前場地、佔位回推）仍走 venueEffId／venueLoadAt，這裡只改顯示。 */
+  const u=b&&b.venue_unit;
+  const n=venueName(u);
+  if(n){
+    const vid=String(u).split('_')[0], no=String(u).split('_')[1]||'';
+    const cap=(typeof venueCap==='function')?venueCap(vid):0;
+    return (no && cap>1) ? `${n} ${no}` : n;
+  }
   const c=(b&&b.category)||'';
   if(c==='場租') return '';
-  const vid=(c==='小班肌力')?'group':'multi';
-  return venueName(vid);
+  return '場地未記錄';
 }
 // 是否為「非預設場地」（值得特別提示）：
 //   教練課/體驗 預設在多功能訓練區 → 排到團課教室要提示
@@ -36694,13 +36731,42 @@ function venueLoadAt(others, inst, dedupe){
      （只看起點會把「10:00 有位、10:30 滿」誤判成可約）。 */
 function venueAvailAt(sameDay, ns, ne, selfId){
   const others=(sameDay||[]).filter(x=> x.id!==selfId);
+  /* 這個場地在 ns～ne 整段都空著的台號（2026-12-21）——free：整段沒被任何一筆占到的號碼；
+     inf：沒標台號的舊資料在這段時間裡最多同時幾筆（它們先佔住最前面幾號）。
+     要 free.length > inf 才有一台能整段給新預約。未到課（no_show）跟 venueLoadAt 一樣釋出。
+     ⚠ 寫在函式裡面（allocateVenue 也有一份）：tests 會把 allocateVenue／venueAvailAt 單獨抽出來跑。
+       兩份要一起改。 */
+  const venueWholeFree=(others, vid, ns, ne)=>{
+    const cap=venueCap(vid);
+    const live=(others||[]).filter(x=>x && x.no_show!==true);
+    const taken={};
+    live.forEach(x=>{
+      if(!x.venue_unit || String(x.venue_unit).split('_')[0]!==vid) return;
+      const s0=timeToMin(x.start_time), e0=s0+(x.duration||60);
+      if(s0<ne && ns<e0) taken[x.venue_unit]=1;
+    });
+    let inf=0;
+    for(let inst=ns; inst<ne; inst+=30){
+      const cur=live.filter(x=>{ const s0=timeToMin(x.start_time), e0=s0+(x.duration||60); return s0<=inst && inst<e0; });
+      const lab={}; cur.forEach(x=>{ if(x.venue_unit && String(x.venue_unit).split('_')[0]===vid) lab[x.venue_unit]=1; });
+      /* ⚠ 這裡要的是「沒台號的有幾筆」＝ 總佔用 − 台號數，所以用去重版（dedupe=true）。 */
+      const d=(venueLoadAt(others, inst, true)[vid]||0)-Object.keys(lab).length;
+      if(d>inf) inf=d;
+    }
+    const free=[]; for(let n=1;n<=cap;n++) if(!taken[`${vid}_${n}`]) free.push(n);
+    return {free, inf};
+  };
+
   return getVenues().map(v=>{
     const cap=venueCap(v.id);
     let peak=0;
     for(let inst=ns; inst<ne; inst+=30){ const u=venueLoadAt(others, inst)[v.id]||0; if(u>peak) peak=u; }
-    const ok=peak<cap;
-    return { id:v.id, name:v.name, cap, used:peak, left:Math.max(0,cap-peak), ok,
-             why: ok?'':`這個時段已滿（${peak}/${cap}）` };
+    /* 2026-12-21：每個時點有位之外，還要有一台整段都空著（不能中途換場地），跟 allocateVenue 同一套。 */
+    const wf=peak<cap ? venueWholeFree(others, v.id, ns, ne) : null;
+    const whole=!!wf && wf.free.length>wf.inf;
+    const ok=peak<cap && whole;
+    return { id:v.id, name:v.name, cap, used:peak, left:ok?Math.max(0,cap-peak):0, ok,
+             why: ok?'':(peak<cap?'這個時段沒有一台能整段空著':`這個時段已滿（${peak}/${cap}）`) };
   });
 }
 /* 這個場地能不能上這種課（2026-08-24）——視窗二要淡化不合場地的課程。
@@ -36762,6 +36828,32 @@ function allocateVenue(category, sameDay, ns, ne, selfId, forceVid){
      區間排程定理：同質單位池可容納新區間 ⇔ 時窗內每個時點的併發數 < 容量。 */
   const others=sameDay.filter(x=> x.id!==selfId);
   const loadAt=(inst)=>venueLoadAt(others, inst);
+  /* 這個場地在 ns～ne 整段都空著的台號（2026-12-21）——free：整段沒被任何一筆占到的號碼；
+     inf：沒標台號的舊資料在這段時間裡最多同時幾筆（它們先佔住最前面幾號）。
+     要 free.length > inf 才有一台能整段給新預約。未到課（no_show）跟 venueLoadAt 一樣釋出。
+     ⚠ 寫在函式裡面（venueAvailAt 也有一份）：tests 會把 allocateVenue／venueAvailAt 單獨抽出來跑。
+       兩份要一起改。 */
+  const venueWholeFree=(others, vid, ns, ne)=>{
+    const cap=venueCap(vid);
+    const live=(others||[]).filter(x=>x && x.no_show!==true);
+    const taken={};
+    live.forEach(x=>{
+      if(!x.venue_unit || String(x.venue_unit).split('_')[0]!==vid) return;
+      const s0=timeToMin(x.start_time), e0=s0+(x.duration||60);
+      if(s0<ne && ns<e0) taken[x.venue_unit]=1;
+    });
+    let inf=0;
+    for(let inst=ns; inst<ne; inst+=30){
+      const cur=live.filter(x=>{ const s0=timeToMin(x.start_time), e0=s0+(x.duration||60); return s0<=inst && inst<e0; });
+      const lab={}; cur.forEach(x=>{ if(x.venue_unit && String(x.venue_unit).split('_')[0]===vid) lab[x.venue_unit]=1; });
+      /* ⚠ 這裡要的是「沒台號的有幾筆」＝ 總佔用 − 台號數，所以用去重版（dedupe=true）。 */
+      const d=(venueLoadAt(others, inst, true)[vid]||0)-Object.keys(lab).length;
+      if(d>inf) inf=d;
+    }
+    const free=[]; for(let n=1;n<=cap;n++) if(!taken[`${vid}_${n}`]) free.push(n);
+    return {free, inf};
+  };
+
   /* ⚠⚠ 指定場地也要守課別規則（2026-10-13 櫃檯回報：「同一個時段如果約了三台訓練架
      跟團課教室，團課教室這堂用更改場地的方式還可以選訓練架」）——
      forceVid 原本直接蓋掉 venuePriorityFor，等於「只要那個場地有空位就放行」，
@@ -36796,25 +36888,13 @@ function allocateVenue(category, sameDay, ns, ne, selfId, forceVid){
          多功能已被 multi_2、multi_3 佔住時 peak=2 就吐 multi_3，跟現有預約撞號；
          loadAt 又以單位編號去重，兩筆同號只算一位，容量因此少算一個 → 會超賣。
          改成挑「整個時窗內都沒被用到的最小號」。 */
-      const cap=venueCap(vid);
-      const taken={};
-      others.forEach(x=>{
-        if(!x.venue_unit || String(x.venue_unit).split('_')[0]!==vid) return;
-        const s0=timeToMin(x.start_time), e0=s0+(x.duration||60);
-        if(s0<ne && ns<e0) taken[x.venue_unit]=1;
-      });
-      // 沒標場地的舊資料同樣佔位，只是沒有號碼 → 讓它們先佔住最前面幾號
-      let inf=0;
-      for(let inst=ns; inst<ne; inst+=30){
-        const cur=others.filter(x=>{ const s0=timeToMin(x.start_time), e0=s0+(x.duration||60); return s0<=inst && inst<e0; });
-        const lab={}; cur.forEach(x=>{ if(x.venue_unit && String(x.venue_unit).split('_')[0]===vid) lab[x.venue_unit]=1; });
-        /* ⚠ 這裡要的是「沒台號的有幾筆」＝ 總佔用 − 台號數，所以**這一處**
-           必須用去重版（dedupe=true）；用一筆一位會把重複台號誤算成沒台號的。 */
-        const d=(venueLoadAt(others, inst, true)[vid]||0)-Object.keys(lab).length;
-        if(d>inf) inf=d;
-      }
-      const free=[]; for(let n=1;n<=cap;n++) if(!taken[`${vid}_${n}`]) free.push(n);
-      const pick=free.length?free[Math.min(inf,free.length-1)]:cap;
+      /* 2026-12-21 魚太太：「預約場地都是60分鐘 沒有只使用30分鐘的情況 不能中途換場地」——
+         每個時點有位還不夠，要有同一台整段都空著才給這個場地。原本找不到整段空的就回傳最後一號
+         （pick=cap），台號會跟別人重疊（近 90 天訓練架 3 撞號 12 次），變成有人得中途換台。
+         整段沒有空台 → 這個場地不行，換下一個可用場地；全都不行就照「已額滿」擋下。 */
+      const {free, inf}=venueWholeFree(others, vid, ns, ne);
+      if(free.length<=inf) continue;
+      const pick=free[inf];
       return { unit:`${vid}_${pick}`, overflow: vid!==primaryVid, fromVid:primaryVid, toVid:vid };
     }
   }
@@ -44816,7 +44896,7 @@ async function runRecurringBooking(opts){
            不同堂課（連續預約的不同日期）key 不一樣，不會被誤判成同一筆。
            o.opId 沒有值（這支引擎被其他呼叫端呼叫、沒傳 opId）就不帶 key，行為跟改之前一樣。 */
         const idemKey = o.opId ? (o.opId+':'+ds+'@'+ts) : null;
-        const rr=await createBookingViaRpc(o, tk, ds, ts, idemKey);
+        const rr=await createBookingViaRpc(o, tk, ds, ts, idemKey, bk.venue_unit);
         if(rr.ok){ ok++; results.push({date:ds,ok:true,bkId:rr.booking_id||null,tkId:tk?tk.id:null,tkName:tk?(tk.plan_name||'票券'):''}); }
         else { skipped++; results.push({date:ds,ok:false,reason:rr.reason}); }
       } else {
@@ -47282,7 +47362,9 @@ async function bkInlineEdit(id){
   const coach = coaches.find(c=>c.id===b.coach_id);
   const isPersonalPT = b.category!=='小班肌力' && b.category!=='體驗';
   const durOpts = [30,60,90,120].map(m=>`<option value="${m}" ${b.duration===m?'selected':''}>${m} 分</option>`).join('');
-  const venOpts = getVenues().map(v=>`<option value="${v.id}" ${String(b.venue_unit||'').split('_')[0]===v.id?'selected':''}>${v.name}</option>`).join('');
+  /* 第三輪（2026-12-21）：舊資料沒台號時先選「場地未記錄」，只改備註／代課不會被當成換場地而補號 */
+  const venOpts = (b.venue_unit?'':'<option value="" selected>場地未記錄</option>')
+    + getVenues().map(v=>`<option value="${v.id}" ${String(b.venue_unit||'').split('_')[0]===v.id?'selected':''}>${v.name}</option>`).join('');
   const subOpts = `<option value="">${coach?coach.name:'—'}（主責）</option>`
     + coachableList.filter(c=>c.id!==b.coach_id).map(c=>`<option value="${c.id}" ${b.substitute_coach_id===c.id?'selected':''}>改由 ${coachDisp(c)} 代課</option>`).join('');
   const form = `<div class="evx-edit">
@@ -49930,7 +50012,8 @@ async function _saveBookingTime(id){
      ③ 只有真的改了時間／時長且沒指定場地時，才讓系統重新分配（此時才可能跳提示）。 */
   const _timeMoved = nd!==b.date || nt!==b.start_time || ndur!==b.duration;
   const _forceVid = pickedVid || (!_timeMoved ? (curVid||null) : null);
-  const _keepVenue = !_timeMoved && !pickedVid && !!b.venue_unit; // 場地原地不動
+  /* 第三輪（2026-12-21）：舊資料沒台號、只改備註／代課 → 也原地不動，維持「場地未記錄」，不補號 */
+  const _keepVenue = !_timeMoved && !pickedVid; // 場地原地不動
   if(_forceVid) vbk.venue_pref=_forceVid;
   let verr=await validateBooking(vbk,nd,nt,ndur,{skipBizHours:!_timeMoved});
   // 只改備註／代課時，場地本來就沒動 → 不因場地擠不下而擋住存檔（也不重新編號）
@@ -49939,7 +50022,7 @@ async function _saveBookingTime(id){
   /* 非營業時間（2026-08-23 稽核補上）：只有真的動到時間才問，改備註／代課／場地不問。
      這條路不走 confirmCalMove（那是拖移與「調整日期／時間」視窗的確認卡）。 */
   if(_timeMoved && !(await confirmOffHours(nd, nt, ndur||60, '取消修改', b.category))) return false;
-  if(_keepVenue) vbk.venue_unit=b.venue_unit;
+  if(_keepVenue){ vbk.venue_unit=b.venue_unit; delete vbk._venueOverflow; }
   /* 首選場地被卡住、要擠去次選 → 先問過操作者（2026-07-30 使用者指示）。
      視窗版的編輯表單會被確認框頂掉，取消時要把明細叫回來；卡片內嵌編輯則原地保留。 */
   if(vbk._venueOverflow){
@@ -79460,8 +79543,8 @@ async function msbSwapDo(bid,t){
       'BOOKING.RESOURCE_BUSY':'該場地剛被約走了','BOOKING.PAST_DATE':'不可換到過去的日期',
       /* 2026-09-23：資料庫那一道擋影子卡（見 20260923_self_reschedule_sibling_guard）。
          前端已經濾掉不會送出，這句是萬一送到了要講人話，不要吐一串錯誤碼。 */
-      'BOOKING.IS_SIBLING':'這是同行的第 2 台，請改主預約那一筆'};
-    showToast(M[data&&data.error_code]||('更換失敗：'+((data&&data.error_code)||'未知錯誤'))); return;
+      'BOOKING.IS_SIBLING':'這是同行的第 2 台，請改主預約那一筆','VENUE.UNIT_REQUIRED':'沒有分到實際台號，這次沒有儲存；請重新開啟後再選一次'};
+    showToast(M[bkErrCode(data&&data.error_code)]||('更換失敗：'+((data&&data.error_code)||'未知錯誤'))); return;
   }
   closeModal(); showToast('已更換時段');
   msbExit(true); navTo('mem_bookings');
@@ -79540,14 +79623,16 @@ async function _memVenueSave(){
   const o=S.opts.find(x=>x.vid===S.pick); if(!o) return;
   if(o.cur && (S.pick!=='treadmill' || S.units===S.curUnits)){ closeModal(); return; }   // 什麼都沒改
   if(!o.ok){ showToast('該時段已滿'); return; }
+  /* 第三輪（2026-12-21）：一定要送實際台號（treadmill_1 這種），不再退回只送場地類型 */
+  if(!o.unit){ showToast('這個場地沒有分到實際台號，請重新開啟後再選一次', 5000); return; }
   const want=(S.pick==='treadmill')?S.units:1;
-  const {data,error}=await sb.rpc('fn_member_self_venue',{p_booking_id:S.bid, p_venue_unit:o.unit||S.pick, p_units:want});
+  const {data,error}=await sb.rpc('fn_member_self_venue',{p_booking_id:S.bid, p_venue_unit:o.unit, p_units:want});
   dbCacheClear(['bookings']); try{ occCacheClear(); }catch(_){}
   if(error){ showToast('連線失敗：'+(error.message||error)); return; }
   if(!data||!data.ok){
     const M={'BOOKING.TOO_LATE':'已經開始的預約不能改場地','BOOKING.RESOURCE_BUSY':'這個場地剛被約走了，請重新選一次',
-      'BOOKING.NOT_RESCHEDULABLE':'這筆預約不能自己改場地，請洽櫃檯','AUTH.FORBIDDEN':'這不是你的預約'};
-    showToast(M[data&&data.error_code]||('更改失敗：'+((data&&data.error_code)||'未知錯誤')), 5000); return;
+      'BOOKING.NOT_RESCHEDULABLE':'這筆預約不能自己改場地，請洽櫃檯','AUTH.FORBIDDEN':'這不是你的預約','VENUE.UNIT_REQUIRED':'沒有分到實際台號，這次沒有儲存；請重新開啟後再選一次'};
+    showToast(M[bkErrCode(data&&data.error_code)]||('更改失敗：'+((data&&data.error_code)||'未知錯誤')), 5000); return;
   }
   window._mvn=null; closeModal();
   const got=Math.max(1,Number(data.units)||1);
@@ -79565,7 +79650,7 @@ const SELF_BOOK_ERR={
   'TICKET.INSTALLMENT_LOCKED':'分期尚未繳費的堂數不可預約，請洽櫃檯',
   'BOOKING.CLOSED_HOURS':'此時段非營業時間，請洽櫃檯協助安排',
   'TICKET.TIME_RESTRICTED':'此票券僅限平日、且要在 18:00 前上完（60 分鐘的課最晚 17:00 開始）','BOOKING.DUP':'您於該時段已有預約',
-  'BOOKING.RESOURCE_BUSY':'該場地剛被約走了，請重新選擇'};
+  'BOOKING.RESOURCE_BUSY':'該場地剛被約走了，請重新選擇','VENUE.UNIT_REQUIRED':'沒有分到實際台號，這次沒有儲存；請重新開啟後再選一次'};
 async function memberSelfBookRpc(tk,date,time,venueUnit,famUser,units){
   /* units＝跑步機要開幾台（2026-08-02 使用者指示：會影響別人訂場地的地方都要能選台數）。
      台數由 DB 端自己查還空著哪幾台，不信任這裡傳的數字；第 2 台不另外扣點。 */
@@ -79575,7 +79660,7 @@ async function memberSelfBookRpc(tk,date,time,venueUnit,famUser,units){
   if(error) return {ok:false,reason:tkQuotaMsg(error)||('連線失敗：'+(error.message||error))};
   if(data&&data.ok) return {ok:true,booking_id:data.booking_id,units:Number(data.units)||1};
   const code=data&&data.error_code;
-  return {ok:false,reason:SELF_BOOK_ERR[code]||('預約失敗：'+(code||'未知錯誤'))};
+  return {ok:false,reason:SELF_BOOK_ERR[bkErrCode(code)]||('預約失敗：'+(code||'未知錯誤'))};
 }
 /* 撞到「本人同時段已有課」時把出路講出來（2026-08-03 使用者問「家庭共享從手機端
    預約自主訓練是不是會很麻煩」）——
@@ -79606,8 +79691,8 @@ async function msbConfirm(time){
     if(!data||!data.ok){
       const M={'BOOKING.TOO_LATE':'開課前 24 小時內無法改期','BOOKING.DUP':'您於該時段已有預約',
         'BOOKING.RESOURCE_BUSY':'該場地剛被約走了','TICKET.EXPIRED_FOR_DATE':'點數效期不含這一天','BOOKING.PAST_DATE':'不可改到過去的日期',
-        'BOOKING.IS_SIBLING':'這是同行的第 2 台，請改主預約那一筆'};
-      showToast(M[data&&data.error_code]||('改期失敗：'+((data&&data.error_code)||'未知錯誤'))); return;
+        'BOOKING.IS_SIBLING':'這是同行的第 2 台，請改主預約那一筆','VENUE.UNIT_REQUIRED':'沒有分到實際台號，這次沒有儲存；請重新開啟後再選一次'};
+      showToast(M[bkErrCode(data&&data.error_code)]||('改期失敗：'+((data&&data.error_code)||'未知錯誤'))); return;
     }
     closeModal();
     showToast('已改期');
