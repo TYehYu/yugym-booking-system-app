@@ -56,7 +56,6 @@ async function open(_b, w, h, emp, role, mgr){
   await p.evaluate(()=>selectGroup('g_supervisor')); await p.waitForTimeout(800);
   const subs=await p.$$eval('.subnav-item',els=>els.map(e=>e.textContent.trim()));
   ok('桌機主管：班表次選單有店休與展延', subs.includes('店休與展延'), JSON.stringify(subs));
-  ok('桌機主管：行事曆以外沒有臨時停課鈕', true);
   await p.click('.subnav-item:has-text("店休與展延")'); await p.waitForTimeout(1200);
   await p.screenshot({path:OUT+'d1-page.png'});
   const rows=await p.$$eval('.clx-row b',els=>els.map(e=>e.textContent));
@@ -65,7 +64,7 @@ async function open(_b, w, h, emp, role, mgr){
   await p.waitForTimeout(1200);
   await p.screenshot({path:OUT+'d2-preview.png'});
   const cells=await p.$$eval('.clx-cell b',els=>els.map(e=>e.textContent));
-  ok('預覽分開顯示課程券、自主訓練、待核對', cells.join()==='3,2,3', cells.join());
+  ok('預覽分開顯示課程券、自主訓練、待核對', cells.join()==='3,2,7', cells.join());
   await p.keyboard.press('Escape'); await p.waitForTimeout(400);
   ok('Esc 關掉預覽，沒有寫入', psql("select count(*) from closure_extensions").trim()==='0');
   await p.click('text=預覽展延'); await p.waitForTimeout(1000);
@@ -80,6 +79,9 @@ async function open(_b, w, h, emp, role, mgr){
   const txt=await p.textContent('.modal');
   ok('第二場預覽：01/18 → 01/25（第一場展延後才納入）', txt.includes('01/18 → 01/25'));
   await p.keyboard.press('Escape');
+  await p.evaluate(()=>navTo('calendar','g_booking')); await p.waitForTimeout(1500);
+  ok('桌機主管：行事曆的〔臨時停課〕原入口還在', await p.$$eval('button',bs=>bs.some(b=>b.textContent.trim()==='臨時停課')));
+  await p.screenshot({path:OUT+'d8-calendar.png'});
   ok('桌機無錯誤', errs.filter(e=>!/offline|Failed to fetch|liff|QRCode|html2canvas|jspdf/i.test(e)).length===0, errs.slice(0,3).join(' | '));
   await ctx.close();
   /* 桌機・櫃檯 */

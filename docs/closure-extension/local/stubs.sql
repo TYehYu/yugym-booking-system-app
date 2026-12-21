@@ -15,7 +15,7 @@ create table employees(id text primary key, auth_id uuid, name text, role staff_
 create table members(id text primary key, name text);
 create table ticket_types(id text primary key, name text not null, category ticket_category not null);
 create table bookings(id text primary key, member_id text, date date, status booking_status default 'booked',
-  reward_issued boolean default false, no_show boolean);
+  reward_issued boolean default false, no_show boolean, checked_in_at timestamptz);
 create table member_tickets(id text primary key, member_id text, ticket_type_id text, plan_name text,
   source text default 'purchase', source_type text, source_booking_id text, purchase_date date, start_date date,
   expire_date date, sessions_total int default 0, sessions_remaining int default 0,

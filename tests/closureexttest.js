@@ -45,14 +45,17 @@ console.log('\n② 手機：右上選單，只給主管以上，桌機不重複'
   ok('★★ 不加底部分頁', !/key:'closure_ext'/.test(src.match(/const (COACH|ADMIN)_BOTTOM_NAV=\[[\s\S]*?\];/g).join('')));
 }
 
-console.log('\n③ 只留一個入口：行事曆的臨時停課鈕拿掉');
+console.log('\n③ 臨時停課：原入口保留；先取消、全部成功才記成一場（Dot 複驗）');
 {
-  ok('★★★ 行事曆不再畫〔臨時停課〕', /const _cdayBtn='';/.test(src) && !/title="颱風、政府宣布停班時，把整天的課一次停掉" onclick="openCloseDayModal\(\)"/.test(src));
-  ok('★★★ 店休與展延頁有〔臨時停課〕', /onclick="openCloseDayModal\(\)">臨時停課<\/button>/.test(fnSrc('PAGES.closure_ext=async function')));
+  ok('★★★ 行事曆原入口保留（只有主管以上）', /const _cdayBtn=\(typeof isManagerUp==='function' && isManagerUp\(\)\)/.test(src));
+  ok('★★★ 店休與展延頁也開得到同一個視窗', /onclick="openCloseDayModal\(\)">臨時停課<\/button>/.test(fnSrc('PAGES.closure_ext=async function')));
   ok('★★★ 臨時停課自己不再延票（改由同一套預覽／確認）', /const doExt=false, days=0;/.test(src));
-  ok('★★★ 停課前先記成一場臨時停課；記不起來就不取消任何課',
-     /fn_closure_save',\{p_id:null,p_kind:'emergency'/.test(src) && /沒有停課：/.test(fnSrc('_cdayRun','async function ')));
-  ok('★★ 停完課接上展延預覽', /if\(_clxId\) setTimeout\(\(\)=>\{ try\{ clxOpenPreview\(_clxId\); \}catch\(_\)\{\} \}, 400\);/.test(src));
+  const run=fnSrc('_cdayRun','async function ');
+  const iCancel=run.indexOf("await cancelBooking(b.id,'force',{silent:true});"), iSave=run.indexOf("fn_closure_save");
+  ok('★★★ 先取消課，之後才記停課紀錄', iCancel>0 && iSave>iCancel);
+  ok('★★★ 有一堂取消失敗就不記（沒有紀錄就不能展延）', /if\(!bad && ok>0\)\{\s*try\{\s*const _r=await clxRpc\('fn_closure_save'/.test(run));
+  ok('★★ 記上了才接展延預覽，否則留在原頁', /if\(_clxId\)\{ navTo\('closure_ext'\); setTimeout/.test(run) && /else navTo\(CUR_PAGE\);/.test(run));
+  ok('★★ 預覽遇到那天還有課沒取消：確認鈕停用', /blk\|\|inc\|\|!total\?'disabled/.test(src));
 }
 
 console.log('\n④ 確認：帶預覽的 hash；沒回應只查不重送');

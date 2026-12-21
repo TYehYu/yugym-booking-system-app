@@ -10,7 +10,7 @@
    ⚠ 兩人同時送、重按、換裝置：確認時先鎖該場店休那一列，已展延過就回「已完成」；
      同一個 op_id 重送回原結果（closure_ops），不會再延一次。
    ⚠ 斷線沒收到回應：前端只呼叫 fn_closure_op_result 查原操作，不自動重送。
-   ⚠ 只改 member_tickets.expire_date（過期狀態的票延完若仍有效才改回 usable），
+   ⚠ 只改 member_tickets.expire_date，不改狀態（過期狀態的票列待人工核對，不自動救回），
      不改堂數、點數、收款、退費資格（extended_from 是「已展延不得退費」旗標，刻意不寫）、
      既有預約或個別展延規則。每張寫一筆 ticket_logs（adjust, delta 0）。
    ⚠ 權限：預覽與確認都重查。要在職（status 不是 inactive）、未被 HR08 擋，
@@ -97,8 +97,13 @@ returns date language sql stable set search_path to 'public','pg_temp' as $$
 $$;
 
 /* 候選名單（內部用）。bucket：extend＝會延、review＝待人工核對、skip＝規則上不延（只計數）。
-   課程券：不是簽到贈點、票種不是自主訓練，店休期間任一天有效且有剩餘堂數。
-   自主訓練：只延簽到贈點批次，且該堂確實到場、確實發放、未回收、仍有剩餘；每批分開。
+   2026-12-21 Dot 複驗後收斂（白名單，不是黑名單）：
+   ・課程券只自動延「購買的教練課（私人教練）、團課（小班肌力）」。
+     運動按摩、場租、體驗、補課券、贈送／抽獎／匯入等其他來源、其他票種 → 待人工核對。
+   ・自主訓練只延簽到贈點批次：發點那堂確實到場（checked_in／completed、有簽到時間、非 no_show）、
+     這一批確實有發點帳（ticket_logs 有這張票的 grant，delta>0）、未回收、仍有剩餘；每批分開。
+     購買的點數不延（skip）。
+   ・只收 status='usable' 的票。已是過期狀態的票不自動救回 → 待人工核對（不改狀態）。
    有效期：expire_date >= 店休起日，且（start_date／purchase_date 沒填，或不晚於店休迄日）。 */
 create or replace function public.fn_closure_candidates(p_start date, p_end date)
 returns table(ticket_id text, member_id text, kind text, bucket text, reason text,
@@ -106,7 +111,9 @@ returns table(ticket_id text, member_id text, kind text, bucket text, reason tex
 language sql stable security definer set search_path to 'public','pg_temp' as $$
   with base as (
     select mt.*, tt.category::text as cat, b.status::text as bk_status,
-           b.reward_issued as bk_reward, b.no_show as bk_no_show, (b.id is not null) as bk_found
+           b.reward_issued as bk_reward, b.no_show as bk_no_show, (b.id is not null) as bk_found,
+           (b.checked_in_at is not null) as bk_ci,
+           exists(select 1 from ticket_logs l where l.ticket_id = mt.id and l.action = 'grant' and l.delta > 0) as has_grant_log
       from member_tickets mt
       left join ticket_types tt on tt.id = mt.ticket_type_id
       left join bookings b on b.id = mt.source_booking_id
@@ -115,20 +122,25 @@ language sql stable security definer set search_path to 'public','pg_temp' as $$
        and coalesce(mt.start_date, mt.purchase_date, p_start) <= p_end
        and coalesce(mt.sessions_remaining,0) > 0
        and mt.status::text in ('usable','expired')
+       and not (mt.source is not distinct from 'checkin_grant' and mt.source_type is not distinct from 'checkin_revoked')
   ), cls as (
     select base.*,
       case
         when source = 'checkin_grant' then
           case
-            when source_type = 'checkin_revoked' then 'skip:贈點已回收'
             when source_type is distinct from 'checkin' then 'review:贈點來源不明'
             when not bk_found then 'review:找不到發點的那堂課'
-            when bk_status not in ('checked_in','completed') or coalesce(bk_no_show,false) then 'review:發點的那堂課不是到場狀態'
-            when not coalesce(bk_reward,false) then 'review:發點紀錄未確認'
+            when bk_status not in ('checked_in','completed') or coalesce(bk_no_show,false) or not bk_ci
+              then 'review:發點的那堂課沒有到場紀錄'
+            when not has_grant_log then 'review:這一批沒有發點帳'
+            when status::text <> 'usable' then 'review:已是過期狀態，不自動恢復'
             else 'extend:self_batch'
           end
-        when cat is null then 'review:票種不明'
         when cat = '自主訓練' then 'skip:購買的自主訓練點數（只延贈點批次）'
+        when cat is null then 'review:票種不明'
+        when cat not in ('私人教練','小班肌力') then 'review:'||cat||'先不自動延'
+        when source is distinct from 'purchase' then 'review:'||case source when 'makeup' then '補課券' when 'comp' then '贈送票' when 'lottery' then '抽獎票' when 'import' then '匯入票' else coalesce(source,'來源不明') end||'先不自動延'
+        when status::text <> 'usable' then 'review:已是過期狀態，不自動恢復'
         else 'extend:course'
       end as cls
       from base
@@ -248,6 +260,8 @@ begin
         'review',count(*) filter (where bucket='review'),
         'skip',count(*) filter (where bucket='skip'))
        from fn_closure_candidates(c.start_date, c.end_date)),
+    'cancel_incomplete', (c.kind = 'emergency' and exists(select 1 from bookings b
+         where b.date between c.start_date and c.end_date and b.status::text = 'booked')),
     'blocked_by', case when v_earlier.id is null then null
        else jsonb_build_object('id',v_earlier.id,'title',v_earlier.title,
             'start_date',v_earlier.start_date,'end_date',v_earlier.end_date) end,
@@ -258,7 +272,7 @@ end $$;
 create or replace function public.fn_closure_confirm(p_id text, p_hash text, p_op_id uuid)
 returns jsonb language plpgsql security definer set search_path to 'public','pg_temp' as $$
 declare c closure_periods; v_prev jsonb; v_emp text; v_name text; v_n_course int := 0; v_n_self int := 0;
-        v_review int; r record; v_today date := fn_closure_tw_today(); v_res jsonb; v_upd int;
+        v_review int; r record; v_res jsonb; v_upd int;
 begin
   if not fn_closure_can_manage() then raise exception 'CLOSURE.FORBIDDEN'; end if;
   if p_op_id is null then raise exception 'CLOSURE.NO_OP'; end if;
@@ -279,6 +293,11 @@ begin
   if exists(select 1 from closure_periods e where e.status='scheduled' and e.id<>c.id and e.start_date < c.start_date) then
     raise exception 'CLOSURE.EARLIER_PENDING';
   end if;
+  /* 臨時停課：那幾天還有沒取消掉的課就不能展延（Dot 複驗：取消沒成功就不能展延）。 */
+  if c.kind = 'emergency' and exists(select 1 from bookings b where b.date between c.start_date and c.end_date
+                                       and b.status::text = 'booked') then
+    raise exception 'CLOSURE.CANCEL_INCOMPLETE';
+  end if;
   if p_hash is distinct from fn_closure_hash(c.id) then raise exception 'CLOSURE.STALE'; end if;
   select count(*) into v_review from fn_closure_candidates(c.start_date, c.end_date) where bucket='review';
   for r in select * from fn_closure_candidates(c.start_date, c.end_date) where bucket='extend' order by ticket_id loop
@@ -286,10 +305,11 @@ begin
     values (c.id, r.ticket_id, r.kind, r.from_date, r.to_date, p_op_id, v_emp)
     on conflict (closure_id, ticket_id) do nothing;
     if not found then continue; end if;
+    /* 只改到期日；狀態不動（Dot 複驗：過期狀態的票不自動救回，候選名單已排除）。
+       條件帶原到期日與 usable：預覽後有人改過這張票就整筆停下。 */
     update member_tickets
-       set expire_date = r.to_date,
-           status = case when status::text='expired' and r.to_date >= v_today then 'usable'::ticket_status else status end
-     where id = r.ticket_id and expire_date = r.from_date;
+       set expire_date = r.to_date
+     where id = r.ticket_id and expire_date = r.from_date and status::text = 'usable';
     get diagnostics v_upd = row_count;
     if v_upd <> 1 then raise exception 'CLOSURE.STALE'; end if;
     insert into ticket_logs(id,ticket_id,action,delta,booking_id,operator,note)

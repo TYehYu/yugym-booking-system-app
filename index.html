@@ -18805,8 +18805,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.2225';
-const APP_VERSION_LABEL = 'v261221.2225';
+const APP_VERSION = '261221.2240';
+const APP_VERSION_LABEL = 'v261221.2240';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -34464,10 +34464,11 @@ async function renderCalendar(opts){
   /* 〔臨時停課〕放列 2（2026-10-19）：列 1 已經有團課課表＋預約模式，
      0903 量過「三樣擠一列在 1440 一定 wrap」。列 2 的內容約 1242，還有空間。
      ⚠ 只有管理員／主管看得到 —— 這顆會一次取消一整天的課。 */
-  /* 2026-12-21：〔臨時停課〕搬到「班表 → 店休與展延」（使用者：「功能如果重複 就留一個」）——
-     兩邊都會設定停課日、都會延票，兩個入口並存會讓同一天的票被延兩次。這裡不再畫按鈕；
-     openCloseDayModal 照舊，改從 PAGES.closure_ext 開。 */
-  const _cdayBtn='';
+  /* 2026-12-21 Dot 複驗：這一輪先「不移除原入口」——〔臨時停課〕留在行事曆，店休與展延頁也開得到同一個視窗。
+     兩個入口開的是同一支 openCloseDayModal；展延只在店休與展延做，所以不會同一天延兩次。 */
+  const _cdayBtn=(typeof isManagerUp==='function' && isManagerUp())
+    ? `<button class="btn btn-ghost" title="颱風、政府宣布停班時，把整天的課一次停掉" onclick="openCloseDayModal()">臨時停課</button>`
+    : '';
   const _calNavHtml=`<div class="cal-nav">${_cdayBtn}
         ${''/* 2026-09-21 使用者：「這顆要改成［回到當週］」—— 行事曆有 1／3／5／7 日檢視，
              單日檢視回的是「今天」、多日檢視回的是「這一週」，calToToday() 本來就分兩條路，
@@ -34769,14 +34770,6 @@ async function _cdayRun(){
   const reasonTxt=cdayReasonText(why, free, ds);          // 寫進 cancel_reason 的那一句
   const reasonShort=reasonTxt.replace(/^臨時停課・/,'').replace(/（.*$/,'');   // 給畫面與帳本用
   if(!ds){ showToast('沒有選到日期'); return; }
-  /* 2026-12-21：先把這天記成一場臨時停課（店休與展延的同一張表），之後展延才對得上同一場。
-     那天已經在某一場店休裡就沿用那一場（後端回 reused），不另開，避免同一天延兩次。
-     ⚠ 記不起來就整個停下：還沒取消任何課。 */
-  let _clxId=null;
-  try{
-    const _r=await clxRpc('fn_closure_save',{p_id:null,p_kind:'emergency',p_title:'臨時停課・'+reasonShort,p_start:ds,p_end:ds,p_note:null});
-    _clxId=_r&&_r.id;
-  }catch(e){ showToast('沒有停課：'+clxErrText(clxErrCode(e), e&&e.message), 8000); return; }
   const st=await cdayStat(ds);          // 重新算一次：視窗可能開很久
   if(!st.n){ showToast('這天沒有可以停的課'); return; }
   const go=document.getElementById('cday-go');
@@ -34890,6 +34883,16 @@ async function _cdayRun(){
     }catch(e){ console.error('LINE 停課通知失敗',e); lineErr=(e&&e.message)||String(e); }
   }
   dbCacheClear(['bookings','member_tickets','ticket_logs','notifications']);
+  /* 2026-12-21 Dot 複驗：先取消、全部成功才記成一場臨時停課（店休與展延的同一張表）。
+     有一堂取消失敗就不記 —— 沒有停課紀錄就不會出現可以展延的場次；重按會只處理剩下的課，成功後才記。
+     那天已經在某一場店休裡就沿用那一場（後端回 reused）。後端確認展延時也會再查那天還有沒有沒取消的課。 */
+  let _clxId=null, _clxErr='';
+  if(!bad && ok>0){
+    try{
+      const _r=await clxRpc('fn_closure_save',{p_id:null,p_kind:'emergency',p_title:'臨時停課・'+reasonShort,p_start:ds,p_end:ds,p_note:null});
+      _clxId=_r&&_r.id;
+    }catch(e){ _clxErr=clxErrText(clxErrCode(e), e&&e.message); }
+  }
   closeModal();
   /* 重按是安全的了（展延會跳過已經延過的），訊息也要講出來 —— 不然沒人敢按第二次。 */
   showToast(`已停課 ${ok} 堂`+(bad?`（${bad} 堂失敗，可以再按一次，已處理的不會重複）`:'')
@@ -34898,10 +34901,11 @@ async function _cdayRun(){
     +(lineSent?`，LINE 送出 ${lineSent} 位`:'')
     +(lineSkip?`（${lineSkip} 位沒綁 LINE 或關了通知）`:'')
     +(lineFail?`，${lineFail} 位沒送到（已記在通知裡）`:'')
-    +(lineErr?`　⚠ LINE 沒送成功：${lineErr}`:'')+'。票券展延請在下一個畫面預覽、確認。', 9000);
-  /* 2026-12-21：停完課直接接上展延預覽（同一場臨時停課），按返回就不延。 */
-  navTo('closure_ext');
-  if(_clxId) setTimeout(()=>{ try{ clxOpenPreview(_clxId); }catch(_){} }, 400);
+    +(lineErr?`　⚠ LINE 沒送成功：${lineErr}`:'')
+    +(_clxId?'。票券展延請在下一個畫面預覽、確認。':bad?'。課沒有全部取消，所以還不能展延。':_clxErr?`。停課紀錄沒記上（${_clxErr}），還不能展延。`:''), 9000);
+  /* 停完課直接接上展延預覽（同一場臨時停課），按返回就不延。取消沒全部成功就留在原頁。 */
+  if(_clxId){ navTo('closure_ext'); setTimeout(()=>{ try{ clxOpenPreview(_clxId); }catch(_){} }, 400); }
+  else navTo(CUR_PAGE);
 }
 
 const GS_DESK_POSTER_LOGO='data:image/png;base64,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';
@@ -87719,10 +87723,10 @@ PAGES.coach_attendance=async function(){
 };
 // ══════ 主管：排班表（可編輯，複用出勤管理的排班表）══════
 /* ══ 店休與展延（2026-12-21 使用者需求：休館批次展延）═════════════════════
-   入口只有一個（使用者 12/21：「功能如果重複 就留一個」）：
+   入口（使用者 12/21 定案位置）：
      桌機＝班表 → 店休與展延（ADMIN_NAV2 g_supervisor，mgr:true，櫃檯不顯示）
      手機＝右上帳號選單 → 店休與展延（syncAcctMenuItems，只有手機、只有主管以上）
-   行事曆上原本的〔臨時停課〕併進這一頁（同一天停課＋同一套展延規則，見 openCloseDayModal）。
+   臨時停課：這一頁開得到；行事曆上的原入口這一輪先保留（Dot 複驗）。兩邊同一個視窗，展延只在這一頁做。
 
    ⚠ 設定店休和展延是兩個動作：存店休只存日期，不取消預約、不退券、不展延。
    ⚠ 展延一定先預覽（fn_closure_preview），按確認才寫（fn_closure_confirm）。
@@ -87747,7 +87751,8 @@ function clxErrText(code, raw){
     'CLOSURE.LOCKED':'這一場已經展延過，不能再改',
     'CLOSURE.BAD_DATES':'起訖日期不對',
     'CLOSURE.NO_TITLE':'請填店休名稱',
-    'CLOSURE.NOT_FOUND':'找不到這一場店休，可能已被取消'
+    'CLOSURE.NOT_FOUND':'找不到這一場店休，可能已被取消',
+    'CLOSURE.CANCEL_INCOMPLETE':'臨時停課那天還有課沒取消，取消完才能展延'
   })[code] || ('操作沒有完成：'+String(raw||'').slice(0,80));
 }
 async function clxRpc(fn, args){
@@ -87791,7 +87796,7 @@ PAGES.closure_ext=async function(){
     ${pend?`<div class="clx-pend">上次按「確認展延」沒有收到回應（${escH(pend.title||'')}）。系統不會自動重送。
         <button class="btn btn-ghost" onclick="clxCheckPending()">查詢那次的結果</button></div>`:''}
     ${rows||'<div class="card clx-empty">還沒有店休。按「新增店休」設定員工旅遊或春節的日期。</div>'}
-    <div class="clx-rule">展延規則：店休期間任一天有效、還有剩餘堂數的課程券，以及確實到場才發放、未回收、還有剩餘的自主訓練贈點，每批各延 7 天。每一場對同一張票只延一次。</div>
+    <div class="clx-rule">展延規則：店休期間任一天有效、還有剩餘堂數的教練課、團課（購買的），以及確實到場、有發點紀錄、未回收、還有剩餘的自主訓練贈點，每批各延 7 天，每一場對同一張票只延一次。按摩、場租、體驗、補課券、已過期的票列待人工核對，不自動延。</div>
   </div>`;
 };
 
@@ -87848,20 +87853,21 @@ async function clxOpenPreview(id){
   }
   const ext=(p.items||[]).filter(i=>i.bucket==='extend'), rev=(p.items||[]).filter(i=>i.bucket==='review');
   const n=p.counts||{}, total=ext.length;
-  const blk=p.blocked_by;
+  const blk=p.blocked_by, inc=!!p.cancel_incomplete;
   window._clxPrev={id, hash:p.hash, title:c.title, total};
   const cell=(v,l)=>`<div class="clx-cell"><b>${Number(v)||0}</b><i>${l}</i></div>`;
   showModal(`<div class="modal-title">預覽票券展延</div>
     <div class="clx-d" style="margin-bottom:12px;"><b>${escH(c.title)}</b>　${clxRange(c)}</div>
     <div class="clx-cells">${cell(n.course,'張課程券')}${cell(n.self_batch,'批自主訓練')}${cell(n.review,'筆待人工核對')}</div>
     ${blk?`<div class="clx-warn">前面還有「${escH(blk.title)}」（${clxRange(blk)}）沒處理，要先處理那一場才能確認這一場。</div>`:''}
+    ${inc?`<div class="clx-warn">這天還有課沒取消，要先把臨時停課做完才能展延。</div>`:''}
     <div class="clx-sec">會延的票（原到期日 → 新到期日）</div>
     <div class="clx-list">${ext.map(line).join('')||'<div class="clx-note">沒有符合的票。</div>'}</div>
     ${rev.length?`<div class="clx-sec">待人工核對（這次不會自動延）</div>
       <div class="clx-list">${rev.map(i=>`<div class="clx-it"><span><b>${escH(i.member||'—')}</b>・${escH(i.plan||'')}</span><span class="clx-why">${escH(i.reason||'')}</span></div>`).join('')}</div>`:''}
     <div class="clx-note">只改到期日，不改堂數、點數、收款、退費資格或既有預約。按返回或 Esc 不會寫入。</div>
     <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">返回</button>
-      <button class="btn btn-green" id="clx-go" ${blk||!total?'disabled style="opacity:.5"':''} onclick="clxConfirm()">確認展延 ${total} 張</button></div>`);
+      <button class="btn btn-green" id="clx-go" ${blk||inc||!total?'disabled style="opacity:.5"':''} onclick="clxConfirm()">確認展延 ${total} 張</button></div>`);
 }
 async function clxConfirm(){
   const pv=window._clxPrev; if(!pv) return;
