@@ -13,19 +13,25 @@ const grabFn=n=>{const i=src.indexOf('function '+n+'(');if(i<0)return'';let d=0;
 console.log('開關：只在觸控手機');
 const mv=grabFn('mobileV2On');
 ok('★★ 總開關 MOBILE_V2 存在', /const MOBILE_V2=true;/.test(src));
-ok('★★ mobileV2On＝isMobileLayout() 而且主要輸入是觸控（hover:none、pointer:coarse）',
-   /isMobileLayout\(\)/.test(mv) && /\(hover: none\) and \(pointer: coarse\)/.test(mv) && /if\(!MOBILE_V2\) return false;/.test(mv));
+ok('★★ mobileV2On＝isMobileLayout()＋主要輸入是觸控＋螢幕短邊 ≤ 520（首版只給手機，Dot 12/21 複驗）',
+   /isMobileLayout\(\)/.test(mv) && /\(hover: none\) and \(pointer: coarse\)/.test(mv) && /if\(!MOBILE_V2\) return false;/.test(mv)
+   && /shortSide>0 && shortSide<=520/.test(mv));
 { // 實際跑一次：四種裝置
   const isMobileLayout=()=>CTX.mobile;
-  let CTX={}; const window={matchMedia:q=>({matches:CTX.coarse&&q==='(hover: none) and (pointer: coarse)'})};
+  let CTX={}; const window={matchMedia:q=>({matches:CTX.coarse&&q==='(hover: none) and (pointer: coarse)'}),
+    get screen(){ return {width:CTX.sw, height:CTX.sh}; }};
   const MOBILE_V2=true;
   const f=new Function('isMobileLayout','window','MOBILE_V2','return ('+mv+')')(isMobileLayout,window,MOBILE_V2);
-  const run=(mobile,coarse)=>{CTX={mobile,coarse};return f();};
-  ok('　　手機直拿／橫拿（觸控）→ 開', run(true,true)===true);
-  ok('　　桌機拉窄視窗（isMobileLayout 成立、滑鼠）→ 關', run(true,false)===false);
-  ok('　　桌機一般寬度 → 關', run(false,false)===false);
+  const run=(mobile,coarse,sw,sh)=>{CTX={mobile,coarse,sw,sh};return f();};
+  ok('　　手機直拿 390×844 → 開', run(true,true,390,844)===true);
+  ok('　　手機橫拿 844×390 → 開', run(true,true,844,390)===true);
+  ok('　　iPad 直拿 820×1180（觸控、isMobileLayout 成立）→ 關', run(true,true,820,1180)===false);
+  ok('　　iPad mini 直拿 744×1133 → 關', run(true,true,744,1133)===false);
+  ok('　　觸控 Windows 拉窄視窗（螢幕 1920×1080）→ 關', run(true,true,1920,1080)===false);
+  ok('　　桌機拉窄視窗（滑鼠）→ 關', run(true,false,1920,1080)===false);
+  ok('　　桌機一般寬度 → 關', run(false,false,1920,1080)===false);
   const f2=new Function('isMobileLayout','window','MOBILE_V2','return ('+mv+')')(isMobileLayout,window,false);
-  CTX={mobile:true,coarse:true};
+  CTX={mobile:true,coarse:true,sw:390,sh:844};
   ok('　　總開關關掉 → 手機也回舊版', f2()===false);
 }
 ok('★ #app-screen.m-v2 跟 desktop-wide／coach-wide 同處切換（登入兩處＋轉向一處）',
@@ -44,6 +50,11 @@ ok('★ 課卡沿用同一支 renderCard（點自己的課照舊、別人的課�
 const vcolLine=(ag.match(/_cols\.map\(c=>`<div class="cag-wk-col cag-col-venue[^\n]*/)||[''])[0];
 ok('★ 場地欄空白處不掛點擊', vcolLine && !/onclick/.test(vcolLine), vcolLine.slice(0,120));
 ok('★ 原本兩欄（mine 4 : rest 6）還在，非 m-v2 照舊', /cag-col-mine" data-date="\$\{ds\}" style="height:\$\{gridH\}px;flex:\$\{CAG_MINE_F\} 1 0;" onclick="cagColClick/.test(ag));
+
+ok('★★ 同一堂占兩架：同行卡（同類型、不同台）在它那一台畫「同堂」佔位，不可點',
+   /const _sibs=\(bookings\|\|\[\]\)\.filter\(b=>b && b\.sibling_of/.test(ag) && /class="cag-sibocc"/.test(ag)
+   && /\.m-v2 \.cag-venue \.cag-sibocc\{[^}]*pointer-events:none;\}/.test(src));
+ok('★ 佔位跟主卡同時段同高', /style="top:\$\{yOf\(st\)\}px;height:\$\{Math\.max\(du\/60\*HOUR_H-2,16\)\}px;"/.test(ag));
 
 console.log('\n店長：不多讀資料');
 const vblock=ag.slice(ag.indexOf('if(_vcolOn){'), ag.indexOf('if(_vcolOn){')+2500);

@@ -10624,6 +10624,13 @@ body:has(#wtl-page),body:has(.cag-wrap){overscroll-behavior-y:none;}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-bottom:4px;border-bottom:2px solid var(--bd);}
 .m-v2 .cag-vh.unrec{color:var(--gold-d);border-bottom-style:dashed;}
 .m-v2 .cag-weekgrid.cag-venue .cag-wk-col.cag-col-venue{flex:1 1 0;}
+/* 同堂佔位：第二台訓練架看得出有人，但不是一張可以點的課卡 */
+.m-v2 .cag-venue .cag-sibocc{position:absolute;left:1px;right:1px;z-index:2;border-radius:8px;
+  border:1.5px dashed var(--t3);background:repeating-linear-gradient(135deg,rgba(0,0,0,.035) 0 6px,transparent 6px 12px);
+  display:flex;flex-direction:column;justify-content:center;gap:1px;padding:4px 6px;overflow:hidden;pointer-events:none;}
+.m-v2 .cag-venue .cag-sibocc .cag-sib-t{font-size:11px;font-weight:800;color:var(--t2);}
+.m-v2 .cag-venue .cag-sibocc .cag-sib-n{font-size:12.5px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.m-v2 .cag-venue .cag-sibocc .cag-sib-r{font-size:11px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 /* 欄位表頭已經寫了是哪台，卡片上的「訓練架／教室」小字就多餘了 */
 .m-v2 .cag-weekgrid.cag-venue .cal-ev.cal-ev-std .evc-vn{display:none;}
 .m-v2 .cag-weekgrid.cag-venue .cag-wk-col.cag-col-unrec{background:repeating-linear-gradient(135deg,transparent 0 8px,rgba(120,88,44,.06) 8px 10px);}
@@ -20509,16 +20516,25 @@ function isMobileLayout(){
        也不會把「把瀏覽器視窗拉扁」的桌機使用者誤判成手機。 */
   return w<=600 || (portrait && w<=1024) || (!portrait && h<=520);
 }
-/* 手機新版（m-v2，2026-12-21，見 docs/mobile-v2/CHANGE_LIST.md）——
-   Dot 12/21：「不能只靠畫面寬度判斷」。桌機把視窗拉窄、Windows 縮放 150% 都可能讓
-   isMobileLayout() 成立，那時候不該換成新版。所以再加一條：主要輸入是觸控
-   （hover:none 且 pointer:coarse）。手機直拿、橫拿都成立；滑鼠／觸控板的桌機都不成立。
-   ⚠ MOBILE_V2 是總開關：改成 false 就整個回到舊手機版，不用 revert。 */
+/* 手機新版（m-v2，2026-12-21，見 docs/mobile-v2/CHANGE_LIST.md）——首版只給「手機」。
+   三個條件都要成立：
+   ① isMobileLayout()：版面本來就是手機版；
+   ② 主要輸入是觸控（hover:none 且 pointer:coarse）——桌機拉窄視窗、Windows 縮放都不算
+      （Dot 12/21：「不能只靠畫面寬度判斷」）；
+   ③ 螢幕短邊 ≤ 520（看整個螢幕 screen.width/height，不看視窗）——iPad 直拿、橫拿，
+      和窄視窗的觸控 Windows 都排除（Dot 12/21 複驗：iPad 首版留舊版、觸控 Windows 會誤進）。
+      目前最大的手機短邊約 440；iPad mini 744。520 跟 isMobileLayout 的橫拿判斷同一條線。
+   ⚠ MOBILE_V2 是程式裡的常數：改成 false 後要重新發布一次（推上 master、約 1–2 分鐘生效）
+     才會全部回到舊手機版，不是線上一鍵切換。好處是不用 revert 整個 PR。 */
 const MOBILE_V2=true;
 function mobileV2On(){
   if(!MOBILE_V2) return false;
-  try{ return isMobileLayout() && !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches); }
-  catch(_){ return false; }
+  try{
+    const coarse=!!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+    const sc=window.screen||{};
+    const shortSide=Math.min(Number(sc.width)||0, Number(sc.height)||0);
+    return isMobileLayout() && coarse && shortSide>0 && shortSide<=520;
+  }catch(_){ return false; }
 }
 function uid(p){return p+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
 
@@ -39111,6 +39127,21 @@ async function renderCoachAgenda(){
       const _vu=b=>String((b&&b.venue_unit)||'');
       const _dayV=dayBkAll.filter(b=>!_vu(b).startsWith('treadmill'));
       const _cols=_VCOLS.map(([k,l])=>({k,l,list:_dayV.filter(b=>_vu(b)===k)}));
+      /* 同一堂占兩個以上的訓練架（Dot 12/21）：同類型的同行卡已被 mergeSiblingUnits 併進主卡，
+         主卡只會畫在自己那一台。這裡從還沒併的 bookings 找出同行卡，在它那一台畫一塊
+         「同堂」佔位（不可點、跟主卡同時段同高），第二台才不會看起來是空的。
+         只畫主卡在當天畫面上的那些（篩選掉的主卡，它的同行也不畫）。 */
+      const _shown=new Map(_dayV.map(b=>[b.id,b]));
+      const _sibs=(bookings||[]).filter(b=>b && b.sibling_of && b.date===ds && b.status!=='cancelled'
+        && _shown.has(b.sibling_of) && _vKnown.has(_vu(b)) && _vu(b)!==_vu(_shown.get(b.sibling_of))
+        && _vu(b).split('_')[0]===_vu(_shown.get(b.sibling_of)).split('_')[0]);
+      const _sibHtml=k=>_sibs.filter(b=>_vu(b)===k).map(b=>{
+        const r=_shown.get(b.sibling_of); const st=timeToMin(r.start_time); const du=r.duration||60;
+        const nm=(bkIsGroup(r)||(Array.isArray(r.member_ids)&&r.member_ids.length))?'團體課':bkName(r,id=>memMap[id]);
+        const rl=(_VCOLS.find(v=>v[0]===_vu(r))||[])[1]||'';
+        return `<div class="cag-sibocc" data-sib-of="${escH(String(r.id))}" style="top:${yOf(st)}px;height:${Math.max(du/60*HOUR_H-2,16)}px;">`
+          +`<span class="cag-sib-t">同堂</span><span class="cag-sib-n">${escH(nm||'')}</span>${rl?`<span class="cag-sib-r">主卡在${rl}</span>`:''}</div>`;
+      }).join('');
       const _unrec=_dayV.filter(b=>!_vKnown.has(_vu(b)));
       if(_unrec.length) _cols.push({k:'',l:'場地未記錄',list:_unrec,unrec:true});
       /* 同一欄裡時間重疊（資料上同一台被排兩次）才在欄內左右分，跟原本的貪婪分欄同一套 */
@@ -39128,7 +39159,7 @@ async function renderCoachAgenda(){
           of>1?{lane:asg.get(b.id),of}:null)).join('');
       };
       colsHtml=`<div class="cag-fullbg${isToday?' col-today':''}" style="height:${gridH}px;">${hourSlots}${pastMask}${nowLine}${vlabs}</div>`
-        +_cols.map(c=>`<div class="cag-wk-col cag-col-venue${c.unrec?' cag-col-unrec':''}" data-date="${ds}" data-venue="${c.k}" style="height:${gridH}px;flex:1 1 0;">${_laneHtml(c.list)}</div>`).join('');
+        +_cols.map(c=>`<div class="cag-wk-col cag-col-venue${c.unrec?' cag-col-unrec':''}" data-date="${ds}" data-venue="${c.k}" style="height:${gridH}px;flex:1 1 0;">${_laneHtml(c.list)}${c.k?_sibHtml(c.k):''}</div>`).join('');
       _vHead=`<div class="cag-vhead">${_cols.map(c=>`<div class="cag-vh${c.unrec?' unrec':''}">${c.l}</div>`).join('')}</div>`;
       _vSplit=1/_cols.length;
     }
