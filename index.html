@@ -18766,8 +18766,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1151';
-const APP_VERSION_LABEL = 'v261221.1151';
+const APP_VERSION = '261221.1201';
+const APP_VERSION_LABEL = 'v261221.1201';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -63067,15 +63067,63 @@ async function ppStaffLineBind(empId){
   if(box && window.QRCode){ try{ new QRCode(box,{text:link,width:200,height:200,colorDark:'#003d32',colorLight:'#ffffff'}); }catch(e){ box.innerHTML='<span style="font-size:11px;color:var(--t3);">QR 產生失敗，請使用下方連結</span>'; } }
   else if(box){ box.innerHTML='<span style="font-size:11px;color:var(--t3);">（離線無法產生 QR，請使用下方連結）</span>'; }
 }
+let ppStaffUnbindInFlight=false;
+function ppLineUnbindDesktop(){return matchMedia('(min-width:740px) and (hover:hover) and (pointer:fine)').matches;}
+function ppLineUnbindAsk(name){
+ const dlg=document.createElement('dialog');
+ if(typeof dlg.showModal!=='function')return Promise.resolve(false);
+ dlg.setAttribute('aria-labelledby','staff-unbind-title');
+ dlg.style.cssText='max-width:min(420px,calc(100% - 38px));width:100%;box-sizing:border-box;border:1px solid var(--border,#cfd6cd);border-radius:16px;padding:24px;background:var(--card,#fff);color:var(--text,#243229);box-shadow:0 16px 48px #22382a38;';
+ dlg.innerHTML='<h2 id="staff-unbind-title" style="font-size:22px;margin:0 0 12px;">解除 LINE 綁定？</h2>'
+  +'<div data-who style="font-size:21px;font-weight:750;"></div>'
+  +'<p style="font-size:16px;margin:8px 0 18px;">解除後，將收不到系統的 LINE 提醒。</p>'
+  +'<div class="modal-foot"><button type="button" class="btn btn-green" autofocus>保留綁定</button>'
+  +'<button type="button" class="btn btn-ghost" style="color:var(--danger,#a13732);">解除綁定</button></div>';
+ dlg.querySelector('[data-who]').textContent=name;
+ const [keep,end]=dlg.querySelectorAll('button'), focus=document.activeElement;
+ return new Promise(resolve=>{
+  let done=false;
+  const watch=new MutationObserver(()=>{if(!dlg.isConnected)finish(false);});
+  function finish(v){if(done)return;done=true;watch.disconnect();dlg.remove();if(focus?.isConnected)focus.focus({preventScroll:true});resolve(v);}
+  keep.onclick=()=>finish(false);end.onclick=()=>finish(true);
+  dlg.addEventListener('cancel',e=>{e.preventDefault();finish(false);});
+  dlg.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(false);}});
+  document.body.appendChild(dlg);
+  try{dlg.showModal();keep.focus({preventScroll:true});}catch(_){finish(false);return;}
+  watch.observe(document.body,{childList:true,subtree:true});
+ });
+}
 async function ppStaffLineUnbind(empId){
-  if(!confirm('解除這位員工的 LINE 綁定？\n\n解除後就收不到系統的 LINE 提醒，之後可再重新掃 QR 綁定。')) return;
-  try{
-    const c=await dbGet('coaches',empId); if(!c) return;
-    c.line_user_id=null; c.line_bind_token=null;
-    await dbPut('coaches',c);
-    showToast('已解除 LINE 綁定');
-    await openPersonProfile('employee',empId);
-  }catch(e){ showToast('解除失敗：'+((e&&e.message)||e)); }
+ if(ppStaffUnbindInFlight||!SESSION||(!isDeskLike()&&SESSION.id!==empId))return;
+ const who=SESSION,page=CUR_PAGE,kind=PP.kind,person=PP.id,origin=document.getElementById('modal-bg');
+ const current=()=>SESSION===who&&CUR_PAGE===page&&PP.kind===kind&&PP.id===person&&document.getElementById('modal-bg')===origin;
+ ppStaffUnbindInFlight=true;
+ let sent=false;
+ try{
+  const {data:seen,error}=await sb.rpc('fn_staff_line_unbind_review',{target_id:empId});
+  if(!current())return;
+  if(seen?.status==='paused'){showToast('解除 LINE 綁定暫停中，沒有送出。');return;}
+  if(seen?.status==='unbound'){showToast('這位員工目前沒有 LINE 綁定。');return;}
+  if(error||seen?.status!=='ready'||!seen.name||typeof seen.revision!=='string'||!/^[1-9][0-9]{0,18}:[1-9][0-9]{0,18}$/.test(seen.revision)){
+   showToast('查不到可解除的員工綁定，沒有送出。');return;
+  }
+  const ok=ppLineUnbindDesktop()?await ppLineUnbindAsk(seen.name)
+   :window.confirm('解除這位員工的 LINE 綁定？\n\n解除後就收不到系統的 LINE 提醒，之後可再重新掃 QR 綁定。');
+  if(!ok||!current())return;
+  sent=true;
+  const r=await sb.rpc('fn_staff_line_unbind_exact',{target_id:empId,expected_revision:seen.revision});
+  if(r.error)throw r.error;
+  if(r.data?.status!=='removed'){
+   if(current())showToast(r.data?.status==='paused'?'解除 LINE 綁定暫停中，沒有解除。':'資料已變更或無法核對，沒有解除。請重新開啟員工資料。');
+   return;
+  }
+  dbCacheClear('coaches');
+  if(current()){
+   if(origin)closeModal();
+   showToast('已解除 LINE 綁定');await openPersonProfile('employee',empId);
+  }
+ }catch(_){if(current())showToast(sent?'解除結果待核對，請重新開啟員工資料。':'無法讀取綁定，沒有送出。');}
+ finally{ppStaffUnbindInFlight=false;}
 }
 /* 票券分頁「儲值」（2026-07-28 使用者指示）：開銷售流程並預選本會員 */
 function ppTopUp(mid){
@@ -64642,7 +64690,7 @@ function openEmpEditModal(id){
         : '<span class="tag">未綁定</span><span class="ppe-line-s">綁定後才收得到提醒</span>'}</div>
       ${canBind
         ? (r.line_user_id
-          ? `<button class="btn btn-ghost btn-sm" onclick="closeModal();ppStaffLineUnbind('${r.id}')">解除綁定</button>`
+          ? `<button class="btn btn-ghost btn-sm" onclick="ppStaffLineUnbind('${r.id}')">解除綁定</button>`
           : `<button class="btn btn-green btn-sm" onclick="closeModal();ppStaffLineBind('${r.id}')">產生綁定 QR</button>`)
         : ''}
     </div></div>`;
