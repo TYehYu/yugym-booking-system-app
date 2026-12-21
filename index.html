@@ -18706,8 +18706,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1257';
-const APP_VERSION_LABEL = 'v261221.1257';
+const APP_VERSION = '261221.1259';
+const APP_VERSION_LABEL = 'v261221.1259';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -71181,6 +71181,9 @@ async function openGrantApprove(id){
      ⚠ 比的是**欄位的原始字串**，不是算完的結果：14400 與 14400.0 對系統是同一個數字，
        但櫃檯眼裡是「我沒改」，按鈕就不該亮。 */
   window._grFill0=grFillSnap();
+  const grantOrigin=document.getElementById('modal-bg');
+  if(grantOrigin)grantOrigin.dataset.grCancelId=String(r.id);
+  grBindDiscardGuard(document.getElementById('modal-bg'),window._grFill0);
   /* 發票區（2026-09-15）：錢在這個畫面收，所以這裡要問發票。
      ⚠ 會員固定（這筆待審核的持有人），帶進去預填他的載具／信箱／統編。
      ⚠ 顯示與否交給 grFillPreview 依「應收金額」決定（0 元不畫）—— 它每次欄位變動都會跑。 */
@@ -71208,7 +71211,54 @@ function grInvSync(due){
    收款欄位改完不按「儲存變更」直接按返回，數字會靜靜丟掉 —— 而且畫面上
    沒有任何徵兆，櫃檯會以為存好了。比的是同一份快照（見 window._grFill0）。
    ⚠ 只擋「真的改過」：沒改過按返回不該多一次點擊。 */
+function grBindDiscardGuard(origin,initial){
+  if(!origin || isMobileLayout() || !window.matchMedia('(hover:hover) and (pointer:fine)').matches)return;
+  let prompt=null;
+  const current=()=>origin.isConnected && document.getElementById('modal-bg')===origin;
+  origin._grRequestClose=async(mid)=>{
+    if(!current() || prompt)return;
+    const leave=async()=>{
+      if(!current())return;
+      closeModal();
+      try{if(mid)await ppRefreshIfOpen(mid);}catch(_){}
+    };
+    const asked=grFillSnap();
+    if(asked===initial)return leave();
+    const dlg=document.createElement('dialog');
+    if(typeof dlg.showModal!=='function'){showToast('收款資訊尚未儲存，請先儲存或還原變更。');return;}
+    dlg.setAttribute('aria-labelledby','gr-discard-title');
+    dlg.style.cssText='max-width:min(440px,calc(100% - 38px));width:100%;box-sizing:border-box;border:1px solid var(--border,#cfd6cd);border-radius:16px;padding:24px;background:var(--card,#fff);color:var(--text,#243229);box-shadow:0 16px 48px #22382a38;';
+    dlg.innerHTML='<h2 id="gr-discard-title" style="font-size:22px;margin:0 0 10px;">收款資訊尚未儲存</h2>'
+      +'<p style="font-size:16px;margin:0 0 18px;">離開會清除這次修改。</p>'
+      +'<div class="modal-foot"><button type="button" class="btn btn-green" autofocus>繼續編輯</button>'
+      +'<button type="button" class="btn btn-ghost" style="color:var(--danger,#a13732);">不儲存並離開</button></div>';
+    const [keep,discard]=dlg.querySelectorAll('button'), focus=document.activeElement;
+    const finish=async(go)=>{
+      if(prompt!==dlg)return;
+      prompt=null;
+      dlg.remove();
+      if(!current())return;
+      if(focus?.isConnected)focus.focus({preventScroll:true});
+      if(!go)return;
+      if(grFillSnap()!==asked){showToast('收款資訊已變更，請重新確認。');return;}
+      await leave();
+    };
+    keep.onclick=()=>finish(false);
+    discard.onclick=()=>finish(true);
+    dlg.addEventListener('cancel',e=>{e.preventDefault();finish(false);});
+    dlg.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish(false);}
+      else if(e.key==='Enter'&&e.target===keep){e.preventDefault();e.stopPropagation();finish(false);}
+    });
+    prompt=dlg;
+    origin.appendChild(dlg);
+    try{dlg.showModal();keep.focus({preventScroll:true});}
+    catch(_){finish(false);showToast('收款資訊尚未儲存，請先儲存或還原變更。');}
+  };
+}
 async function grBack(mid){
+  const active=document.getElementById('modal-bg');
+  if(active?._grRequestClose)return active._grRequestClose(mid);
   try{
     if(window._grFill0!=null && grFillSnap()!==window._grFill0){
       if(!confirm('收款資訊改過了，但還沒按「儲存變更」。\n\n直接離開的話這些修改會丟掉，確定要離開嗎？')) return;
@@ -71536,28 +71586,83 @@ async function _grantReqApprove(id){
     try{ await askChargeUnpaid(r.member_id, t.id); }catch(e2){ console.error('發放後卡位整理失敗',e2); }
   }catch(e){ done(); showToast('發放失敗：'+((e&&e.message)||e)); }
 }
+/* Desk only: keep the current grant editor and its unsaved draft mounted behind confirmation. */
+function grGrantCancelOverlay(origin,id){
+  if(origin.querySelector('[data-gr-cancel-confirm]'))return;
+  const dlg=document.createElement('dialog');
+  if(typeof dlg.showModal!=='function'){showToast('無法開啟取消確認，原收款草稿已保留。');return;}
+  dlg.setAttribute('data-gr-cancel-confirm','');
+  dlg.setAttribute('aria-labelledby','gr-cancel-confirm-title');
+  dlg.style.cssText='max-width:min(440px,calc(100% - 38px));width:100%;box-sizing:border-box;border:1px solid var(--border,#cfd6cd);border-radius:16px;padding:24px;background:var(--card,#fff);color:var(--text,#243229);box-shadow:0 16px 48px #22382a38;';
+  dlg.innerHTML='<h2 id="gr-cancel-confirm-title" style="font-size:22px;margin:0 0 10px;">取消這筆發放？</h2>'
+    +'<p style="font-size:16px;margin:0 0 14px;">不發放票券，待簽合約一併作廢。</p>'
+    +'<div class="form-row"><label for="gr-cancel-draft-reason">原因（選填）</label><input id="gr-cancel-draft-reason" type="text"></div>'
+    +'<p role="status" style="font-size:14px;color:var(--danger,#a13732);margin:0;"></p>'
+    +'<div class="modal-foot"><button type="button" class="btn btn-green" autofocus>保留這筆</button>'
+    +'<button type="button" class="btn btn-ghost" style="color:var(--danger,#a13732);">確認取消</button></div>';
+  const [keep,stop]=dlg.querySelectorAll('button'), input=dlg.querySelector('input'), status=dlg.querySelector('[role="status"]');
+  const focus=document.activeElement;
+  const active=()=>dlg.isConnected && document.getElementById('modal-bg')===origin && origin.dataset.grCancelId===String(id);
+  let busy=false;
+  function dismiss(){
+    if(busy||!active())return;
+    dlg.remove();
+    if(focus?.isConnected)focus.focus({preventScroll:true});
+  }
+  keep.onclick=dismiss;
+  stop.onclick=async()=>{
+    if(busy||!active())return;
+    busy=true; keep.disabled=true; stop.disabled=true; input.readOnly=true; status.textContent='正在取消…';
+    try{
+      await doGrantReqCancel(id,{active,reason:input.value.trim()||null,showMessage:s=>{if(active())status.textContent=s;}});
+    }finally{
+      busy=false;
+      if(active()){keep.disabled=false;stop.disabled=false;input.readOnly=false;keep.focus({preventScroll:true});}
+    }
+  };
+  dlg.addEventListener('cancel',e=>{e.preventDefault();dismiss();});
+  dlg.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}
+    else if(e.key==='Enter'&&(e.target===input||e.target===keep)){
+      e.preventDefault();e.stopPropagation();
+      if(e.target===keep)dismiss();
+    }
+  });
+  origin.appendChild(dlg);
+  try{dlg.showModal();keep.focus({preventScroll:true});}
+  catch(_){dlg.remove();showToast('無法開啟取消確認，原收款草稿已保留。');}
+}
 function grantReqCancel(id){
   if(!isDeskLike()){ showToast('僅管理員／櫃台可取消'); return; }
+  const origin=document.getElementById('modal-bg');
+  if(origin?.dataset.grCancelId===String(id) && !isMobileLayout() &&
+    window.matchMedia('(hover:hover) and (pointer:fine)').matches){grGrantCancelOverlay(origin,id);return;}
   showModal(`<div class="modal-title">取消這筆發放</div>
     <div style="font-size:13.5px;color:var(--text);padding:4px 0 8px;">取消後不會發放票券，待簽名的合約也一併作廢。</div>
     <div class="form-row"><label>原因（選填，會記在紀錄上）</label><input id="gr-cx-why" placeholder="例：客人改買別的方案"></div>
     <div class="modal-foot"><button class="btn btn-ghost" onclick="openGrantApprove('${id}')">返回</button>
       <button class="btn btn-red" onclick="doGrantReqCancel('${id}')">確定取消</button></div>`);
 }
-async function doGrantReqCancel(id){
+async function doGrantReqCancel(id,ui){
+  const tell=msg=>ui?ui.showMessage(msg):showToast(msg);
   try{
-    if(!isDeskLike()){ showToast('僅管理員／櫃台可取消'); return; }
+    if(ui&&!ui.active())return;
+    if(!isDeskLike()){ tell('僅管理員／櫃台可取消'); return; }
     const r=await dbGet('ticket_grant_requests',id);
-    if(!r||r.status!=='pending'){ showToast('這筆已處理過'); return; }
-    const _why=((document.getElementById('gr-cx-why')||{}).value||'').trim()||null;
+    if(ui&&(!ui.active()||!isDeskLike())){tell('無法確認操作對象或權限，沒有送出。');return;}
+    if(!r||r.status!=='pending'){ tell('這筆已處理過'); return; }
+    const _why=ui?ui.reason:(((document.getElementById('gr-cx-why')||{}).value||'').trim()||null);
     /* 取消＝fn_grant_request_cancel：釋放預留、改 cancelled、刪合約同一個交易；只有取消會釋放預留 */
     await grpc('fn_grant_request_cancel',{p_op:gopId('cx:'+id),p_request:id,p_reason:_why});
     gopClear('cx:'+id);
     dbCacheClear(['ticket_grant_requests','contracts','member_tickets']);
-    closeModal(); showToast('已取消這筆發放');
+    const same=!ui||ui.active();
+    if(same)closeModal();
+    showToast('已取消這筆發放');
+    if(!same)return;
     /* 會員資料開著時就地重讀（2026-08-09）：票券頁的「待審核」卡要當場消失 */
     if(!(await ppRefreshIfOpen(r.member_id))) navTo(CUR_PAGE);
-  }catch(e){ showToast('取消失敗：'+((e&&e.message)||e)); }
+  }catch(e){ tell('取消失敗：'+((e&&e.message)||e)); }
 }
 // ── 分期：開通下一期（收款即解鎖）──
 /* 1V2 同行：這張票上「某一位的同行人是誰」（2026-09-23 定版）——
@@ -89153,7 +89258,7 @@ function showModal(html){
   bg.innerHTML=`<div class="modal">${html}</div>`;
   let downOnBg=false;
   bg.addEventListener('mousedown',e=>{downOnBg=(e.target===bg);});
-  bg.addEventListener('mouseup',e=>{if(downOnBg&&e.target===bg)closeModal();downOnBg=false;});
+  bg.addEventListener('mouseup',e=>{if(downOnBg&&e.target===bg)requestUserModalClose(bg);downOnBg=false;});
   // 攔截背景捲動穿透：滾到彈窗空白處（非可捲內容）時不讓底層列表跟著捲
   bg.addEventListener('wheel',e=>{ if(e.target===bg) e.preventDefault(); },{passive:false});
   bg.addEventListener('touchmove',e=>{ if(e.target===bg) e.preventDefault(); },{passive:false});
@@ -89180,9 +89285,14 @@ function showModal(html){
   }
   if(!window._escBound){
     window._escBound=true;
-    document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&document.getElementById('modal-bg'))closeModal(); });
+    document.addEventListener('keydown',e=>{ if(e.key==='Escape')requestUserModalClose(document.getElementById('modal-bg')); });
   }
   if(typeof mpkScan==='function') mpkScan();   // 會員選擇器：搜尋框＋下拉合併（2026-07-30）
+}
+function requestUserModalClose(m){
+  if(!m)return;
+  if(m._grRequestClose)return m._grRequestClose();
+  closeModal();
 }
 function closeModal(){const m=document.getElementById('modal-bg');if(m){ _ashModalEpoch++; if(m.dataset.ashReturn) ashReturnEnd(ashReturnGet(m.dataset.ashReturn)); m.remove(); } try{ bkAttSchedule(); }catch(_){}   /* 明細關了：沒有等待中的出席按鈕就清計時器（課卡那邊還在等的會保留） */
   window._modalSideUntilClose=false; document.body.style.overflow='';
