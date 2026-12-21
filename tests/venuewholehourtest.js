@@ -78,12 +78,27 @@ const rpcFn=g('async function createBookingViaRpc(','\n}');
 ok('★★ 櫃檯一般教練課走 RPC 時把台號一起送（p_venue_unit），不再只送「一般區」', /p_venue_unit:venueUnit\|\|null/.test(rpcFn) && /createBookingViaRpc\(o, tk, ds, ts, idemKey, bk\.venue_unit\)/.test(src));
 const mig=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/docs/migrations/20261221_venue_whole_hour.sql','utf8');
 ok('★★ 資料庫修正：儲存當下拿這一天的交易鎖、確認同一台整段沒人，撞到丟 VENUE.UNIT_BUSY', /pg_advisory_xact_lock\(hashtextextended\('venue-unit-day:'/.test(mig) && /raise exception 'VENUE\.UNIT_BUSY:%'/.test(mig) && /before insert or update on public\.bookings/.test(mig));
-ok('★★ 沒改到時間或台號的寫入不檢查（舊的撞號資料照樣能簽到）', /return new;\s+-- 沒改到時間或台號/.test(mig));
+ok('★★ 沒改到時間或台號的寫入不檢查（舊的撞號資料照樣能簽到）', /if not v_moved then\s+-- 沒動時段或場地[^\n]*\n\s+if not \(v_old\.status[^\n]*\n\s+return new;/.test(mig));
 ok('★★ fn_create_booking 多收 p_venue_unit，同一筆 insert 寫入', /p_venue_unit text DEFAULT NULL::text\)/.test(mig) && /nullif\(btrim\(p_venue_unit\),''\)\);/.test(mig));
 ok('★ 有退回用的 SQL', fs.existsSync(process.env.HOME+'/Projects/yugym-booking-system-app/docs/migrations/20261221_venue_whole_hour_rollback.sql'));
 const errFn=new Function(g('function bkErrCode(','\n}')+';return bkErrCode;')();
 ok('★★ 各 RPC 回的 VENUE.UNIT_BUSY:台號 統一成既有的「場地剛被約走」提示', errFn('VENUE.UNIT_BUSY:multi_3')==='BOOKING.RESOURCE_BUSY' && errFn('POINT.EMPTY')==='POINT.EMPTY');
 ok('★ 直接寫入（dbPut）被擋時講人話：哪一台、沒有儲存', /else if\(\/VENUE\\\.UNIT_BUSY\/\.test\(raw\)\)\{[\s\S]{0,600}這次沒有儲存/.test(g('function dbFriendlyError(','\n}')));
+
+console.log('\n第三輪：新約／改期／拖曳／換場地一定要存有效的實際台號');
+ok('★★ 資料庫：新增或動到時段／場地時，台號空的丟 VENUE.UNIT_REQUIRED', /if nullif\(btrim\(coalesce\(new\.venue_unit,''\)\),''\) is null then\s+raise exception 'VENUE\.UNIT_REQUIRED'/.test(mig));
+ok('★★ 資料庫：只寫場地類型（multi）、一般區、超過台數的丟 VENUE.UNIT_INVALID', /from public\.venues where id = v_vid and coalesce\(active,true\)/.test(mig) && /v_no::int > v_cap/.test(mig) && /raise exception 'VENUE\.UNIT_INVALID:%'/.test(mig));
+ok('★ 套用順序寫清楚：SQL 和前端要一起上（舊前端櫃檯新增不送台號會被擋）', /SQL 和 PR #7 的前端要一起上/.test(mig));
+ok('★★ 沒台號／台號不對：各 RPC 的錯誤碼統一成 VENUE.UNIT_REQUIRED', errFn('VENUE.UNIT_REQUIRED')==='VENUE.UNIT_REQUIRED' && errFn('VENUE.UNIT_INVALID:multi')==='VENUE.UNIT_REQUIRED');
+const memTables=[...src.matchAll(/'VENUE\.UNIT_REQUIRED':'沒有分到實際台號，這次沒有儲存；請重新開啟後再選一次'/g)].length;
+ok('★ 會員新增、改期（兩處）、換場地的提示表都有這一句（共 4 處）', memTables===4, memTables);
+ok('★ 櫃檯 RPC 的提示（rpcBookingErrMsg）講人話', /VENUE\\\.UNIT_\(REQUIRED\|INVALID\)\/\.test\(String\(code\|\|''\)\)\) return '沒有分到實際台號/.test(g('function rpcBookingErrMsg(','\n}')));
+ok('★ 直接寫入（dbPut）被擋時講人話', /VENUE\\\.UNIT_\(REQUIRED\|INVALID\)\/\.test\(raw\)\)\{[\s\S]{0,300}沒有分到實際台號，沒有儲存/.test(g('function dbFriendlyError(','\n}')));
+const mvs=g('async function _memVenueSave(','\n}');
+ok('★★ 會員換場地一定送實際台號：不再退回只送場地類型（o.unit||S.pick）', !/o\.unit\|\|S\.pick/.test(mvs) && /if\(!o\.unit\)\{ showToast\(/.test(mvs) && /p_venue_unit:o\.unit,/.test(mvs));
+const sbt=g('async function _saveBookingTime(','\n}');
+ok('★★ 舊資料沒台號、只改備註／代課：不補號（場地原地不動）', /const _keepVenue = !_timeMoved && !pickedVid;/.test(sbt) && /if\(_keepVenue\)\{ vbk\.venue_unit=b\.venue_unit; delete vbk\._venueOverflow; \}/.test(sbt));
+ok('★★ 編輯表單：沒台號的舊課教室下拉先選「場地未記錄」，不會被當成換到第一個場地', /\(b\.venue_unit\?'':'<option value="" selected>場地未記錄<\/option>'\)/.test(src));
 
 console.log('\n課卡顯示實際台號（桌機版型不動）');
 const VN={multi:'史密斯訓練架',treadmill:'跑步機',group:'團課教室'};

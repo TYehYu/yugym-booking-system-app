@@ -4,7 +4,7 @@
 do $t$
 declare d text; nd text;
 begin
-  if (select system_identifier::text from pg_control_system())<>'7662742571317219726' then raise exception 'TEST_ONLY'; end if;
+  if (select md5(system_identifier::text) from pg_control_system())<>'dd3f15b319b142c234259b5746560bc2' then raise exception 'TEST_ONLY'; end if;
   create table if not exists public._vwh_backup(k text primary key, def text, saved_at timestamptz default now());
   revoke all on public._vwh_backup from anon, authenticated;
   d := pg_get_functiondef('public.fn_create_booking(text,text,text,text,date,text,integer,text,text,text,text,text)'::regprocedure);
