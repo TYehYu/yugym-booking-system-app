@@ -73,5 +73,25 @@ cases.forEach((day,k)=>['10:00','10:30'].forEach(t=>{
 }));
 ok('★★ 每個場地：視窗說可選 ⇔ 指定它時配得到', same, bad);
 
+console.log('\n櫃檯新增存實際台號、伺服器端再確認（2026-12-21 第二輪）');
+const rpcFn=g('async function createBookingViaRpc(','\n}');
+ok('★★ 櫃檯一般教練課走 RPC 時把台號一起送（p_venue_unit），不再只送「一般區」', /p_venue_unit:venueUnit\|\|null/.test(rpcFn) && /createBookingViaRpc\(o, tk, ds, ts, idemKey, bk\.venue_unit\)/.test(src));
+const mig=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/docs/migrations/20261221_venue_whole_hour.sql','utf8');
+ok('★★ 資料庫修正：儲存當下拿這一天的交易鎖、確認同一台整段沒人，撞到丟 VENUE.UNIT_BUSY', /pg_advisory_xact_lock\(hashtextextended\('venue-unit-day:'/.test(mig) && /raise exception 'VENUE\.UNIT_BUSY:%'/.test(mig) && /before insert or update on public\.bookings/.test(mig));
+ok('★★ 沒改到時間或台號的寫入不檢查（舊的撞號資料照樣能簽到）', /return new;\s+-- 沒改到時間或台號/.test(mig));
+ok('★★ fn_create_booking 多收 p_venue_unit，同一筆 insert 寫入', /p_venue_unit text DEFAULT NULL::text\)/.test(mig) && /nullif\(btrim\(p_venue_unit\),''\)\);/.test(mig));
+ok('★ 有退回用的 SQL', fs.existsSync(process.env.HOME+'/Projects/yugym-booking-system-app/docs/migrations/20261221_venue_whole_hour_rollback.sql'));
+const errFn=new Function(g('function bkErrCode(','\n}')+';return bkErrCode;')();
+ok('★★ 各 RPC 回的 VENUE.UNIT_BUSY:台號 統一成既有的「場地剛被約走」提示', errFn('VENUE.UNIT_BUSY:multi_3')==='BOOKING.RESOURCE_BUSY' && errFn('POINT.EMPTY')==='POINT.EMPTY');
+ok('★ 直接寫入（dbPut）被擋時講人話：哪一台、沒有儲存', /else if\(\/VENUE\\\.UNIT_BUSY\/\.test\(raw\)\)\{[\s\S]{0,600}這次沒有儲存/.test(g('function dbFriendlyError(','\n}')));
+
+console.log('\n課卡顯示實際台號（桌機版型不動）');
+const VN={multi:'史密斯訓練架',treadmill:'跑步機',group:'團課教室'};
+const vd=new Function('venueName','venueCap',g('function venueDisplay(','\n}')+';return venueDisplay;')(
+  u=>u?VN[String(u).split('_')[0]]||'':'', v=>(VEN.find(x=>x.id===v)||{}).capacity||0);
+ok('★★ 訓練架寫到第幾台', vd({venue_unit:'multi_2',category:'私人教練'})==='史密斯訓練架 2', vd({venue_unit:'multi_2'}));
+ok('★ 跑步機寫到第幾台、團課教室只有一間不加號碼', vd({venue_unit:'treadmill_1'})==='跑步機 1' && vd({venue_unit:'group_1'})==='團課教室');
+ok('★★ 舊資料沒台號：寫「場地未記錄」，不猜', vd({category:'私人教練'})==='場地未記錄' && vd({category:'小班肌力'})==='場地未記錄' && vd({category:'場租'})==='');
+
 console.log(`\n${pass} 通過 / ${fail} 失敗`);
 process.exit(fail?1:0);
