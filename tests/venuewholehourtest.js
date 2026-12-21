@@ -100,6 +100,14 @@ const sbt=g('async function _saveBookingTime(','\n}');
 ok('★★ 舊資料沒台號、只改備註／代課：不補號（場地原地不動）', /const _keepVenue = !_timeMoved && !pickedVid;/.test(sbt) && /if\(_keepVenue\)\{ vbk\.venue_unit=b\.venue_unit; delete vbk\._venueOverflow; \}/.test(sbt));
 ok('★★ 編輯表單：沒台號的舊課教室下拉先選「場地未記錄」，不會被當成換到第一個場地', /\(b\.venue_unit\?'':'<option value="" selected>場地未記錄<\/option>'\)/.test(src));
 
+console.log('\n第四輪：同一台寫法不一樣也當成同一台（Dot 複驗 aa29f4b）');
+ok('★★ 資料庫有台號統一寫法的函式 fn_venue_unit_norm（小寫、去空白、空白／連字號換底線、去前導 0、全形數字）', /create or replace function public\.fn_venue_unit_norm\(p text\)/.test(mig) && /translate\(lower\(/.test(mig) && /'\[\\s_-\]\+', '_'/.test(mig) && /'\^\(\[a-z\]\+\)_\?0\*\(\[0-9\]\+\)\$'/.test(mig));
+ok('★★ 儲存時先把台號整理成統一寫法', /new\.venue_unit := public\.fn_venue_unit_norm\(new\.venue_unit\);/.test(mig));
+ok('★★ 撞台檢查用整理後的台號比對（舊資料寫法不一致也當成同一台）', /and public\.fn_venue_unit_norm\(b\.venue_unit\) = new\.venue_unit/.test(mig) && !/and b\.venue_unit = new\.venue_unit/.test(mig));
+ok('★ 只是寫法不同不算換場地（舊資料改備註照常）', /public\.fn_venue_unit_norm\(v_old\.venue_unit\) is distinct from new\.venue_unit/.test(mig));
+const rb=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/docs/migrations/20261221_venue_whole_hour_rollback.sql','utf8');
+ok('★ 退回檔一併拿掉 fn_venue_unit_norm', /drop function if exists public\.fn_venue_unit_norm\(text\);/.test(rb));
+
 console.log('\n課卡顯示實際台號（桌機版型不動）');
 const VN={multi:'史密斯訓練架',treadmill:'跑步機',group:'團課教室'};
 const vd=new Function('venueName','venueCap',g('function venueDisplay(','\n}')+';return venueDisplay;')(

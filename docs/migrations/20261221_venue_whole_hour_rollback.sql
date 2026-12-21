@@ -3,6 +3,7 @@
 begin;
 drop trigger if exists trg_bookings_venue_whole_hour on public.bookings;
 drop function if exists public.fn_bookings_venue_whole_hour();
+drop function if exists public.fn_venue_unit_norm(text);
 drop function if exists public.fn_create_booking(text,text,text,text,date,text,integer,text,text,text,text,text,text);
 drop function if exists hr08_priv.fn_create_booking(text,text,text,text,date,text,integer,text,text,text,text,text,text);
 create function hr08_priv.fn_create_booking(p_member_id text, p_coach_id text, p_category text, p_benefit_type text, p_date date, p_start_time text, p_duration integer DEFAULT 60, p_space_id text DEFAULT 'general'::text, p_resource_id text DEFAULT 'general_area'::text, p_note text DEFAULT NULL::text, p_ticket_id text DEFAULT NULL::text, p_idempotency_key text DEFAULT NULL::text)

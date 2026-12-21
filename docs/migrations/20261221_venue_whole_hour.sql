@@ -8,6 +8,10 @@
 --      ・一定要有有效的實際台號（場地存在、號碼在 1～容量之間，例如 multi_2）——空的丟 VENUE.UNIT_REQUIRED，
 --        只寫場地類型（multi）或亂寫的丟 VENUE.UNIT_INVALID。（2026-12-21 第三輪，魚太太：不能只存「一般區」或場地類型）
 --      ・同一天同一個台號，整段時間沒有別的有效預約。撞到丟 VENUE.UNIT_BUSY:<台號>。
+--      ・第四輪（Dot 複驗 aa29f4b）：台號先用 fn_venue_unit_norm 整理成統一寫法再存、再比對（'Multi_2'、' multi_2 '、
+--        'multi 2'、'multi_02' 都是 multi_2），舊資料寫法不一致也當成同一台。只整理寫法，不補號。
+--        正式庫 12/21 查過：有號碼的全是 multi_1～3、treadmill_1～2、group_1 這種寫法；另有 30 筆只寫場地類型
+--        （multi 15、treadmill 13、group 2，都是 2026-07-28～10-13 的過去日期），不知道是哪一台，不擋任何一台、也不改。
 --    任何一項不過就整筆不寫（RPC 裡連扣堂一起回滾）。從取消／未到課恢復而且有台號的，也再確認一次有沒有撞。
 --    ・先拿「這一天」的交易鎖（pg_advisory_xact_lock），兩邊同時搶最後一台時排隊，後到的看得到先到的那筆 → 只有一筆成功。
 --    ・沒改到時間或台號的寫入（簽到、備註、扣堂綁票）不檢查 —— 已經撞號的舊資料（例如 12/24 那組）不會因此簽不到。
@@ -29,6 +33,25 @@
 
 begin;
 
+-- 第四輪（Dot 複驗 aa29f4b）：台號統一寫法。同一台不管寫成 'Multi_2'、' multi_2 '、'multi 2'、'multi-2'、'multi2'、'multi_02'、全形數字，
+-- 都當成 'multi_2'。只整理寫法，不猜號碼：只寫場地類型的舊資料（'multi'）照原樣，仍然沒有號碼。
+create or replace function public.fn_venue_unit_norm(p text)
+returns text
+language sql
+immutable
+parallel safe
+set search_path to 'pg_catalog'
+as $n$
+  select case
+    when p is null or regexp_replace(p, '\s', '', 'g') = '' then null
+    else regexp_replace(
+           regexp_replace(
+             translate(lower(regexp_replace(p, '^\s+|\s+$', '', 'g')), '０１２３４５６７８９＿－', '0123456789_-'),
+             '[\s_-]+', '_', 'g'),
+           '^([a-z]+)_?0*([0-9]+)$', '\1_\2')
+  end
+$n$;
+
 create or replace function public.fn_bookings_venue_whole_hour()
 returns trigger
 language plpgsql
@@ -45,6 +68,10 @@ declare
   v_cap   int;
   v_moved boolean;
 begin
+  -- 第四輪：先把這一筆的台號整理成統一寫法再存（只整理寫法，不補號）
+  if new.venue_unit is not null then
+    new.venue_unit := public.fn_venue_unit_norm(new.venue_unit);
+  end if;
   -- 取消、未到課（狀態或旗標）不占場地，不檢查
   if new.status::text in ('cancelled','no_show') or coalesce(new.no_show,false) then
     return new;
@@ -59,7 +86,7 @@ begin
           or v_old.date is distinct from new.date
           or v_old.start_time is distinct from new.start_time
           or coalesce(v_old.duration,60) <> coalesce(new.duration,60)
-          or v_old.venue_unit is distinct from new.venue_unit;
+          or public.fn_venue_unit_norm(v_old.venue_unit) is distinct from new.venue_unit;   -- 只是寫法不同不算換場地
   if not v_moved then
     -- 沒動時段或場地（簽到、備註、綁票、名單）：照常。只有「從取消／未到課恢復」而且有台號時才要再確認
     if not (v_old.status::text in ('cancelled','no_show') or coalesce(v_old.no_show,false)) or new.venue_unit is null then
@@ -89,7 +116,7 @@ begin
   select b.id into v_hit
     from public.bookings b
    where b.date = new.date
-     and b.venue_unit = new.venue_unit
+     and public.fn_venue_unit_norm(b.venue_unit) = new.venue_unit   -- 第四輪：舊資料寫法不一致也當成同一台
      and b.id <> new.id
      and b.status::text not in ('cancelled','no_show')
      and not coalesce(b.no_show,false)
@@ -103,6 +130,8 @@ begin
 end
 $fn$;
 revoke all on function public.fn_bookings_venue_whole_hour() from public, anon, authenticated;
+revoke all on function public.fn_venue_unit_norm(text) from public, anon;
+grant execute on function public.fn_venue_unit_norm(text) to authenticated, service_role;
 
 drop trigger if exists trg_bookings_venue_whole_hour on public.bookings;
 create trigger trg_bookings_venue_whole_hour
