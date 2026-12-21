@@ -56,6 +56,11 @@ ok('★★ 同一堂占兩架：同行卡（同類型、不同台）在它那一
    && /\.m-v2 \.cag-venue \.cag-sibocc\{[^}]*pointer-events:none;\}/.test(src));
 ok('★ 佔位跟主卡同時段同高', /style="top:\$\{yOf\(st\)\}px;height:\$\{Math\.max\(du\/60\*HOUR_H-2,16\)\}px;"/.test(ag));
 
+ok('★ 場地分欄不畫「教室／額滿」提示帶（會蓋在訓練架 1 上，魚太太 12/21）',
+   /colsHtml=`<div class="cag-fullbg\$\{isToday\?' col-today':''\}" style="height:\$\{gridH\}px;">\$\{hourSlots\}\$\{pastMask\}\$\{nowLine\}<\/div>`\n        \+_cols\.map/.test(ag));
+ok('★ 時間刻度放左邊窄欄（52px），不壓在課卡上', /\.m-v2 \.cag-weekgrid\.cag-venue\{padding-left:52px;\}/.test(src)
+   && /\.m-v2 \.cag-vhead\{padding-left:52px;\}/.test(src) && /\.m-v2 \.cag-weekgrid\.cag-venue \.cag-gtop \.cag-gline-label\{left:0;transform:translate\(0,-50%\);\}/.test(src));
+
 console.log('\n店長：不多讀資料');
 const vblock=ag.slice(ag.indexOf('if(_vcolOn){'), ag.indexOf('if(_vcolOn){')+2500);
 ok('★★ 場地分欄這段不呼叫任何資料查詢（沿用同一份 dayBkAll）',
