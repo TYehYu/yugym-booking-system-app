@@ -1,74 +1,109 @@
-/* 2026-12-21 教練手機一日改成場地分欄（m-v2）——Dot 12/21 審 PR #5 的意見：
+/* 2026-12-21 教練手機行事曆（m-v2）——照魚太太通過的「優化後」教練示範（日期列、場地分欄、時間軸、課卡、一日／七日），
+   資料和權限照正式版。魚太太 12/21：「這些更新要建立在之前已經通過審核的介面上」。
+   Dot 12/21 審 PR #5／複驗 PR #6 的要求：
    ① 沒有 venue_unit 的舊預約顯示「場地未記錄」，不自動塞進某台訓練架；
    ② 店長仍是教練＋店長權限，不先抓營收再藏；
-   ⑥ 桌機保留原版，不能只靠畫面寬度判斷（Windows 縮放、窄視窗、手機橫拿）。
-   這支從 index.html 抽出真正的原始碼檢查；實際版面另用 Chromium 在 375／390／430、
-   橫拿 844×390、桌機窄視窗 500px、Windows 125%／150% 縮放點驗過（見 PR 說明）。 */
-const fs=require('fs');
+   ⑥ 首版只給手機（iPad、觸控 Windows 窄視窗、桌機都留舊版），不能只靠畫面寬度判斷；
+   同一堂占兩個訓練架，第二架不能看起來是空的。
+   這支抽出 index.html 真正的原始碼：開關判斷用假裝置跑、新版畫面用假預約實際算一次 HTML。
+   實際版面另用 Chromium 在 375／390／430、橫拿 844×390、iPad、桌機窄視窗、Windows 125%／150% 點驗過（見 PR 說明）。 */
+const fs=require('fs'), vm=require('vm');
 const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
 let pass=0,fail=0;
-const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
-const grabFn=n=>{const i=src.indexOf('function '+n+'(');if(i<0)return'';let d=0;for(let k=src.indexOf('{',i);k<src.length;k++){if(src[k]==='{')d++;else if(src[k]==='}'){d--;if(!d)return src.slice(i,k+1);}}return'';};
+const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x).slice(0,300):''));} };
+const grabFn=n=>{const m=new RegExp('(?:async )?function '+n+'\\(').exec(src);if(!m)return'';const i=m.index;let d=0;for(let k=src.indexOf('{',i);k<src.length;k++){if(src[k]==='{')d++;else if(src[k]==='}'){d--;if(!d)return src.slice(i,k+1);}}return'';};
 
 console.log('開關：只在觸控手機');
 const mv=grabFn('mobileV2On');
 ok('★★ 總開關 MOBILE_V2 存在', /const MOBILE_V2=true;/.test(src));
-ok('★★ mobileV2On＝isMobileLayout()＋主要輸入是觸控＋螢幕短邊 ≤ 520（首版只給手機，Dot 12/21 複驗）',
-   /isMobileLayout\(\)/.test(mv) && /\(hover: none\) and \(pointer: coarse\)/.test(mv) && /if\(!MOBILE_V2\) return false;/.test(mv)
-   && /shortSide>0 && shortSide<=520/.test(mv));
-{ // 實際跑一次：四種裝置
-  const isMobileLayout=()=>CTX.mobile;
-  let CTX={}; const window={matchMedia:q=>({matches:CTX.coarse&&q==='(hover: none) and (pointer: coarse)'}),
-    get screen(){ return {width:CTX.sw, height:CTX.sh}; }};
-  const MOBILE_V2=true;
-  const f=new Function('isMobileLayout','window','MOBILE_V2','return ('+mv+')')(isMobileLayout,window,MOBILE_V2);
-  const run=(mobile,coarse,sw,sh)=>{CTX={mobile,coarse,sw,sh};return f();};
+ok('★★ mobileV2On＝isMobileLayout()＋主要輸入是觸控＋螢幕短邊 ≤ 520',
+   /isMobileLayout\(\)/.test(mv) && /\(hover: none\) and \(pointer: coarse\)/.test(mv) && /if\(!MOBILE_V2\) return false;/.test(mv) && /shortSide>0 && shortSide<=520/.test(mv));
+{
+  let CTX={}; const isMobileLayout=()=>CTX.mobile;
+  const window={matchMedia:q=>({matches:CTX.coarse&&q==='(hover: none) and (pointer: coarse)'}), get screen(){return {width:CTX.sw,height:CTX.sh};}};
+  const mk=flag=>new Function('isMobileLayout','window','MOBILE_V2','return ('+mv+')')(isMobileLayout,window,flag);
+  const f=mk(true), run=(mobile,coarse,sw,sh)=>{CTX={mobile,coarse,sw,sh};return f();};
   ok('　　手機直拿 390×844 → 開', run(true,true,390,844)===true);
   ok('　　手機橫拿 844×390 → 開', run(true,true,844,390)===true);
-  ok('　　iPad 直拿 820×1180（觸控、isMobileLayout 成立）→ 關', run(true,true,820,1180)===false);
+  ok('　　iPad 直拿 820×1180 → 關', run(true,true,820,1180)===false);
   ok('　　iPad mini 直拿 744×1133 → 關', run(true,true,744,1133)===false);
   ok('　　觸控 Windows 拉窄視窗（螢幕 1920×1080）→ 關', run(true,true,1920,1080)===false);
   ok('　　桌機拉窄視窗（滑鼠）→ 關', run(true,false,1920,1080)===false);
   ok('　　桌機一般寬度 → 關', run(false,false,1920,1080)===false);
-  const f2=new Function('isMobileLayout','window','MOBILE_V2','return ('+mv+')')(isMobileLayout,window,false);
-  CTX={mobile:true,coarse:true,sw:390,sh:844};
+  const f2=mk(false); CTX={mobile:true,coarse:true,sw:390,sh:844};
   ok('　　總開關關掉 → 手機也回舊版', f2()===false);
 }
-ok('★ #app-screen.m-v2 跟 desktop-wide／coach-wide 同處切換（登入兩處＋轉向一處）',
-   (src.match(/app\.classList\.toggle\('m-v2', mobileV2On\(\)\);/g)||[]).length===3);
+ok('★ #app-screen.m-v2 跟 desktop-wide／coach-wide 同處切換（登入兩處＋轉向一處）', (src.match(/app\.classList\.toggle\('m-v2', mobileV2On\(\)\);/g)||[]).length===3);
 
-console.log('\n一日場地分欄');
+console.log('\n入口：只換教練手機那一頁');
+const cv=grabFn('coachCalV2');
+ok('★★ 手機新版不建舊的日期表頭（不多一次查詢），直接畫新版', /if\(mobileV2On\(\)\)\{[\s\S]{0,200}window\._admCalHdr='';[\s\S]{0,200}await renderCoachAgenda\(\);[\s\S]{0,80}return;/.test(cv));
 const ag=grabFn('renderCoachAgenda');
-ok('★★ 只有教練帳號（含店長）且 mobileV2On 才分場地', /const _vcolOn = !!\(SESSION && SESSION\.role==='coach'\) && mobileV2On\(\);/.test(ag));
-ok('★★ 欄位：訓練架 1／2／3、教室（照 venue_unit）',
-   /\[\['multi_1','訓練架 1'\],\['multi_2','訓練架 2'\],\['multi_3','訓練架 3'\],\['group_1','教室'\]\]/.test(ag));
-ok('★★ 教練端不放跑步機', /const _dayV=dayBkAll\.filter\(b=>!_vu\(b\)\.startsWith\('treadmill'\)\);/.test(ag));
-ok('★★ 沒有／認不得 venue_unit → 「場地未記錄」一欄，不塞進訓練架',
-   /const _unrec=_dayV\.filter\(b=>!_vKnown\.has\(_vu\(b\)\)\);/.test(ag) && /\{k:'',l:'場地未記錄',list:_unrec,unrec:true\}/.test(ag));
-ok('★ 課卡沿用同一支 renderCard（點自己的課照舊、別人的課照舊不能點）',
-   /renderCard\(b, isMineBk\(b\)\?'mine':\(isGroupBk\(b\)\?'group':'other'\)/.test(ag));
-const vcolLine=(ag.match(/_cols\.map\(c=>`<div class="cag-wk-col cag-col-venue[^\n]*/)||[''])[0];
-ok('★ 場地欄空白處不掛點擊', vcolLine && !/onclick/.test(vcolLine), vcolLine.slice(0,120));
-ok('★ 原本兩欄（mine 4 : rest 6）還在，非 m-v2 照舊', /cag-col-mine" data-date="\$\{ds\}" style="height:\$\{gridH\}px;flex:\$\{CAG_MINE_F\} 1 0;" onclick="cagColClick/.test(ag));
+ok('★★ 只有教練帳號（含店長）且 mobileV2On 才走新版', /const _mv2=!!\(SESSION && SESSION\.role==='coach'\) && mobileV2On\(\);/.test(ag));
+ok('★ 新版讀的是同一週一到週日（日期列 7 天的堂數），用的還是原本那支 dbBookingsRange', /if\(_mv2\)\{[\s\S]{0,300}heroWeekMonday/.test(ag) && /dbBookingsRange\(/.test(ag));
+ok('★ 新版沿用正式版的資料（allBk 已合併同行卡、自己的課判斷、＋預約時段）', /host\.innerHTML=mv2CoachCalHTML\(\{allBk,bookings,isMineBk,isGroupBk,memMap,coachObj,selDate,todayStr,AG_START,AG_END,HOUR_H,yOf,nowMin,addLayer\}\)/.test(ag));
+ok('★ 原本兩欄（mine : rest）還在，非新版照舊', /cag-col-mine" data-date="\$\{ds\}"/.test(ag) && /onclick="cagColClick/.test(ag));
+ok('★ 新版只加 .m-v2 .mv2cal 範圍的樣式，不動舊版', (()=>{const lines=src.split('\n').filter(l=>/\.mv2-/.test(l)&&/^\s*\./.test(l));return lines.length>20&&lines.every(l=>l.split(',').every(s=>/\.m-v2 \.mv2cal/.test(s)||!/\.mv2-/.test(s)));})());
+ok('★ 新版樣式最小字 11px', (()=>{const css=src.split('\n').filter(l=>/^\.m-v2 \.mv2cal/.test(l)).join('\n');const fs=[...css.matchAll(/font-size:(\d+(?:\.\d+)?)px/g)].map(m=>+m[1]);return fs.length&&Math.min(...fs)>=11;})());
 
-ok('★★ 同一堂占兩架：同行卡（同類型、不同台）在它那一台畫「同堂」佔位，不可點',
-   /const _sibs=\(bookings\|\|\[\]\)\.filter\(b=>b && b\.sibling_of/.test(ag) && /class="cag-sibocc"/.test(ag)
-   && /\.m-v2 \.cag-venue \.cag-sibocc\{[^}]*pointer-events:none;\}/.test(src));
-ok('★ 佔位跟主卡同時段同高', /style="top:\$\{yOf\(st\)\}px;height:\$\{Math\.max\(du\/60\*HOUR_H-2,16\)\}px;"/.test(ag));
+console.log('\n新版畫面（用假預約實際算一次）');
+const H=grabFn('mv2CoachCalHTML');
+const D='2026-12-17';
+const bk=(id,d,t,cat,coach,vu,extra)=>Object.assign({id,date:d,start_time:t,duration:60,category:cat,coach_id:coach,status:'booked',venue_unit:vu,member_id:'m'+id},extra||{});
+const ALL=[
+  bk('b1',D,'10:00','私人教練','c1','multi_1'), bk('b2',D,'10:00','私人教練','c2','multi_2'),
+  bk('b4',D,'11:00','小班肌力','c2','group_1',{member_ids:['g1','g2'],member_id:null}),
+  bk('b5',D,'11:00','自主訓練',null,'treadmill_1'),
+  bk('b8',D,'13:00','私人教練','c2','multi_1'), bk('b8s',D,'13:00','私人教練','c2','multi_3',{sibling_of:'b8'}),
+  bk('b9',D,'15:00','私人教練','c1','multi_2'), bk('b9s',D,'15:00','私人教練','c1','multi_3',{sibling_of:'b9'}),
+  bk('b6',D,'16:00','私人教練','c3',null),
+  bk('w1','2026-12-15','10:00','私人教練','c1','multi_1'), bk('w2','2026-12-15','10:30','私人教練','c1','multi_2'),
+];
+const BK=ALL.filter(b=>!b.sibling_of); // 正式版 mergeSiblingUnits 之後 allBk 不含同行卡；bookings 是原始資料
+const ctx={console,Date,Math,JSON,String,Number,Array,Object,Set,Map,
+  TODAY:new Date(2026,11,17,9,0,0), window:{_cagSelDate:D},
+  esc:s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
+  escH:s=>ctx.esc(s), ymd:d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`,
+  parseYmd:s=>{const [y,m,dd]=String(s).split('-').map(Number);return new Date(y,m-1,dd);},
+  timeToMin:t=>{const [h,m]=String(t).split(':').map(Number);return h*60+(m||0);},
+  heroWeekMonday:ds=>{const d=ctx.parseYmd(ds);const w=(d.getDay()+6)%7;d.setDate(d.getDate()-w);return d;},
+  bkCC:b=>b.category==='小班肌力'?'group':'pt', bkName:(b,nm)=>nm(b.member_id)||'', bkStampKind:b=>b.status==='checked_in'?'done':null,
+  bkIsCoachLeave:()=>false, bkCoachId:b=>b.coach_id||null, coachTagColor:()=>({bg:'#eee',fg:'#333'}), coachDisp:c=>c&&c.name,
+  allocateVenue:()=>({toVid:'multi'}), nowMinOfDay:()=>540,
+};
+const names={c1:'SANDY',c2:'MANGO',c3:'BARRY'};
+const COACHES=Object.fromEntries(Object.entries(names).map(([id,name])=>[id,{id,name}]));
+let html='', err=null;
+try{
+  vm.createContext(ctx); vm.runInContext(H+';this.__H=mv2CoachCalHTML;',ctx);
+  const o={allBk:BK,bookings:ALL,isMineBk:b=>b.coach_id==='c1',isGroupBk:b=>b.category==='小班肌力',memMap:{mb1:'陳小安（VIP）',mb2:'林大明'},
+    coachObj:COACHES,selDate:D,todayStr:D,AG_START:9,AG_END:22,HOUR_H:64,yOf:t=>(ctx.timeToMin(t)-540)/60*64,nowMin:540,addLayer:'<div class="cag-addlayer"></div>'};
+  vm.runInContext('_mv2CalMode="day"',ctx);
+  html=ctx.__H(o);
+}catch(e){err=e.message;}
+if(err && /is not defined/.test(err)){ // 第一次：把 _mv2CalMode 也放進來
+  try{ vm.runInContext('var _mv2CalMode="day";'+H+';this.__H=mv2CoachCalHTML;',ctx); err=null;
+    html=ctx.__H({allBk:BK,bookings:ALL,isMineBk:b=>b.coach_id==='c1',isGroupBk:b=>b.category==='小班肌力',memMap:{mb1:'陳小安（VIP）',mb2:'林大明'},
+      coachObj:COACHES,selDate:D,todayStr:D,AG_START:9,AG_END:22,HOUR_H:64,yOf:t=>(ctx.timeToMin(t)-540)/60*64,nowMin:540,addLayer:'<div class="cag-addlayer"></div>'});
+  }catch(e){err=e.message;}
+}
+ok('　　算得出畫面、沒有錯誤', !err && /class="cag-wrap mv2cal"/.test(html), err);
+const card=id=>(html.match(new RegExp('<(button|div) [^>]*class="mv2-card[^"]*"[^>]*data-(?:bid|lid)="'+id+'"[^>]*>[\\s\\S]*?</\\1>'))||[''])[0];
+ok('★★ 示範的一日／七日切換、週標題 ‹ ›', /class="mv2-seg"/.test(html) && /id="mv2Prev"/.test(html) && /id="mv2Next"/.test(html));
+ok('★★ 示範的日期列：7 天、今天和選中的那天、堂數（不算跑步機）', (html.match(/class="mv2-wd[ "]/g)||[]).length===7 && /class="mv2-wd on today"[^>]*data-d="2026-12-17"/.test(html.replace(/data-d="([^"]+)"([^>]*)class="mv2-wd on today"/,'class="mv2-wd on today" data-d="$1"')) , (html.match(/<button[^>]*mv2-wd[^>]*>/g)||[]).slice(0,7));
+ok('★★ 表頭：訓練架 1／2／3、教室，有沒場地的預約時多一欄「場地未記錄」', /id="mv2VenueHead"/.test(html) && /訓練架[\s\S]{0,40}1/.test(html) && /教室/.test(html) && /場地[\s\S]{0,30}未記錄/.test(html));
+ok('★★ 教練端不放跑步機', !card('b5'));
+ok('★★ 沒有 venue_unit → 放在「場地未記錄」那欄', /data-unit="4"/.test(card('b6')), card('b6').slice(0,160));
+ok('★ 照 venue_unit 放欄：訓練架 1 → 0、訓練架 2 → 1、教室 → 3', /data-unit="0"/.test(card('b1')) && /data-unit="1"/.test(card('b2')) && /data-unit="3"/.test(card('b4')));
+ok('★★ 自己的課：按鈕、點了照正式版 wtlCardClick 開課卡、顯示會員名（去掉括號）', /^<button/.test(card('b1')) && /onclick="wtlCardClick\('b1',this\)"/.test(card('b1')) && /陳小安/.test(card('b1')) && !/VIP/.test(card('b1')));
+ok('★★ 別人的課：照正式版不能點，只寫教練名不寫會員名', /^<div/.test(card('b2')) && !/onclick/.test(card('b2')) && /MANGO/.test(card('b2')) && !/林大明/.test(card('b2')));
+ok('★★ 同一堂占兩架不相鄰（1＋3）：主卡在 1，訓練架 3 畫「同堂」佔位（第二架不會看起來是空的）', /data-unit="0\+2"/.test(card('b8')) && /class="mv2-sibocc" data-sib-of="b8"[\s\S]{0,400}同堂/.test(html));
+ok('★ 同一堂占兩架相鄰（2＋3）：照示範一張卡跨兩欄、標「2 台」', /data-unit="1\+2"/.test(card('b9')) && /2 台/.test(card('b9')));
+ok('★ 同堂佔位不能點', /\.m-v2 \.mv2cal \.mv2-sibocc\{[^}]*pointer-events:none/.test(src));
+ok('★ 「＋預約時段」沿用正式版那層', /class="cag-addlayer"/.test(html));
+let wk='';
+try{ vm.runInContext('_mv2CalMode="week"',ctx); wk=ctx.__H({allBk:BK,bookings:ALL,isMineBk:b=>b.coach_id==='c1',isGroupBk:()=>false,memMap:{},coachObj:COACHES,selDate:D,todayStr:D,AG_START:9,AG_END:22,HOUR_H:64,yOf:()=>0,nowMin:540,addLayer:''}); }catch(e){wk='ERR '+e.message;}
+ok('★★ 七日：只列自己的課，同一小時兩堂寫「2 堂」、點了跳到那天', /id="mv2Week"/.test(wk) && /class="mv2-wb many"[\s\S]{0,200}2 堂/.test(wk) && /mv2CalPick\('2026-12-15'\)/.test(wk) && !/data-bid="b2"/.test(wk) && !/data-bid="b8"/.test(wk), wk.slice(0,200));
 
-ok('★ 場地分欄不畫「教室／額滿」提示帶（會蓋在訓練架 1 上，魚太太 12/21）',
-   /colsHtml=`<div class="cag-fullbg\$\{isToday\?' col-today':''\}" style="height:\$\{gridH\}px;">\$\{hourSlots\}\$\{pastMask\}\$\{nowLine\}<\/div>`\n        \+_cols\.map/.test(ag));
-ok('★ 時間刻度放左邊窄欄（52px），不壓在課卡上', /\.m-v2 \.cag-weekgrid\.cag-venue\{padding-left:52px;\}/.test(src)
-   && /\.m-v2 \.cag-vhead\{padding-left:52px;\}/.test(src) && /\.m-v2 \.cag-weekgrid\.cag-venue \.cag-gtop \.cag-gline-label\{left:0;transform:translate\(0,-50%\);\}/.test(src));
-
-console.log('\n店長：不多讀資料');
-const vblock=ag.slice(ag.indexOf('if(_vcolOn){'), ag.indexOf('if(_vcolOn){')+2500);
-ok('★★ 場地分欄這段不呼叫任何資料查詢（沿用同一份 dayBkAll）',
-   vblock.length>100 && !/dbGetAll|dbGet\(|dbBookings|sb\.rpc|sb\.from/.test(vblock));
-
-console.log('\n樣式只在 .m-v2 底下');
-ok('★ 表頭與場地欄的樣式都帶 .m-v2', /\.m-v2 \.cag-vhead\{/.test(src) && /\.m-v2 \.cag-weekgrid\.cag-venue \.cag-wk-col\.cag-col-venue\{/.test(src)
-   && !/\n\.cag-vhead\{/.test(src));
-
-console.log('\n'+(fail?'✗ ':'✓ ')+pass+' 通過 / '+fail+' 失敗');
+console.log(`\n${pass} 通過，${fail} 失敗`);
 process.exit(fail?1:0);
