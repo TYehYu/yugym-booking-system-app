@@ -1,0 +1,77 @@
+/* 2026-12-21 場地要整段空著才能排（魚太太：「預約場地都是60分鐘 沒有只使用30分鐘的情況 不能中途換場地」，
+   「不論1V1還是1V2 一堂課都是用一個場地」）。
+   舊規則：每 30 分鐘時點有位就放行，找不到整段空的台號時回傳最後一號（multi_3）——
+   正式資料近 90 天訓練架 3 撞號 12 次（都是錯開半小時），有人得中途換台。
+   這支把 venueLoadAt／venueAvailAt／allocateVenue 原始碼抽出來真的跑，用正式資料的實際排法（11/05）驗。 */
+const fs=require('fs');
+const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
+let pass=0,fail=0;
+const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
+const g=(a,b)=>{const i=src.indexOf(a); if(i<0) throw new Error('找不到 '+a); return src.slice(i, src.indexOf(b,i)+b.length);};
+const VEN=[{id:'multi',name:'史密斯訓練架',capacity:3},{id:'treadmill',name:'跑步機',capacity:2},{id:'group',name:'團課教室',capacity:1}];
+const {bkPocketNow}=require('./_pocketenv.js');
+const minToTime=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const lib=new Function('getVenues','venueCap','venuePriorityFor','timeToMin','bkIsGroup','bkIsSelf','bkPocketNow','minToTime','roomPrepEnabled','isDeskLike',
+  [g('function venueLoadAt(','\n}'), g('function venueAvailAt(','\n}'),
+   g('function venuePrepAt(','\n}'), g('function venuePrepWhy(','\n}'),
+   g('function allocateVenue(','\n}')].join('\n')
+  +'\nreturn {venueLoadAt,venueAvailAt,allocateVenue};')(
+    ()=>VEN,
+    v=>(VEN.find(x=>x.id===v)||{}).capacity||0,
+    c=>({'小班肌力':['group'],'運動按摩':['group'],'自主訓練':['multi','group','treadmill']})[c]||['multi','group'],
+    t=>{const p=String(t).split(':');return (+p[0])*60+(+p[1]||0);},
+    b=>!!b&&b.category==='小班肌力', b=>!!b&&b.category==='自主訓練',
+    bkPocketNow, minToTime, ()=>false, ()=>false);
+const B=(unit,st,extra)=>Object.assign({id:unit+'@'+st,venue_unit:unit,start_time:st,duration:60,category:'私人教練'},extra||{});
+const M=t=>{const p=t.split(':');return (+p[0])*60+(+p[1]);};
+
+console.log('原始碼');
+ok('★★ allocateVenue 不再「找不到整段空的就給最後一號」', !/free\.length\?free\[Math\.min\(inf,free\.length-1\)\]:cap/.test(src));
+ok('★★ 整段沒有空台就換下一個場地', /if\(free\.length<=inf\) continue;/.test(g('function allocateVenue(','\n}')));
+ok('★ venueAvailAt 同一套（畫面說可選 ⇔ 送出配得到）', /const ok=peak<cap && whole;/.test(g('function venueAvailAt(','\n}')));
+
+console.log('\n正式資料 11/05 的排法：10:30 新排一堂 60 分鐘');
+/* 訓練架 1：10:00～12:00 連兩堂；訓練架 2：9:30～10:30、11:00～12:00；訓練架 3：10:00～11:00。
+   每個半小時都只有 2 台在用，但沒有一台 10:30～11:30 整段空著。 */
+const D1105=[B('multi_1','10:00'),B('multi_1','11:00'),B('multi_2','09:30'),B('multi_2','11:00'),B('multi_3','10:00')];
+const a1=lib.allocateVenue('私人教練',D1105,M('10:30'),M('11:30'),null);
+ok('★★ 教練課：不再給訓練架 3（會跟 10:00 那堂撞），改排團課教室', a1.unit==='group_1' && a1.overflow===true, a1);
+const a2=lib.allocateVenue('自主訓練',D1105,M('10:30'),M('11:30'),null);
+ok('★★ 自主訓練：一樣改排團課教室', a2.unit==='group_1', a2);
+const D1105g=D1105.concat([B('group_1','10:30',{category:'小班肌力'})]);
+const a3=lib.allocateVenue('私人教練',D1105g,M('10:30'),M('11:30'),null);
+ok('★★ 教室也有課 → 教練課擋下「已額滿」，不會硬塞進訓練架 3', !!a3.error && a3.hardFull===true, a3);
+const a4=lib.allocateVenue('自主訓練',D1105g,M('10:30'),M('11:30'),null);
+ok('★ 自主訓練還有跑步機可排', a4.unit==='treadmill_1', a4);
+const a5=lib.allocateVenue('私人教練',D1105,M('10:30'),M('11:30'),null,'multi');
+ok('★★ 指定訓練架（換場地）：整段沒有空台就不給選', !!a5.error, a5);
+const av=lib.venueAvailAt(D1105,M('10:30'),M('11:30'),null).find(v=>v.id==='multi');
+ok('★★ 建立預約視窗：訓練架淡化，理由寫「沒有一台能整段空著」', av.ok===false && /整段空著/.test(av.why), av);
+
+console.log('\n一般情況照舊');
+const a6=lib.allocateVenue('私人教練',[B('multi_1','10:00'),B('multi_2','10:00')],M('10:00'),M('11:00'),null);
+ok('還有一台整段空著 → 給那一台（訓練架 3）', a6.unit==='multi_3' && !a6.overflow, a6);
+const a7=lib.allocateVenue('私人教練',[B('multi_1','09:30'),B('multi_1','10:30')],M('10:00'),M('11:00'),null);
+ok('前後半小時都有人的那台不給，給最小的整段空台（訓練架 2）', a7.unit==='multi_2', a7);
+const a8=lib.allocateVenue('私人教練',[B('multi_2','09:00'),B('multi_2','11:00')],M('10:00'),M('11:00'),null);
+ok('前一堂剛結束、下一堂剛開始不算撞（訓練架 1 整段空）', a8.unit==='multi_1', a8);
+const a9=lib.allocateVenue('私人教練',[B('multi_1','10:00'),B('multi_2','10:00'),B('multi_3','10:00')],M('10:00'),M('11:00'),null);
+ok('三台都被占 → 照舊溢出到團課教室', a9.unit==='group_1', a9);
+const a10=lib.allocateVenue('私人教練',[B('multi_1','10:00',{no_show:true}),B('multi_2','10:00'),B('multi_3','10:00')],M('10:00'),M('11:00'),null);
+ok('標了未到課的那台釋出（跟 08-24 規則一致）', a10.unit==='multi_1', a10);
+const a11=lib.allocateVenue('私人教練',[{id:'old',start_time:'10:00',duration:60,category:'私人教練'},B('multi_1','10:30')],M('10:00'),M('11:00'),null);
+ok('沒標台號的舊資料先占前面的號碼：給訓練架 3', a11.unit==='multi_3', a11);
+
+console.log('\n畫面和送出同一套');
+const cases=[D1105,D1105g,[B('multi_1','10:00'),B('multi_2','09:30'),B('multi_3','10:30')],[B('multi_1','09:30'),B('multi_2','10:30'),B('multi_3','10:00')],[]];
+let same=true, bad=[];
+cases.forEach((day,k)=>['10:00','10:30'].forEach(t=>{
+  lib.venueAvailAt(day,M(t),M(t)+60,null).forEach(v=>{
+    const r=lib.allocateVenue(v.id==='group'?'小班肌力':'自主訓練',day,M(t),M(t)+60,null,v.id);
+    if(!!r.unit!==v.ok){ same=false; bad.push([k,t,v.id,v.ok,r]); }
+  });
+}));
+ok('★★ 每個場地：視窗說可選 ⇔ 指定它時配得到', same, bad);
+
+console.log(`\n${pass} 通過 / ${fail} 失敗`);
+process.exit(fail?1:0);

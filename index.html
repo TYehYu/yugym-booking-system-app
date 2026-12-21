@@ -18706,8 +18706,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261221.1140';
-const APP_VERSION_LABEL = 'v261221.1140';
+const APP_VERSION = '261221.1159';
+const APP_VERSION_LABEL = 'v261221.1159';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -36422,13 +36422,42 @@ function venueLoadAt(others, inst, dedupe){
      （只看起點會把「10:00 有位、10:30 滿」誤判成可約）。 */
 function venueAvailAt(sameDay, ns, ne, selfId){
   const others=(sameDay||[]).filter(x=> x.id!==selfId);
+  /* 這個場地在 ns～ne 整段都空著的台號（2026-12-21）——free：整段沒被任何一筆占到的號碼；
+     inf：沒標台號的舊資料在這段時間裡最多同時幾筆（它們先佔住最前面幾號）。
+     要 free.length > inf 才有一台能整段給新預約。未到課（no_show）跟 venueLoadAt 一樣釋出。
+     ⚠ 寫在函式裡面（allocateVenue 也有一份）：tests 會把 allocateVenue／venueAvailAt 單獨抽出來跑。
+       兩份要一起改。 */
+  const venueWholeFree=(others, vid, ns, ne)=>{
+    const cap=venueCap(vid);
+    const live=(others||[]).filter(x=>x && x.no_show!==true);
+    const taken={};
+    live.forEach(x=>{
+      if(!x.venue_unit || String(x.venue_unit).split('_')[0]!==vid) return;
+      const s0=timeToMin(x.start_time), e0=s0+(x.duration||60);
+      if(s0<ne && ns<e0) taken[x.venue_unit]=1;
+    });
+    let inf=0;
+    for(let inst=ns; inst<ne; inst+=30){
+      const cur=live.filter(x=>{ const s0=timeToMin(x.start_time), e0=s0+(x.duration||60); return s0<=inst && inst<e0; });
+      const lab={}; cur.forEach(x=>{ if(x.venue_unit && String(x.venue_unit).split('_')[0]===vid) lab[x.venue_unit]=1; });
+      /* ⚠ 這裡要的是「沒台號的有幾筆」＝ 總佔用 − 台號數，所以用去重版（dedupe=true）。 */
+      const d=(venueLoadAt(others, inst, true)[vid]||0)-Object.keys(lab).length;
+      if(d>inf) inf=d;
+    }
+    const free=[]; for(let n=1;n<=cap;n++) if(!taken[`${vid}_${n}`]) free.push(n);
+    return {free, inf};
+  };
+
   return getVenues().map(v=>{
     const cap=venueCap(v.id);
     let peak=0;
     for(let inst=ns; inst<ne; inst+=30){ const u=venueLoadAt(others, inst)[v.id]||0; if(u>peak) peak=u; }
-    const ok=peak<cap;
-    return { id:v.id, name:v.name, cap, used:peak, left:Math.max(0,cap-peak), ok,
-             why: ok?'':`這個時段已滿（${peak}/${cap}）` };
+    /* 2026-12-21：每個時點有位之外，還要有一台整段都空著（不能中途換場地），跟 allocateVenue 同一套。 */
+    const wf=peak<cap ? venueWholeFree(others, v.id, ns, ne) : null;
+    const whole=!!wf && wf.free.length>wf.inf;
+    const ok=peak<cap && whole;
+    return { id:v.id, name:v.name, cap, used:peak, left:ok?Math.max(0,cap-peak):0, ok,
+             why: ok?'':(peak<cap?'這個時段沒有一台能整段空著':`這個時段已滿（${peak}/${cap}）`) };
   });
 }
 /* 這個場地能不能上這種課（2026-08-24）——視窗二要淡化不合場地的課程。
@@ -36490,6 +36519,32 @@ function allocateVenue(category, sameDay, ns, ne, selfId, forceVid){
      區間排程定理：同質單位池可容納新區間 ⇔ 時窗內每個時點的併發數 < 容量。 */
   const others=sameDay.filter(x=> x.id!==selfId);
   const loadAt=(inst)=>venueLoadAt(others, inst);
+  /* 這個場地在 ns～ne 整段都空著的台號（2026-12-21）——free：整段沒被任何一筆占到的號碼；
+     inf：沒標台號的舊資料在這段時間裡最多同時幾筆（它們先佔住最前面幾號）。
+     要 free.length > inf 才有一台能整段給新預約。未到課（no_show）跟 venueLoadAt 一樣釋出。
+     ⚠ 寫在函式裡面（venueAvailAt 也有一份）：tests 會把 allocateVenue／venueAvailAt 單獨抽出來跑。
+       兩份要一起改。 */
+  const venueWholeFree=(others, vid, ns, ne)=>{
+    const cap=venueCap(vid);
+    const live=(others||[]).filter(x=>x && x.no_show!==true);
+    const taken={};
+    live.forEach(x=>{
+      if(!x.venue_unit || String(x.venue_unit).split('_')[0]!==vid) return;
+      const s0=timeToMin(x.start_time), e0=s0+(x.duration||60);
+      if(s0<ne && ns<e0) taken[x.venue_unit]=1;
+    });
+    let inf=0;
+    for(let inst=ns; inst<ne; inst+=30){
+      const cur=live.filter(x=>{ const s0=timeToMin(x.start_time), e0=s0+(x.duration||60); return s0<=inst && inst<e0; });
+      const lab={}; cur.forEach(x=>{ if(x.venue_unit && String(x.venue_unit).split('_')[0]===vid) lab[x.venue_unit]=1; });
+      /* ⚠ 這裡要的是「沒台號的有幾筆」＝ 總佔用 − 台號數，所以用去重版（dedupe=true）。 */
+      const d=(venueLoadAt(others, inst, true)[vid]||0)-Object.keys(lab).length;
+      if(d>inf) inf=d;
+    }
+    const free=[]; for(let n=1;n<=cap;n++) if(!taken[`${vid}_${n}`]) free.push(n);
+    return {free, inf};
+  };
+
   /* ⚠⚠ 指定場地也要守課別規則（2026-10-13 櫃檯回報：「同一個時段如果約了三台訓練架
      跟團課教室，團課教室這堂用更改場地的方式還可以選訓練架」）——
      forceVid 原本直接蓋掉 venuePriorityFor，等於「只要那個場地有空位就放行」，
@@ -36524,25 +36579,13 @@ function allocateVenue(category, sameDay, ns, ne, selfId, forceVid){
          多功能已被 multi_2、multi_3 佔住時 peak=2 就吐 multi_3，跟現有預約撞號；
          loadAt 又以單位編號去重，兩筆同號只算一位，容量因此少算一個 → 會超賣。
          改成挑「整個時窗內都沒被用到的最小號」。 */
-      const cap=venueCap(vid);
-      const taken={};
-      others.forEach(x=>{
-        if(!x.venue_unit || String(x.venue_unit).split('_')[0]!==vid) return;
-        const s0=timeToMin(x.start_time), e0=s0+(x.duration||60);
-        if(s0<ne && ns<e0) taken[x.venue_unit]=1;
-      });
-      // 沒標場地的舊資料同樣佔位，只是沒有號碼 → 讓它們先佔住最前面幾號
-      let inf=0;
-      for(let inst=ns; inst<ne; inst+=30){
-        const cur=others.filter(x=>{ const s0=timeToMin(x.start_time), e0=s0+(x.duration||60); return s0<=inst && inst<e0; });
-        const lab={}; cur.forEach(x=>{ if(x.venue_unit && String(x.venue_unit).split('_')[0]===vid) lab[x.venue_unit]=1; });
-        /* ⚠ 這裡要的是「沒台號的有幾筆」＝ 總佔用 − 台號數，所以**這一處**
-           必須用去重版（dedupe=true）；用一筆一位會把重複台號誤算成沒台號的。 */
-        const d=(venueLoadAt(others, inst, true)[vid]||0)-Object.keys(lab).length;
-        if(d>inf) inf=d;
-      }
-      const free=[]; for(let n=1;n<=cap;n++) if(!taken[`${vid}_${n}`]) free.push(n);
-      const pick=free.length?free[Math.min(inf,free.length-1)]:cap;
+      /* 2026-12-21 魚太太：「預約場地都是60分鐘 沒有只使用30分鐘的情況 不能中途換場地」——
+         每個時點有位還不夠，要有同一台整段都空著才給這個場地。原本找不到整段空的就回傳最後一號
+         （pick=cap），台號會跟別人重疊（近 90 天訓練架 3 撞號 12 次），變成有人得中途換台。
+         整段沒有空台 → 這個場地不行，換下一個可用場地；全都不行就照「已額滿」擋下。 */
+      const {free, inf}=venueWholeFree(others, vid, ns, ne);
+      if(free.length<=inf) continue;
+      const pick=free[inf];
       return { unit:`${vid}_${pick}`, overflow: vid!==primaryVid, fromVid:primaryVid, toVid:vid };
     }
   }
