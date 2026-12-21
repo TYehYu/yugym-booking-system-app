@@ -7,6 +7,10 @@ begin
   if exists (select 1 from bookings where date='2027-01-14') then raise exception '2027-01-14 已有資料，先跑 9_cleanup_test.sql'; end if;
   create table if not exists public._vwh_race_state(k text primary key, v jsonb);
   revoke all on public._vwh_race_state from anon, authenticated;
+  -- 兩邊各自把時間與回傳記在這裡（SQL Editor 只顯示最後一段結果，所以記下來最後一起看）
+  create table if not exists public._vwh_race_log(conn text primary key, pid int, call_start timestamptz, result jsonb, call_end timestamptz, committed timestamptz);
+  revoke all on public._vwh_race_log from anon, authenticated;
+  delete from public._vwh_race_log;
   insert into public._vwh_race_state values
     ('tk_member', (select to_jsonb(t) from member_tickets t where id='TK-19f7aa9231bf8ff')),
     ('tk_pt',     (select to_jsonb(t) from member_tickets t where id='TEST-PT10')),

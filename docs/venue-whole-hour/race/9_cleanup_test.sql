@@ -12,4 +12,5 @@ begin
   select v into s from public._vwh_race_state where k='venues_added';
   if s is not null and jsonb_typeof(s)='array' then delete from venues where id in (select jsonb_array_elements_text(s)); end if;
   drop table if exists public._vwh_race_state;
+  drop table if exists public._vwh_race_log;
 end $t$;

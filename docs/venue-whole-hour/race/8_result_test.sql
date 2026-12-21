@@ -1,8 +1,13 @@
--- 每一輪跑完看結果：2027-01-14 16:00 訓練架 3 只能有一筆；只有贏家那張票少一堂、多一筆扣堂紀錄。
-select id, member_id, coach_id, category, start_time, venue_unit, status, created_at
-  from bookings where date='2027-01-14' order by created_at;
-select count(*) as 訓練架3筆數 from bookings where date='2027-01-14' and start_time='16:00' and venue_unit='multi_3' and status::text<>'cancelled';
-select id, sessions_remaining as 現在, (select (v->>'sessions_remaining') from public._vwh_race_state where k=case id when 'TEST-PT10' then 'tk_pt' else 'tk_member' end) as 測試前原值
-  from member_tickets where id in ('TEST-PT10','TK-19f7aa9231bf8ff');
-select ticket_id, count(*) as 這一天的扣堂紀錄 from ticket_logs
-  where booking_id in (select id from bookings where date='2027-01-14') group by ticket_id;
+-- 每一輪跑完看結果（一次顯示成一張表）：兩邊的時間與回傳、訓練架 3 筆數、兩張票扣了幾堂、扣堂紀錄。
+with st as (select k, (v->>'sessions_remaining')::int as before from public._vwh_race_state where k in ('tk_pt','tk_member'))
+select l.conn as 連線, l.pid,
+       to_char(l.call_start at time zone 'Asia/Taipei','HH24:MI:SS.MS') as 呼叫開始,
+       to_char(l.call_end   at time zone 'Asia/Taipei','HH24:MI:SS.MS') as 呼叫結束,
+       to_char(l.committed  at time zone 'Asia/Taipei','HH24:MI:SS.MS') as 已提交,
+       l.result->>'ok' as 成功, coalesce(l.result->>'error_code','') as 錯誤碼,
+       (select count(*) from bookings where date='2027-01-14' and start_time='16:00' and venue_unit='multi_3' and status::text<>'cancelled') as 訓練架3筆數,
+       case l.conn when 'A 櫃檯' then (select before from st where k='tk_pt')||'→'||(select sessions_remaining from member_tickets where id='TEST-PT10')
+                   else (select before from st where k='tk_member')||'→'||(select sessions_remaining from member_tickets where id='TK-19f7aa9231bf8ff') end as 堂數,
+       (select count(*) from ticket_logs tl join bookings b on b.id=tl.booking_id where b.date='2027-01-14'
+          and tl.ticket_id=case l.conn when 'A 櫃檯' then 'TEST-PT10' else 'TK-19f7aa9231bf8ff' end) as 扣堂紀錄
+  from public._vwh_race_log l order by l.call_start;
