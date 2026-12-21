@@ -55,11 +55,13 @@ console.log('\n③ 臨時停課這一輪照舊（Dot 第二次複驗：先獨立
     for(const h of ['async function openCloseDayModal(','async function cdayRun(']){
       ok('★★★ '+h.replace('async function ','').replace('(','')+' 跟 master 一字不差', pick(src,h)===pick(master,h));
     }
-    /* _cdayRun 只換了展延那一段（Dot 第四次複驗：改走 fn_cday_extend），其餘跟 master 一字不差 */
-    const cut=x=>{ const i=x.indexOf('  let ext=0, extSkip=0'); const j=x.indexOf('  let noti=0, notiSkip=0',i); return x.slice(0,i)+x.slice(j); };
+    /* _cdayRun：取消那一圈、LINE 那一段跟 master 一字不差；中間的展延（Dot 第四、五次）與 App 通知名單（Dot 第六次）有改 */
     const runB=pick(src,'async function _cdayRun('), runM=pick(master,'async function _cdayRun(');
-    const tail=x=>x.replace(/\+\(extFail\?`，\$\{extFail\} 張沒延成`:''\)\+\(extRej\?`，\$\{extRej\} 張的課沒有停掉，沒延`:''\)/,'');
-    ok('★★★ _cdayRun 只換了展延那一段（＋失敗、被擋張數），其餘跟 master 一字不差', tail(cut(runB))===cut(runM));
+    const head=(x,end)=>x.slice(0,x.indexOf(end));
+    ok('★★★ _cdayRun 取消那一圈跟 master 一字不差',
+       head(runB,'  /* Dot 第六次複驗：之後的展延與通知只算')===head(runM,'  let ext=0, extSkip=0'));
+    const lineSeg=x=>x.slice(x.indexOf('    /* 真的發 LINE'), x.indexOf('  dbCacheClear(['));
+    ok('★★★ _cdayRun 發 LINE 那一段跟 master 一字不差（名單與展延那一句由 line-closeday 自己判斷）', lineSeg(runB)===lineSeg(runM) && lineSeg(runB).length>200);
   } else ok('（讀不到 origin/master，略過逐字比對）', true);
   ok('★★★ 店休與展延頁沒有臨時停課鈕（入口之後再合）', !/openCloseDayModal/.test(fnSrc('PAGES.closure_ext=async function')));
 }
@@ -128,6 +130,69 @@ console.log('\n④ 確認：帶預覽的 hash；沒回應只查不重送');
     const t5=mk(()=>({error:{message:'CLOSURE.FORBIDDEN'}}));
     await t5.api.clxConfirm();
     ok('★★★ 已停用主管：顯示沒有權限', t5.log.some(x=>x[0]==='toast' && /沒有權限/.test(x[1])));
+
+    console.log('\n⑥ 臨時停課通知只講確認停掉的課；沒逐張確認展延就不寫效期延長（Dot 第六次複驗）');
+    {
+      /* 判斷本身：前端（App）與 line-closeday（LINE）兩份要一樣 */
+      const feFn=new Function(fnSrc('cdayExtConfirmedMembers','function ')+'; return cdayExtConfirmedMembers;')();
+      const ts=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/supabase/functions/line-closeday/index.ts','utf8');
+      const blk=ts.slice(ts.indexOf('// <ext-confirm>'), ts.indexOf('// </ext-confirm>'))
+        .replace(/\): Set<string> \{/,') {').replace(/: (any\[\]|Set<string>|any|string)(?=[,)\s=;])/g,'');
+      const beFn=new Function(blk+'; return extConfirmedMembers;')();
+      const B=[
+        {id:'b1',member_id:'mA',ticket_id:'tA'},                                  // 單人課，有延
+        {id:'b2',member_id:'mB',ticket_id:'tB'},                                  // 單人課，沒延
+        {id:'b3',member_ids:['mC','mD','mE','mE'],seat_tickets:{mC:'tC',mE:'tE1','mE#2':'tE2'}},  // 團課：mD 自己報名沒記票；mE 兩格
+        {id:'b4',member_id:'mC',ticket_id:'tC2'},                                 // mC 另一堂沒延
+        {id:'b5',member_ids:['mF','mF'],seat_tickets:{mF:'tF'}},                  // mF 兩格只記一格
+      ];
+      const done=new Set(['tA','tC','tE1','tE2','tF']);
+      const want=['mA','mE'];
+      eq('★★★ App：只有每一堂、每一格的票都確認延了的會員才寫延長', [...feFn(B,done)].sort(), want);
+      eq('★★★ LINE：同一份判斷，結果一樣', [...beFn(B,done)].sort(), want);
+      eq('★★★ 展延整個失敗（沒有確認到任何一張）→ 沒有人寫延長', [...feFn(B,new Set())], []);
+
+      /* 實跑 _cdayRun：一堂取消沒成功、展延部分成功 / 整個失敗 */
+      const runCday=async(rpcImpl)=>{
+        const bk={
+          k1:{id:'k1',date:'2027-04-01',status:'booked',member_id:'m1',ticket_id:'t1'},
+          k2:{id:'k2',date:'2027-04-01',status:'booked',member_id:'m2',ticket_id:'t2'},
+          k3:{id:'k3',date:'2027-04-01',status:'booked',member_id:'m3',ticket_id:'t3'},   // 這堂取消會失敗
+        };
+        const notes=[], invokes=[], rpcs=[], toasts=[];
+        const env={
+          isManagerUp:()=>true, window:{_cdayGo:{ds:'2027-04-01',doExt:true,days:7,doNotify:true,why:'typhoon'}},
+          cdayReasonText:()=>'臨時停課・颱風停課', cdayReasonOf:()=>({line:'因颱風停課'}),
+          cdayStat:async()=>({bs:Object.values(bk).map(x=>Object.assign({},x)), tk:[{id:'t1'},{id:'t2'},{id:'t3'}], n:3}),
+          document:{getElementById:()=>null},
+          dbGet:async(st,id)=>Object.assign({},bk[id]), dbPut:async(st,o)=>{ bk[o.id]=Object.assign({},bk[o.id],{cancel_reason:o.cancel_reason}); },
+          cancelBooking:async(id)=>{ if(id!=='k3') bk[id].status='cancelled'; },        // k3：沒丟錯，但其實沒停掉
+          clxRpc:async(fn,args)=>{ rpcs.push([fn,args]); return rpcImpl(args); },
+          dbGetAll:async()=>[], pushNotification:async(to,type,title,body)=>notes.push([to,body]),
+          sb:{functions:{invoke:async(n,o)=>{ invokes.push(o.body); return {data:{ok:true,sent:0}}; }}},
+          dbCacheClear:()=>{}, closeModal:()=>{}, navTo:()=>{}, CUR_PAGE:'calendar', showToast:t=>toasts.push(t), console:{error:()=>{}},
+        };
+        const code=[fnSrc('cdayTickets','function '),fnSrc('cdayExtConfirmedMembers','function '),fnSrc('_cdayRun','async function ')].join('\n');
+        await new Function(...Object.keys(env), code+'; return _cdayRun();')(...Object.values(env));
+        return {notes,invokes,rpcs,toasts};
+      };
+      let r=await runCday(()=>({extended:1,skipped:0,failed:1,rejected:0,marked:['t1']}));
+      eq('★★★ 取消沒成功的那堂：它的票不送去展延', r.rpcs[0][1].p_ticket_ids, ['t1','t2']);
+      eq('★★★ App 通知只發給確認停掉的課的會員', r.notes.map(x=>x[0]).sort(), ['m1','m2']);
+      ok('★★★ 展延確認到的那位才寫「票券效期已延長」', /票券效期已延長 7 天/.test(r.notes.find(x=>x[0]==='m1')[1]));
+      ok('★★★ 展延沒成功的那位：只通知停課，不寫延長', !/延長/.test(r.notes.find(x=>x[0]==='m2')[1]) && /課程已取消/.test(r.notes.find(x=>x[0]==='m2')[1]));
+      ok('★★ 畫面講清楚：2 堂停掉、1 堂沒停成、1 位通知只寫停課',
+         /已停課 2 堂（1 堂沒停成/.test(r.toasts[0]) && /其中 1 位沒確認到展延，通知只寫停課/.test(r.toasts[0]), r.toasts[0]);
+      r=await runCday(()=>{ throw new TypeError('Failed to fetch'); });
+      ok('★★★ 展延整個失敗：所有 App 通知都不寫延長', r.notes.length===2 && r.notes.every(x=>!/延長/.test(x[1])), r.notes);
+      const lc=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/supabase/functions/line-closeday/index.ts','utf8');
+      ok('★★★ LINE：逐位判斷要不要寫延長（讀那天的展延紀錄，讀不到就都不寫）',
+         /const withExt = extDays > 0 && extOk\.has\(mid\);/.test(lc) && /text: textOf\(withExt\)/.test(lc)
+         && /from\('closure_day_marks'\)[\s\S]*?if \(!mkErr\) extOk = extConfirmedMembers/.test(lc)
+         && !/concat\(extDays > 0 \? \[`票券效期已延長/.test(lc));
+      ok('★★ LINE 名單仍只取那天確認停掉的課（cancelled＋臨時停課／天災停課開頭）',
+         /\.eq\('date', date\)\.eq\('status', 'cancelled'\)\s*\.or\('cancel_reason\.like\.臨時停課\*,cancel_reason\.like\.天災停課\*'\)/.test(lc));
+    }
   })().then(()=>{
     console.log(`\n${fail?'✗':'✓'} ${pass} 通過 / ${fail} 失敗`);
     process.exit(fail?1:0);

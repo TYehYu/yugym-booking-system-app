@@ -9,6 +9,7 @@
   - 鎖定順序兩邊一致（Dot 12/21 第五次複驗）：一律「先鎖票（照 id 由小到大）→ 再佔防重 → 改效期 → 寫帳」。誰先鎖到某張票，另一邊就在那張票前面排隊，不會各拿一半互等。
   - 店休確認：先把候選票照 id 一次鎖完，每張票再佔起訖每一天，再改效期、再寫帳；佔不到（預覽後有人先延了）整筆 `CLOSURE.STALE`。預覽時已有紀錄的票列「已延過」。
   - 臨時停課：展延改走後端 `fn_cday_extend`，每張票一個子交易「先鎖票 → 佔那一天 → 改效期 → 寫帳」，一起成或一起退；票是不是那次停課的由後端自己確認：只延那天 `cancelled` 且 `cancel_reason` 以「臨時停課／天災停課」開頭的課用到的票（單人課 ticket_id、團課 seat_tickets，跟 line-closeday 同一個判準），其他的不延、回 `rejected`；計算方式與帳本格式照舊（已過期從今天起算、過期狀態改回 usable、「｜日期 全館停課」）。前端 `_cdayRun` 只換了這一段。
+  - 通知只講確認停掉的課（Dot 12/21 第六次複驗）：取消完逐筆重讀，`cancelled`＋臨時停課／天災停課開頭才算停掉；沒停成的課，票不送去展延、會員不收「已取消」。「票券效期已延長」逐位、逐名額確認：這位會員那天每一堂停掉的課，用到的每一張票都已有那天的展延紀錄才寫，否則只通知停課。App（`cdayExtConfirmedMembers`，依 `fn_cday_extend` 回的 marked）和 LINE（`line-closeday` 自己讀 `closure_day_marks`）同一份判斷。會員自己報名的團課名額沒記用哪張票 → 不承諾展延。
   - 遷移時 `fn_closure_backfill_marks()` 把舊的「臨時停課／天災停課展延」帳本補進防重紀錄（可重跑）。
 - 後端另留 kind='emergency' 與 `CLOSURE.CANCEL_INCOMPLETE`（那幾天還有沒取消的課就不能展延），本機有驗，前端沒接。
 
@@ -34,16 +35,17 @@
 
 ## 檔案
 
-- `docs/migrations/20261221_closure_extension.sql`／`_rollback.sql`：新表 closure_periods、closure_extensions、closure_day_marks、closure_ops 與 RPC。⚠ 前端的臨時停課展延要靠 `fn_cday_extend`，前後端要一起上、一起退。**還沒套用到任何 Supabase 專案。**
+- `docs/migrations/20261221_closure_extension.sql`／`_rollback.sql`：新表 closure_periods、closure_extensions、closure_day_marks、closure_ops 與 RPC。⚠ 前端的臨時停課展延要靠 `fn_cday_extend`；`supabase/functions/line-closeday` 也改了（讀 `closure_day_marks`，讀不到就都不寫延長）。migration、前端、這支函式要一起上、一起退。**還沒套用到任何 Supabase 專案。**
 - `local/`：本機隔離測試（全新 Postgres 資料庫＋假資料，不連正式庫、測試庫）。
-  - `run.sh`：後端驗收 63 項＋併發 9 項（兩人同時確認、確認中另一台用掉最後一點、重新預覽再確認、兩人同時新增重疊店休、兩台同時臨時停課展延、臨時停課與店休確認同時送出、店休先鎖到一半臨時停課後到、臨時停課先鎖到一半店休後到、之後重新確認）。把臨時停課改回「先佔防重再鎖票」，「店休先鎖到一半」那項會出現資料庫判死結而失敗。
+  - `run.sh`：後端驗收 64 項＋併發 9 項（兩人同時確認、確認中另一台用掉最後一點、重新預覽再確認、兩人同時新增重疊店休、兩台同時臨時停課展延、臨時停課與店休確認同時送出、店休先鎖到一半臨時停課後到、臨時停課先鎖到一半店休後到、之後重新確認）。把臨時停課改回「先佔防重再鎖票」，「店休先鎖到一半」那項會出現資料庫判死結而失敗。
   - `ui_setup.sh`＋`ui_check.js`：用真的 index.html，在無頭瀏覽器以主管／櫃檯／停用主管身分點桌機與手機，後端接本機資料庫。17 項。需要 `PW_MODULES`（playwright-core、@sparticuz/chromium、@supabase/supabase-js 的 node_modules 路徑）。
 - `shots/`：點驗截圖。
-- `tests/closureexttest.js`：前端入口、權限顯示、臨時停課除展延那一段外與 master 逐字相同、共用防重、只查不重送、兩邊鎖定順序、後端核對票券（30 項）。`tests/cdaytest.js` 的展延防重斷言改成驗後端交易。
+- `tests/closureexttest.js`：前端入口、權限顯示、臨時停課除展延那一段外與 master 逐字相同、共用防重、只查不重送、兩邊鎖定順序、後端核對票券、通知只講確認停掉的課與確認延到的票（含實跑 `_cdayRun`：一堂取消沒成功、展延部分失敗／整個失敗；42 項）。`tests/cdaytest.js` 的展延防重斷言改成驗後端交易。
 
 ## 還沒驗
 
 - 沒有套到 Supabase（測試庫或正式庫），沒用真帳號登入真機點。
 - 臨時停課只換了展延那一段；整段（取消課＋通知＋展延）沒在有課的資料上用真頁面跑。
 - 春節日期還沒給，清單裡沒有春節。
+- `line-closeday` 的改動只用型別檢查和抽出判斷式實跑過，沒有部署、沒有真的發 LINE。管理員手動建的排程補發（cday_line_jobs）也走同一個逐位判斷。
 - 臨時停課展延沒延成（failed）時，若那天的課都已停掉，行事曆的臨時停課鈕會說「這天沒有可以停的課」，沒辦法從同一顆鈕再補延（master 也是這樣）。訊息不再寫「可以再按一次」；要不要加補延的地方，之後再定。

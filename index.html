@@ -18805,8 +18805,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.0035';
-const APP_VERSION_LABEL = 'v261222.0035';
+const APP_VERSION = '261222.0105';
+const APP_VERSION_LABEL = 'v261222.0105';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -34568,6 +34568,29 @@ function cdayTickets(b){
   if(st) Object.keys(st).forEach(k=>{ if(st[k]) out.push(st[k]); });
   return out;
 }
+/* 臨時停課通知要不要寫「票券效期已延長」（2026-12-22 Dot 第六次複驗）——
+   逐位、逐名額確認：這位會員那天每一堂「確認停掉」的課，用到的每一張票都已有那天的展延紀錄（done＝closure_day_marks 的票），才寫。
+   單人課看 ticket_id；團課看 seat_tickets 裡這位的每一格（key＝會員 id 或「會員 id#n」），格數要等於他在 member_ids 出現的次數。
+   會員自己報名團課那條路不寫 seat_tickets，查不到用哪張票 → 不承諾展延，只通知停課。
+   ⚠ supabase/functions/line-closeday 有一份同樣的判斷（LINE 那一封），兩邊要一起改。 */
+function cdayExtConfirmedMembers(bks, done){
+  const okM={}, badM={};
+  (bks||[]).forEach(b=>{
+    if(Array.isArray(b.member_ids) && b.member_ids.length){
+      const st=(b.seat_tickets && typeof b.seat_tickets==='object')?b.seat_tickets:{};
+      const need={}; b.member_ids.forEach(m=>{ if(m) need[String(m)]=(need[String(m)]||0)+1; });
+      Object.keys(need).forEach(m=>{
+        const tks=Object.keys(st).filter(k=>String(k).split('#')[0]===m).map(k=>st[k]);
+        const ok=tks.length===need[m] && tks.every(t=>t && done.has(String(t)));
+        (ok?okM:badM)[m]=1;
+      });
+    } else if(b.member_id){
+      const m=String(b.member_id);
+      ((b.ticket_id && done.has(String(b.ticket_id)))?okM:badM)[m]=1;
+    }
+  });
+  return new Set(Object.keys(okM).filter(m=>!badM[m]));
+}
 async function cdayStat(ds){
   const bs=(await dbGetAll('bookings')).filter(b=>b.date===ds && b.status==='booked');
   const ids={}; bs.forEach(b=>cdayTickets(b).forEach(id=>{ ids[id]=1; }));
@@ -34792,6 +34815,17 @@ async function _cdayRun(){
       ok++;
     }catch(e){ bad++; console.error('停課失敗',b.id,e); }
   }
+  /* Dot 第六次複驗：之後的展延與通知只算「確認停掉」的課 —— 取消完逐筆重讀，
+     status='cancelled' 且理由以臨時停課／天災停課開頭才算（跟 line-closeday、fn_cday_extend 同一個判準）。
+     取消沒成功、讀不到的那堂：它的票不送去展延，它的會員也不會收到「已取消」。 */
+  const stopped=[];
+  for(const b of st.bs){
+    try{ const cur=await dbGet('bookings',b.id);
+      if(cur && cur.status==='cancelled' && /^(臨時停課|天災停課)/.test(String(cur.cancel_reason||''))) stopped.push(cur);
+    }catch(e){ console.error('重讀停課結果失敗',b.id,e); }
+  }
+  const stoppedTk={}; stopped.forEach(b=>cdayTickets(b).forEach(id=>{ stoppedTk[String(id)]=1; }));
+  let extDone=new Set();      // 那天確實有展延紀錄的票（後端回的 marked）；沒有逐張確認就是空的
   let ext=0, extSkip=0, extFail=0, extRej=0;
   if(doExt && days>0){
     /* ⚠ 同一天只展延一次（2026-10-23 使用者踩到：重按兩次 ＝ 35 張票各 +7 天兩次）。
@@ -34804,11 +34838,13 @@ async function _cdayRun(){
        不是的（例如那堂取消沒成功）不延，回 rejected。 */
     try{
       step('展延票券…');
-      const r=await clxRpc('fn_cday_extend',{p_date:ds,p_ticket_ids:st.tk.map(t=>String(t.id)),p_days:days,p_reason:reasonShort});
+      const r=await clxRpc('fn_cday_extend',{p_date:ds,p_ticket_ids:st.tk.map(t=>String(t.id)).filter(id=>stoppedTk[id]),p_days:days,p_reason:reasonShort});
       ext=Number(r&&r.extended)||0; extSkip=Number(r&&r.skipped)||0; extFail=Number(r&&r.failed)||0; extRej=Number(r&&r.rejected)||0;
+      extDone=new Set(((r&&Array.isArray(r.marked))?r.marked:[]).map(String));
     }catch(e){ console.error('展延失敗',e); extFail=st.tk.length;
       showToast('展延沒有完成，這次沒有任何一張被延', 7000); }
   }
+  let notiNoExt=0;
   let noti=0, notiSkip=0, lineSent=0, lineSkip=0, lineFail=0, lineErr='';
   if(doNotify){
     /* ⚠ 名單不能只讀 member_ids（2026-10-23 踩到）——
@@ -34817,12 +34853,13 @@ async function _cdayRun(){
        10/22 那次 31 堂裡只通知到 4 位（團課與自主訓練那幾堂），
        20 堂教練課的會員一個都沒收到。全系統其他地方用的是下面這個寫法。 */
     const seen={};
-    for(const b of st.bs){
+    for(const b of stopped){      // Dot 第六次複驗：只通知確認停掉的課（原本是 st.bs，取消沒成功的也會收到「已取消」）
       const ids=(Array.isArray(b.member_ids)&&b.member_ids.length)
         ? b.member_ids : (b.member_id?[b.member_id]:[]);
       ids.forEach(m=>{ if(m) seen[String(m)]=1; });
     }
     const list=Object.keys(seen);
+    const extOk=(doExt&&days>0)?cdayExtConfirmedMembers(stopped, extDone):new Set();
     /* ⚠ 重按不要再通知一次（同一個洞，10/22 那 4 位各收到兩封）——
        同一天同一位已經發過就跳過。判準用已經寫進去的那一封，不另外記旗標。 */
     const _title='課程停課通知', _tag=`${String(ds).replace(/-/g,'/')} 的課程已取消`;
@@ -34839,8 +34876,8 @@ async function _cdayRun(){
       if(_sent[list[i]]){ notiSkip++; continue; }
       try{ await pushNotification(list[i],'announce',_title,
         `${cdayReasonOf(why).line}，${_tag}，堂數沒有扣。`
-        +(doExt&&days>0?`票券效期已延長 ${days} 天。`:'')+'請重新預約，造成不便請見諒。');
-        _sent[list[i]]=1; noti++;
+        +(extOk.has(list[i])?`票券效期已延長 ${days} 天。`:'')+'請重新預約，造成不便請見諒。');
+        _sent[list[i]]=1; noti++; if(doExt&&days>0&&!extOk.has(list[i])) notiNoExt++;
       }catch(e){ console.error('通知失敗',list[i],e); }
     }
     /* 真的發 LINE（2026-10-23 使用者：「順便把發line功能完善」）——
@@ -34865,9 +34902,11 @@ async function _cdayRun(){
   dbCacheClear(['bookings','member_tickets','ticket_logs','notifications']);
   closeModal();
   /* 重按是安全的了（展延會跳過已經延過的），訊息也要講出來 —— 不然沒人敢按第二次。 */
-  showToast(`已停課 ${ok} 堂`+(bad?`（${bad} 堂失敗，可以再按一次，已處理的不會重複）`:'')
+  /* Dot 第六次複驗：堂數以重讀確認停掉的為準（cancelBooking 沒丟錯不代表真的停掉） */
+  const notStopped=st.bs.length-stopped.length;
+  showToast(`已停課 ${stopped.length} 堂`+(notStopped?`（${notStopped} 堂沒停成，可以再按一次，已處理的不會重複）`:'')
     +(ext?`，展延 ${ext} 張票券`:'')+(extSkip?`（${extSkip} 張今天已延過，跳過）`:'')+(extFail?`，${extFail} 張沒延成`:'')+(extRej?`，${extRej} 張的課沒有停掉，沒延`:'')
-    +(noti?`，通知 ${noti} 位`:'')+(notiSkip?`（${notiSkip} 位今天已通知過）`:'')
+    +(noti?`，通知 ${noti} 位`:'')+(notiNoExt?`（其中 ${notiNoExt} 位沒確認到展延，通知只寫停課）`:'')+(notiSkip?`（${notiSkip} 位今天已通知過）`:'')
     +(lineSent?`，LINE 送出 ${lineSent} 位`:'')
     +(lineSkip?`（${lineSkip} 位沒綁 LINE 或關了通知）`:'')
     +(lineFail?`，${lineFail} 位沒送到（已記在通知裡）`:'')

@@ -134,6 +134,7 @@ create trigger zz_fail_log before insert on ticket_logs for each row execute fun
 select set_config('t.r', fn_cday_extend('2027-04-02', array['zzc-1','zzc-fail'], 7, '停電')::text, false);
 select ok((current_setting('t.r')::jsonb->>'failed')::int=1 and (current_setting('t.r')::jsonb->>'extended')::int=1, '寫帳失敗那張算失敗，另一張照常延');
 select ok(exp('zzc-fail')='2027-04-10' and not exists(select 1 from closure_day_marks where ticket_id='zzc-fail'), '寫帳失敗：效期和防重紀錄都退回，不會半套');
+select ok((current_setting('t.r')::jsonb->'marked')='["zzc-1"]'::jsonb, '回傳的 marked 只有那天確實延過的票（寫帳失敗那張不在裡面，通知就不會寫延長）');
 drop trigger zz_fail_log on ticket_logs;
 select ok((fn_cday_extend('2027-04-02', array['zzc-1','zzc-fail'], 7, '停電')->>'extended')::int=1 and exp('zzc-fail')='2027-04-17' and exp('zzc-1')='2027-04-24',
   '修好後重按：失敗那張延一次，已延過的那張跳過');

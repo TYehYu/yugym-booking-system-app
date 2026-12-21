@@ -435,7 +435,12 @@ begin
       when others then v_fail := v_fail + 1;              -- 這張整個退回（含防重那一列）
     end;
   end loop;
-  return jsonb_build_object('ok',true,'extended',v_ext,'skipped',v_skip,'failed',v_fail,'rejected',v_rej);
+  /* marked：這次送來的票裡，那天確實有臨時停課展延紀錄的（這次延的＋之前就延過的）。
+     Dot 第六次複驗：前端只對 marked 涵蓋到的會員寫「票券效期已延長」，沒逐張確認就只通知停課。 */
+  return jsonb_build_object('ok',true,'extended',v_ext,'skipped',v_skip,'failed',v_fail,'rejected',v_rej,
+    'marked', coalesce((select jsonb_agg(x.ticket_id order by x.ticket_id) from (
+        select distinct m.ticket_id from closure_day_marks m
+         where m.day = p_date and m.source in ('emergency','legacy') and m.ticket_id = any(p_ticket_ids)) x), '[]'::jsonb));
 end $$;
 
 /* 遷移前的臨時停課／天災停課展延（只記在帳本）補進防重紀錄，之後兩條路都認得到。可重跑。 */

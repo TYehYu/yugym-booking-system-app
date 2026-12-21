@@ -129,7 +129,7 @@ console.log('\n\u2465 2026-10-23 颱風假當天踩到的兩個洞');
      同時送出、寫帳失敗都不會重延；店休佔同一張表，兩條路共用。實際行為在
      docs/closure-extension/local/run.sh 用本機資料庫驗（含併發與寫帳失敗）。 */
   ok('★★★ 展延走後端同一筆交易（不再前端逐張改效期）',
-     /await clxRpc\('fn_cday_extend',\{p_date:ds,p_ticket_ids:st\.tk\.map\(t=>String\(t\.id\)\),p_days:days,p_reason:reasonShort\}\);/.test(src)
+     /await clxRpc\('fn_cday_extend',\{p_date:ds,p_ticket_ids:st\.tk\.map\(t=>String\(t\.id\)\)\.filter\(id=>stoppedTk\[id\]\),p_days:days,p_reason:reasonShort\}\);/.test(src)
      && !/t\.expire_date=to;\s*if\(t\.status==='expired'\) t\.status='usable';\s*await dbPut\('member_tickets',t\);/.test(src));
   ok('★★★ 後端：先鎖票、再佔防重、再改效期、再寫帳，同一個子交易（Dot 第五次複驗：鎖定順序跟店休一致）',
      /select \* into t from member_tickets where id = v_tid for update;[\s\S]*?insert into closure_day_marks\(ticket_id, day, source\) values \(v_tid, p_date, 'emergency'\);[\s\S]*?update member_tickets set expire_date = v_to[\s\S]*?insert into ticket_logs[\s\S]*?when unique_violation then v_skip := v_skip \+ 1;[\s\S]*?when others then v_fail := v_fail \+ 1;/.test(mig));
