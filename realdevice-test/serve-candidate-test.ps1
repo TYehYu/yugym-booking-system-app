@@ -1,4 +1,4 @@
-# PR #7 真機點驗用候選版（只連測試專案 yugym-sprint3-test，絕不連正式庫）。
+﻿# PR #7 真機點驗用候選版（只連測試專案 yugym-sprint3-test，絕不連正式庫）。
 # 這個分支（claude/venue-whole-hour-rc）只給點驗，不要合併、不要推到 master。
 #
 # 桌機點驗（預設只開本機 127.0.0.1，同網路的其他裝置連不到）：
@@ -10,7 +10,8 @@
 #   IP 必須是這台電腦自己的、屬於 10.x / 172.16–31.x / 192.168.x 私人網段，否則腳本會停。
 # 只送出白名單裡的檔案（index.html、config.js、sw.js、manifest.json、兩個 icon、img 資料夾裡的圖片），其他一律 404。
 # 瀏覽器只准連測試專案（伺服器送 Content-Security-Policy 的 connect-src），連正式庫的請求會被瀏覽器擋下。
-# 畫面底部的條：紅色＝還沒確認；綠色＝已用只存在測試庫的函式確認連到本輪測試庫。不是綠色就不要送任何預約。
+# 畫面底部的條：紅色＝還沒確認；綠色＝已用只存在測試庫的函式確認連到本輪測試庫。
+# 不是綠色時，系統本身會擋下所有送出（新增、改期、取消、登入都送不出去），不靠人看紅條停手。
 param([string]$PhoneIP = "")
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -49,54 +50,89 @@ $Config = @'
 window.YUGYM_CONFIG = { url: '__URL__', anonKey: '__ANON__', lineLiffId: '', lineLoginChannelId: '' };
 (function () {
   var TEST_HOST = '__HOST__', RUN = '__RUN__', VER = '__VER__';
-  var seen = { test: 0, blocked: 0, other: 0 };
+  // 送出鎖：state 是 pending（還在確認）、ok（已確認連到本輪測試庫）、fail（確認沒過）。
+  // 連測試庫的請求在 pending 時先排隊、不送出；確認後只有 ok 才放行寫入（POST／PATCH／PUT／DELETE，包含登入）。
+  // fail 時寫入一律在瀏覽器裡擋下、根本不送到網路上；只放行讀取（GET／HEAD）。之後每次重新確認沒過，也會立刻回到上鎖。
+  var state = 'pending', waiters = [], clientHost = '', bar = null;
+  var seen = { test: 0, blocked: 0, locked: 0, other: 0 };
   function hostOf(u) { try { return new URL(String(u && u.url || u), location.href).host; } catch (e) { return ''; } }
-  function gate(u) {
-    var h = hostOf(u);
-    if (h === TEST_HOST) { seen.test++; return true; }
-    if (/supabase\.(co|in)$/.test(h) || h.indexOf('rlpiomzplckzqnqrvrwc') >= 0) { seen.blocked++; return false; }
-    seen.other++; return true;
-  }
+  function methodOf(input, init) { return String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase(); }
+  function isRead(m) { return m === 'GET' || m === 'HEAD' || m === 'OPTIONS'; }
+  function otherSupabase(h) { return h !== TEST_HOST && (/supabase\.(co|in)$/.test(h) || h.indexOf('rlpiomzplckzqnqrvrwc') >= 0); }
+  function settle(s) { state = s; var w = waiters; waiters = []; for (var i = 0; i < w.length; i++) w[i](); paint(); }
+  function whenSettled() { return state === 'pending' ? new Promise(function (res) { waiters.push(res); }) : Promise.resolve(); }
+  function lockedError() { seen.locked++; paint(); return new Error('PR7_LOCKED: 還沒確認連到本輪測試庫，系統已擋下這次送出'); }
   var realFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
-    if (!gate(input)) return Promise.reject(new Error('PR7_TEST_ONLY: 擋下非測試專案的連線 ' + hostOf(input)));
-    return realFetch(input, init);
+    var h = hostOf(input);
+    if (otherSupabase(h)) { seen.blocked++; paint(); return Promise.reject(new Error('PR7_TEST_ONLY: 擋下非測試專案的連線 ' + h)); }
+    if (h !== TEST_HOST) { seen.other++; return realFetch(input, init); }
+    var m = methodOf(input, init);
+    return whenSettled().then(function () {
+      if (state !== 'ok' && !isRead(m)) throw lockedError();
+      seen.test++;
+      return realFetch(input, init);
+    });
   };
+  var RealXHR = window.XMLHttpRequest;
+  if (RealXHR) {
+    var xOpen = RealXHR.prototype.open, xSend = RealXHR.prototype.send;
+    RealXHR.prototype.open = function (m, u) { this.__pr7 = { m: String(m || 'GET').toUpperCase(), h: hostOf(u) }; return xOpen.apply(this, arguments); };
+    RealXHR.prototype.send = function () {
+      var t = this.__pr7 || { m: 'GET', h: '' };
+      if (otherSupabase(t.h)) { seen.blocked++; paint(); throw new Error('PR7_TEST_ONLY'); }
+      if (t.h === TEST_HOST && !isRead(t.m) && state !== 'ok') throw lockedError();
+      return xSend.apply(this, arguments);
+    };
+  }
+  if (navigator.sendBeacon) {
+    var realBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = function (u, d) { var h = hostOf(u); if (otherSupabase(h)) { seen.blocked++; return false; } if (h === TEST_HOST && state !== 'ok') { lockedError(); return false; } return realBeacon(u, d); };
+  }
   var RealWS = window.WebSocket;
-  window.WebSocket = function (u, p) { if (!gate(u)) throw new Error('PR7_TEST_ONLY'); return p === undefined ? new RealWS(u) : new RealWS(u, p); };
+  window.WebSocket = function (u, p) { if (otherSupabase(hostOf(u))) { seen.blocked++; throw new Error('PR7_TEST_ONLY'); } return p === undefined ? new RealWS(u) : new RealWS(u, p); };
   window.WebSocket.prototype = RealWS.prototype;
-  var bar, ok = false, clientHost = '';
   function paint() {
     if (!bar) return;
+    var ok = state === 'ok';
     bar.style.background = ok ? '#2f6b3f' : '#b5372e';
-    bar.textContent = (ok ? '已確認連到測試專案 ' + TEST_HOST + '（本輪 ' + RUN + '）'
-                          : '還沒確認連到測試專案，先不要送任何預約') +
+    bar.textContent = (ok ? '已確認連到測試專案 ' + TEST_HOST + '（本輪 ' + RUN + '）・ 送出鎖：已解開'
+                          : (state === 'pending' ? '確認中，系統先不送出任何資料' : '還沒確認連到測試專案・ 送出鎖：鎖住，系統會擋下所有送出')) +
       ' ・ PR #7 候選版 v' + VER + ' ・ 用戶端連線：' + (clientHost || '未知') +
-      ' ・ 測試庫請求 ' + seen.test + '、擋下 ' + seen.blocked;
+      ' ・ 測試庫請求 ' + seen.test + '、擋下非測試庫 ' + seen.blocked + '、鎖住擋下送出 ' + seen.locked;
+  }
+  function readClientHost() {
+    try { var c = (typeof sb !== 'undefined' && sb) ? (sb.supabaseUrl || (sb.rest && sb.rest.url) || '') : ''; clientHost = hostOf(c); } catch (e) { clientHost = ''; }
   }
   function verify() {
-    try { var c = (typeof sb !== 'undefined' && sb) ? (sb.supabaseUrl || (sb.rest && sb.rest.url) || '') : ''; clientHost = hostOf(c); } catch (e) { clientHost = ''; }
     realFetch('https://' + TEST_HOST + '/rest/v1/rpc/fn_pr7rd_marker', { method: 'POST',
       headers: { 'apikey': window.YUGYM_CONFIG.anonKey, 'Authorization': 'Bearer ' + window.YUGYM_CONFIG.anonKey, 'Content-Type': 'application/json' }, body: '{}' })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) { ok = !!(j && j.run_id === RUN && j.project === 'yugym-sprint3-test' && clientHost === TEST_HOST); paint(); })
-      .catch(function () { ok = false; paint(); });
+      .then(function (j) {
+        var markerOk = !!(j && j.run_id === RUN && j.project === 'yugym-sprint3-test');
+        function finish() { readClientHost(); settle(markerOk && clientHost === TEST_HOST ? 'ok' : 'fail'); }
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', finish); else finish();
+      })
+      .catch(function () { settle('fail'); });
   }
+  window.__pr7Gate = { state: function () { return state; }, seen: seen };
   if (location.protocol !== 'http:' || !/^(127\.0\.0\.1|localhost|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(location.hostname)) {
     window.YUGYM_CONFIG = null;
+    state = 'fail';
     document.write('<div style="position:fixed;inset:0;z-index:2147483647;background:#b5372e;color:#fff;font:600 18px/1.6 sans-serif;padding:32px">請用 serve-candidate-test.ps1 開啟。</div>');
     try { window.stop(); } catch (e) {}
     return;
   }
+  verify();
   document.addEventListener('DOMContentLoaded', function () {
     bar = document.createElement('div');
     bar.id = 'pr7-test-bar';
     bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;color:#fff;font:600 12px/1.4 sans-serif;text-align:center;padding:4px 6px;pointer-events:none;';
     document.body.appendChild(bar);
     paint();
-    setTimeout(verify, 500);
     setInterval(paint, 2000);
     setInterval(verify, 60000);
+    setInterval(function () { if (state === 'fail') verify(); }, 10000);
   });
 })();
 '@
@@ -137,7 +173,7 @@ if ($PhoneIP -eq "") {
 } else {
   Write-Host "只開 $PhoneIP：桌機和手機都開 http://${PhoneIP}:$Port/ （127.0.0.1 不開）"
 }
-Write-Host "畫面底部要是綠色「已確認連到測試專案」才開始點驗。點驗完關掉這個視窗即停止。"
+Write-Host "畫面底部要是綠色「已確認連到測試專案・送出鎖：已解開」才開始點驗；不是綠色時系統會擋下所有送出。點驗完關掉這個視窗即停止。"
 
 $Bad = [System.Text.Encoding]::UTF8.GetBytes("Not found")
 while ($true) {

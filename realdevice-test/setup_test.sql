@@ -204,6 +204,7 @@ grant execute on function public.fn_pr7rd_marker() to anon, authenticated;
 -- 清理用：p_apply=false 只列出會做什麼（preview_cleanup_test.sql），p_apply=true 才動手（cleanup_test.sql）。
 -- 只刪可清理清單裡和快照一模一樣的預約，和快照裡記下的那幾筆扣堂紀錄（用扣堂紀錄 ID 刪，不用預約 ID 掃）。
 -- 票券只在「現在的值＝準備後的值＋快照扣堂紀錄的增減、而且沒有別人的紀錄或其他欄位變動」時才放回準備前的值，否則整支停下。
+-- 其他欄位包含狀態和啟用時間：只要和準備後不一樣（例如被其他操作改成用完、退費、過期或啟用），就整支停下，不會覆蓋回舊值。
 drop function if exists public.fn_pr7rd_cleanup(boolean);
 create or replace function public.fn_pr7rd_cleanup(p_apply boolean, p_run text default 'pr7rd-r4-20261221') returns table(項目 text, 內容 text) language plpgsql security definer set search_path to 'public','pg_catalog' as $f$
 declare
@@ -238,7 +239,7 @@ begin
     select to_jsonb(m) into cur from member_tickets m where m.id=k; aft:=t->'after_setup'; bef:=t->'before';
     select coalesce(sum(delta),0) into d from ticket_logs where ticket_id=k and id = any(lids);
     select count(*) into o from ticket_logs where ticket_id=k and created_at >= r.started_at and not (id = any(lids));
-    select string_agg(e.key, ',') into cols from jsonb_each(aft) e where e.key not in ('sessions_remaining','status','activated_at') and (cur->e.key) is distinct from e.value;
+    select string_agg(e.key, ',') into cols from jsonb_each(aft) e where e.key <> 'sessions_remaining' and (cur->e.key) is distinct from e.value;
     if cur is null or o>0 or cols is not null or (cur->>'sessions_remaining')::int <> (aft->>'sessions_remaining')::int + d then
       problems := problems || format('%s：現在 %s 堂，準備後 %s 堂、本輪增減 %s；別人的紀錄 %s 筆；其他欄位變動 %s', k, cur->>'sessions_remaining', aft->>'sessions_remaining', d, o, coalesce(cols,'無'));
       項目:='票券對不上，停'; 內容:=problems[array_length(problems,1)]; return next;
