@@ -42,12 +42,16 @@ ok('★★ 做完清掉四張表的快取（票券與帳本都動到了）',
 
 console.log('\n④ 換教練');
 const CR=g('async function _grpCoachRun(id, cid, laterIds){','\n}');
-ok('★★★ 改的是主責 coach_id，不是代課', /x\.coach_id=cid;/.test(CR));
+/* 2026-12-22（團課換教練／共用防衝堂）：逐堂寫入搬到 grpCoachOne／coachCondUpdate，代課規則在 grpCoachNextSub；
+   行為逐條驗在 tests/coachconflicttest.js，這裡只守規則還在。 */
+ok('★★★ 改的是主責 coach_id，不是代課', /grpCoachOne\(bid, cid, snap\[bid\]\)/.test(CR)
+   && /coachCondUpdate\(x, \{coach_id:cid, substitute_coach_id:newSub\}\)/.test(g('async function grpCoachOne(','\n}')));
 ok('★★★ 新主責原本掛著代課就清掉（不然薪資與課表對不上）',
-   /if\(String\(x\.substitute_coach_id\|\|''\)===String\(cid\)\) x\.substitute_coach_id=null;/.test(CR));
+   /String\(\(x&&x\.substitute_coach_id\)\|\|''\)===String\(cid\)\) \? null : \(\(x&&x\.substitute_coach_id\)\|\|null\)/.test(g('function grpCoachNextSub(','\n}')));
 ok('★★ 視窗要寫明「改的是主責、鐘點費會跟著換人」',
    /改的是<b>主責教練<\/b>（這個班從此由誰帶），不是單堂代課。鐘點費會跟著換人。/.test(src));
-ok('★  目前那位不給點（避免空改一輪）', /c\.id===cur\?' ash-ei-off':''/.test(src));
+/* 2026-12-22（Dot 複驗 52a6833）：「目前那位」改成「目前主責」—— 代課那位要能點（新主責＝既有代課），實跑驗在 coachconflicttest */
+ok('★  目前主責不給點（避免空改一輪）', /isLead\?' ash-ei-off':''/.test(src));
 ok('★  只列在職且可授課的教練',
    /c\.status==='active' && c\.can_teach!==false/.test(src));
 
