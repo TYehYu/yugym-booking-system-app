@@ -18779,8 +18779,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.0941';
-const APP_VERSION_LABEL = 'v261222.0941';
+const APP_VERSION = '261222.0955';
+const APP_VERSION_LABEL = 'v261222.0955';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -53499,8 +53499,8 @@ async function renderMemQuickResult(){
   const today=ymd(TODAY);
   /* 堂數照票種分開（2026-12-22 手機驗收高3）：原本只分「團體課」和「其他」，
      自主訓練點數、運動按摩全部被加進教練課（黃小美教練課 8＋自主 6 → 寫「教練課 14」）。
-     分類沿用會員「我的票券」分頁同一套（isSelfPtTicket → tkClass5），兩邊不會各說各話。
-     折抵券不是堂數，不列。補課券照舊單獨一格。 */
+     分類看票種類別（見下面 _CAT；第三輪起不再用 tkClass5 從方案名稱猜）。
+     折抵券不是堂數，不列。補課券照舊單獨一格。認不出票種的列「待核對」。 */
   const typeMap=Object.fromEntries(types.map(t=>[t.id,t]));
   const sumOf=mid=>{
     const s={pt:0,group:0,self:0,massage:0,makeup:0,unknown:0,selfInf:false,any:false};
@@ -53515,9 +53515,12 @@ async function renderMemQuickResult(){
            tkClass5 認不出來時預設回 'pt'，那是給畫顏色用的，不能拿來算堂數。 */
       const _tt=typeMap[t.ticket_type_id];
       if(String(t.ticket_type_id||'').indexOf('tt-discount-')===0 || /折抵/.test(t.plan_name||'') || /折抵/.test((_tt&&_tt.name)||'')) return;
-      let k=isSelfPtTicket(t,typeMap)?'self':tkClass5(t,typeMap);
-      if(k==='voucher') return;
-      if(k==='pt' && !(_tt && _tt.category==='私人教練')) k='unknown';
+      /* 2026-12-22 Dot 第三輪：只認「票種」本身，不看方案名稱猜 ——
+         票種表查不到的「舊團購優惠方案」名稱含「團」，tkClass5 會把它歸成團課。
+         ・查得到票種：照票種類別歸類（現行與歷史票種都一樣）
+         ・查不到：只有舊的自主訓練 id（self_training／self_friendly）認得，其餘列待核對 */
+      const _CAT={'私人教練':'pt','小班肌力':'group','團體課':'group','自主訓練':'self','運動按摩':'massage'};
+      let k=isSelfPtTicket(t,typeMap)?'self':(_tt?(_CAT[_tt.category]||'unknown'):'unknown');
       s.any=true;
       if(k==='unknown'){ s.unknown+=t.sessions_remaining; return; }
       if(k==='self'){ if(tkUnlimited(t)) s.selfInf=true; else s.self+=t.sessions_remaining; return; }

@@ -69,6 +69,23 @@ async function runQuick(opts){
     ok('★★★ 認不出的列「待核對」（舊票 4 ＋ 查得到但不是私人教練的 2）', /待核對 6/.test(p2), p2.match(/剩餘票券[^最]*/));
     ok('★★ 舊折抵券（只剩 tt-discount-* id）不算堂數', !/待核對 7/.test(p2) && !/教練課 9/.test(p2));
   }
+  /* Dot 第三輪：票種表查不到的「舊團購優惠方案」4 堂，不能因為名稱有「團」就算團課 */
+  {
+    const h3=(await runQuick({extra:[
+      {id:'j',member_id:'M1',ticket_type_id:'tt_legacy_gb',plan_name:'舊團購優惠方案',status:'usable',sessions_remaining:4,sessions_total:10}]}));
+    const p3=h3.replace(/<[^>]+>/g,'');
+    ok('★★★ 舊團購優惠方案不算團課（團課維持 5）', /團課 5/.test(p3) && !/團課 9/.test(p3), p3.match(/剩餘票券[^最]*/));
+    ok('★★★ 另列待核對 4', /待核對 4/.test(p3), p3.match(/剩餘票券[^最]*/));
+    ok('★★ 其他票種原分類不變（教練課 8、自主訓練 6、運動按摩 2、補課 1）',
+       /教練課 8/.test(p3)&&/自主訓練 6/.test(p3)&&/運動按摩 2/.test(p3)&&/補課 1/.test(p3));
+    /* 查得到票種的照票種走，就算方案名稱寫了別的字也一樣 */
+    const h4=(await runQuick({extra:[
+      {id:'k',member_id:'M1',ticket_type_id:'tt-pt',plan_name:'團購教練課 4 堂',status:'usable',sessions_remaining:4,sessions_total:4},
+      {id:'l',member_id:'M1',ticket_type_id:'self_training',plan_name:'舊自主',status:'usable',sessions_remaining:3,sessions_total:3}]}));
+    const p4=h4.replace(/<[^>]+>/g,'');
+    ok('★★ 現行票種照票種類別（名稱有「團」的教練課票仍算教練課 12）', /教練課 12/.test(p4) && /團課 5/.test(p4), p4.match(/剩餘票券[^最]*/));
+    ok('★★ 歷史自主訓練 id（self_training）仍算自主訓練（6＋3＝9）', /自主訓練 9/.test(p4) && !/待核對/.test(p4), p4.match(/剩餘票券[^最]*/));
+  }
   for(const t of ['member_tickets','ticket_types','bookings']){
     const f=await runQuick({fail:[t]});
     ok(`★★★ ${t} 讀不到 → 失敗卡，不寫「無有效票券」`, /<FAIL renderMemQuickResult\(\)>/.test(f) && !/無有效票券|尚無紀錄/.test(f), f.slice(0,80));
