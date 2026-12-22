@@ -18418,6 +18418,17 @@ html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-pre
   font-size:8px;letter-spacing:-.22px;line-height:1;
  }
 }
+</style><style id="boot-retry-style">
+/* 開 App 讀不到帳號：連線不穩重試卡（2026-12-22 手機驗收 中9；見 bootFindAccountRetry） */
+#boot-retry{position:fixed;inset:0;z-index:99990;background:#F4F0E8;display:flex;align-items:center;justify-content:center;padding:24px;}
+#boot-retry .br-card{background:#fff;border-radius:18px;padding:28px 22px;max-width:360px;width:100%;text-align:center;box-shadow:0 10px 30px rgba(29,24,19,.08);}
+#boot-retry .br-t{font-size:18px;font-weight:700;color:#2C2A25;line-height:1.5;}
+#boot-retry .br-s{font-size:14px;color:#5f5a50;line-height:1.7;margin-top:8px;}
+#boot-retry .br-d{font-size:12px;color:#7E2828;line-height:1.6;margin-top:10px;word-break:break-all;}
+#boot-retry .br-btn{display:block;width:100%;min-height:48px;margin-top:20px;border:0;border-radius:12px;background:#003d32;color:#fff;font-size:16px;font-weight:600;font-family:inherit;}
+#boot-retry .br-link{display:block;width:100%;min-height:44px;margin-top:8px;border:0;background:none;color:#2C2A25;font-size:14px;text-decoration:underline;font-family:inherit;}
+#boot-retry .br-spin{width:32px;height:32px;margin:0 auto 14px;border:3px solid rgba(0,61,50,.15);border-top-color:#003d32;border-radius:50%;animation:brspin .9s linear infinite;}
+@keyframes brspin{to{transform:rotate(360deg);}}
 </style><style id="desk-ticket-log-style">
 #modal-bg:not(.modal-side) .modal:has(.desk-ticket-log){width:min(680px,calc(100vw - 48px));max-width:680px}
 .desk-ticket-log{color:var(--t1);font-size:14px;overflow-wrap:anywhere}
@@ -18771,8 +18782,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.0032';
-const APP_VERSION_LABEL = 'v261222.0032';
+const APP_VERSION = '261222.1430';
+const APP_VERSION_LABEL = 'v261222.1430';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -24557,6 +24568,74 @@ function bootSplashOff(){
     de.style.backgroundAttachment='';
   }catch(_){}
 }
+/* ══ 開 App 讀不到帳號資料（2026-12-22 手機驗收 中9） ══
+   已經登入（有 session），但開 App 那一刻網路不穩，讀 employees／members 失敗 ——
+   原本 .data 是 null、錯誤被丟掉，兩張表都「查無此人」，於是停在登入頁，看起來像被登出，
+   員工會去重打密碼或以為帳號壞了。
+   現在：讀取「失敗」跟「真的沒有這個帳號」分開。
+     失敗 → 蓋一張「連線不穩，正在重試」，自動重試 4 次（1／2／4／8 秒），網路恢復（online）立刻再試；
+            還是不行就停下來給「重試」鈕和「改用其他帳號登入」，不會自己掉回登入頁。
+     真的沒有 → 照舊停在登入頁。
+   ⚠ 只處理讀取失敗；登入、登出、權限規則都不動。 */
+const BOOT_RETRY_WAITS=[1000,2000,4000,8000];
+async function bootFindAccount(uid){
+  const e=await sb.from('employees').select('*').eq('auth_id',uid).maybeSingle();
+  if(e.error) throw e.error;
+  if(e.data) return {kind:'emp', row:e.data};
+  const m=await sb.from('members').select('*').eq('auth_id',uid).maybeSingle();
+  if(m.error) throw m.error;
+  if(m.data) return {kind:'mem', row:m.data};
+  return null;
+}
+function bootRetryCard(state, detail, n){
+  let el=document.getElementById('boot-retry');
+  if(!el){ el=document.createElement('div'); el.id='boot-retry'; el.setAttribute('role','alertdialog'); el.setAttribute('aria-live','polite'); document.body.appendChild(el); }
+  const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  el.innerHTML = state==='busy'
+    ? `<div class="br-card"><div class="br-spin"></div><div class="br-t">連線不穩，正在重試</div>
+        <div class="br-s">你還是登入狀態，不用重新輸入密碼。${n>1?`（第 ${n} 次）`:''}</div></div>`
+    : `<div class="br-card"><div class="br-t">暫時讀不到你的帳號資料</div>
+        <div class="br-s">你還是登入狀態，不用重新輸入密碼。請確認網路後按「重試」。</div>
+        ${detail?`<div class="br-d">${esc(detail)}</div>`:''}
+        <button type="button" class="br-btn" onclick="bootRetryNow()">重試</button>
+        <button type="button" class="br-link" onclick="bootRetryOtherAccount()">改用其他帳號登入</button></div>`;
+}
+function bootRetryClose(){ const el=document.getElementById('boot-retry'); if(el) el.remove(); }
+let _bootRetry=null;   // {uid, resolve, timer, n}
+function bootFindAccountRetry(uid){
+  return new Promise(resolve=>{
+    _bootRetry={uid, resolve, timer:null, n:0};
+    bootRetryAttempt();
+  });
+}
+async function bootRetryAttempt(){
+  const r=_bootRetry; if(!r) return;
+  clearTimeout(r.timer); r.timer=null;
+  r.n++;
+  if(r.n>1) bootRetryCard('busy','',r.n);
+  try{
+    const acct=await bootFindAccount(r.uid);
+    if(_bootRetry!==r) return;
+    _bootRetry=null; bootRetryClose(); r.resolve(acct);
+  }catch(e){
+    if(_bootRetry!==r) return;
+    console.warn('開場讀取帳號失敗（第 '+r.n+' 次）', e);
+    const wait=BOOT_RETRY_WAITS[r.n-1];
+    if(wait!=null){ bootRetryCard('busy','',r.n); r.timer=setTimeout(bootRetryAttempt, wait); }
+    else{
+      const msg=(e&&e.message)||String(e);
+      bootRetryCard('fail', /failed to fetch|networkerror|network|timeout|load failed/i.test(msg)?'連不上伺服器（網路中斷或太慢）':msg);
+    }
+  }
+}
+function bootRetryNow(){ if(_bootRetry){ _bootRetry.n=Math.min(_bootRetry.n, BOOT_RETRY_WAITS.length); bootRetryAttempt(); } }
+async function bootRetryOtherAccount(){
+  const r=_bootRetry; if(!r) return;
+  clearTimeout(r.timer); _bootRetry=null;
+  try{ await sb.auth.signOut({scope:'local'}); }catch(_){}
+  bootRetryClose(); r.resolve(null);   // 回到原本的登入流程
+}
+window.addEventListener('online', ()=>{ if(_bootRetry) bootRetryNow(); });
 function bootYugym(){
   bootSplashOff();
   try{ bodyFontGuard(); }catch(_){}
@@ -24586,13 +24665,15 @@ function bootYugym(){
     const{data}=await sb.auth.getSession();
     if(data&&data.session){
       const uid=data.session.user.id;
-      let c=(await sb.from('employees').select('*').eq('auth_id',uid).maybeSingle()).data;
+      /* 讀取失敗會在這裡等（重試卡），不會掉回登入頁；真的沒有帳號才是 null（見 bootFindAccount） */
+      const _acct=await bootFindAccountRetry(uid);
+      let c=_acct&&_acct.kind==='emp'?_acct.row:null;
       /* 重新整理／重開 App：先把上一輪的快取載回來（2026-08-04 第三批第二段）——
          這是使用者說的「開首頁會 lag」的那一下。載回來的快取一律先校驗簽章才會被採用。 */
       if(c){ SESSION={role:c.role,id:c.id,name:c.name,gender:c.gender||null,is_supervisor:!!c.is_supervisor,is_manager:!!c.is_manager,can_teach:(c.can_teach!==false)};
         try{ await cacheHydrate(uid); }catch(_){}
         enterApp(); return; }
-      let mm=(await sb.from('members').select('*').eq('auth_id',uid).maybeSingle()).data;
+      let mm=_acct&&_acct.kind==='mem'?_acct.row:null;
       if(mm){ SESSION={role:'member',id:mm.id,name:mm.name};
         try{ await cacheHydrate(uid); }catch(_){}
         enterApp(); return; }
