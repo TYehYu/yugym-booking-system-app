@@ -25,9 +25,10 @@
 | 櫃檯取消預約 | `fn_desk_cancel_booking` |
 | 教練簽到 | `fn_checkin_booking` |
 | 會員自助預約 | `fn_member_self_book` |
+| 假資料本身 | `2_seed_isolated.sql` 另外寫 `ticket_logs`（每筆有票的預約一筆 deduct −1，對齊「預約時扣堂」） |
 | 變動提醒 | `fn_mobile_change_alert`（寫站內通知；正式庫 12/22 只讀查過，資料庫函式不對外連線） |
 
-注意：櫃檯、教練、會員的前端都會讀 `salary_templates`，靠 RLS 只回自己或不回。這是匯入後驗收要實測的一項（CHECKLIST B4）。
+注意：各角色前端都會讀 `salary_templates`，那張表存的是共用設定（例如排班快捷），不是個人薪資，讀到不算外洩。個人金額是否外洩，看 CHECKLIST C 段「任何頁面都沒有別人的金額」與 B4 權限逐物件對照。
 
 ## 一定會失敗、但點驗不碰的功能
 沒有部署 Edge Functions，所以這些按了會失敗：建立／重設員工帳號（create-staff-account）、LINE 會員登入（line-member-auth）、開發票（ecpay-invoice）、LINE 休館通知（line-closeday）。頭像沒有 Storage bucket，只會顯示預設圖。天氣、外部字型在離線網頁被擋，屬正常。

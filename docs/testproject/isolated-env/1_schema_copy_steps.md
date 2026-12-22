@@ -37,7 +37,7 @@ psql --single-transaction --variable ON_ERROR_STOP=1 \
 
 ## 階段 D：匯入後核對（只讀）
 1. 在新專案跑 `4_env_check_readonly.sql`：每一列 `ok` 都要是 true（沒有真實資料、沒有排程、沒有金鑰、版本 17）。
-2. 在正式庫和新專案各跑一次 `5_fingerprint_readonly.sql`，兩份結果逐列比對（欄位、RLS、每條規則內容、權限、每支函式內容與 security definer、觸發器、列舉）。12/22 正式庫基準：欄位 115 張表、RLS 108、規則 475、權限 186、函式 482、觸發器 192、列舉 15。**不以表數相同當完成**；有差異逐條列出，確認原因前不往下做。
+2. 在正式庫和新專案各跑一次 `5_fingerprint_readonly.sql`，各存 CSV，`diff <(sort prod.csv) <(sort iso.csv)` 要沒有任何輸出（逐物件比，權限含表、函式、schema；不看總數）。有輸出就逐列寫原因，說不出原因 → 停。
 3. 後台人工確認：Edge Functions 是空的、Authentication 沒設 LINE、沒有自訂網域。
 
 ## 重建與回退
