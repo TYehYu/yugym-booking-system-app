@@ -61,7 +61,9 @@ console.log('\n③ 全部塞進畫面，必要時縮小圓形');
 {
   const F=g('function memSelfBarFit(){','\n}');
   ok('★★★ 依實際顆數算圓形大小，寫進 --sbsz',
-     /const sz=Math\.max\(44, Math\.min\(84, Math\.floor\(avail\/n\)\)\);/.test(F)
+     /* 2026-12-22：手機新版最小 56（12px 字裝得下），其他維持 44 —— 見 mobiletapsweeptest */
+     /const _sbMin=\(typeof mobileV2On==='function'&&mobileV2On\(\)\)\?56:44;/.test(F)
+     && /const sz=Math\.max\(_sbMin, Math\.min\(84, Math\.floor\(avail\/n\)\)\);/.test(F)
      && /el\.style\.setProperty\('--sbsz', sz\+'px'\);/.test(F));
   ok('★★★ 下限 44px —— 再小是「看得到但點不準」',
      /縮到 44px 就不再縮：那是手指點得到的下限，再小是「看得到但點不準」/.test(src));
