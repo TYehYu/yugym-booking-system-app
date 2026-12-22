@@ -1,9 +1,19 @@
 /* PR #9 真機點驗用「假資料測試版」的資料層（2026-12-22）——
    取代 supabase-js：全部是虛構資料（王小蓉＝管理員、陳主管＝主管、林櫃台＝櫃檯、張教練＝教練、黃小美＝會員），
-   只存在這台手機的記憶體裡，不連任何資料庫。這個檔案由 serve-fake.ps1 掛進候選頁，請勿用在正式站。 */
+   只存在這台手機的記憶體裡，不連任何資料庫。這個檔案由 serve-fake.ps1／build-offline.js 掛進候選頁，請勿用在正式站。 */
 (function(){
   var S; try{ S=JSON.parse(localStorage.getItem('yugymFake')||'null'); }catch(e){}
   if(!S||!S.sc) S={role:'member',sc:{},fail:false,failSet:'all'};
+  /* 快速場景（?scene=1～5）：一鍵設定角色與情境，開好就停在要看的那一頁（2026-12-22 Dot：給魚先森的 3–5 個場景） */
+  var SCENES={
+    '1':{role:'member',sc:{zero:true},fail:false},
+    '2':{role:'coach',sc:{},fail:true,failOnce:true},
+    '3':{role:'desk',sc:{legacy:true,groupbuy:true},fail:false},
+    '4':{role:'member',sc:{full:true},fail:false},
+    '5':{role:'member',sc:{inst:true},fail:false}};
+  try{ var _m=String(location.search||'').match(/[?&]scene=(\d)/); if(_m&&SCENES[_m[1]]){ var _c=SCENES[_m[1]];
+    S={role:_c.role,sc:_c.sc,fail:_c.fail,failSet:'all',failOnce:!!_c.failOnce,scene:_m[1]};
+    try{ localStorage.setItem('yugymFake',JSON.stringify(S)); }catch(e){} window.__FAKE_SCENE=_m[1]; } }catch(e){}
   window.__FAKE_SET=S;
   var module={exports:{}};
 // 假資料（全部虛構）。今天以台北時間計。
@@ -291,6 +301,9 @@ module.exports={employees,members,ticket_types,course_plans,venues,member_ticket
     pane=document.createElement('div');
     pane.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:2147483646;background:#fff7f6;border-top:2px solid #b5372e;padding:8px 8px calc(8px + env(safe-area-inset-bottom));max-height:70vh;overflow:auto;font:14px sans-serif;color:#3b0d0d;';
     function sec(t){ var d=document.createElement('div'); d.textContent=t; d.style.cssText='font-weight:700;margin:6px 4px 0;'; pane.appendChild(d); }
+    sec('快速場景（會重新整理）');
+    [['1','① 會員：剩 0 堂、最後一堂已約'],['2','② 教練：讀不到資料→重試'],['3','③ 櫃檯：搜尋黃小美（舊票待核對）'],['4','④ 會員：明天 13:00 場地全滿'],['5','⑤ 會員：分期票']].forEach(function(x){
+      pane.appendChild(btn(x[1],function(){ var u=location.pathname+'?scene='+x[0]; location.href=u; },S.scene===x[0])); });
     sec('角色（會重新整理）');
     Object.keys(ROLE_LB).forEach(function(k){ pane.appendChild(btn(ROLE_LB[k],function(){ S.role=k; save(); location.reload(); },S.role===k)); });
     sec('情境（加進假資料，會重新整理）');
@@ -318,5 +331,26 @@ module.exports={employees,members,ticket_types,course_plans,venues,member_ticket
     b.onclick=function(){ t.style.display=pane?'none':'block'; openPane(); };
     bar.appendChild(b);
     document.body.appendChild(bar); paint(); setInterval(paint,2000);
+    if(window.__FAKE_SCENE) runScene(window.__FAKE_SCENE);
+    else if(!sessionStorage.getItem('yugymFakeHello')){ try{ sessionStorage.setItem('yugymFakeHello','1'); }catch(e){} t.style.display='block'; openPane(); }
   });
+
+  function note(msg){ var n=document.createElement('div'); n.textContent=msg;
+    n.style.cssText='position:fixed;left:12px;right:70px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:2147483646;background:#7f1d1d;color:#fff;font:600 14px/1.5 sans-serif;padding:10px 12px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.25);';
+    document.body.appendChild(n); setTimeout(function(){ n.remove(); },9000); }
+  function whenReady(fn,tries){ tries=tries||0;
+    var ok=typeof navTo==='function' && document.getElementById('app-screen') && (document.getElementById('app-screen').innerText||'').length>20;
+    if(ok) return setTimeout(fn,600); if(tries>60) return; setTimeout(function(){ whenReady(fn,tries+1); },250); }
+  function closeWhatsNew(){ var b=[].slice.call(document.querySelectorAll('.modal-bg button')).filter(function(x){ return /知道了/.test(x.textContent); }); b.forEach(function(x){ try{ x.click(); }catch(e){} }); }
+  function dd1(){ var t=new Date(Date.now()+8*3600e3+86400e3); return t.toISOString().slice(0,10); }
+  function runScene(n){ whenReady(function(){ closeWhatsNew(); setTimeout(closeWhatsNew,800);
+    if(n==='1'){ navTo('mem_tickets'); note('場景①：「教練課 4 堂」剩 0 堂、最後一堂已約 → 應留在有效票，上方寫持有張數'); }
+    else if(n==='2'){ try{ if(typeof dbCacheClear==='function') dbCacheClear(['bookings','member_tickets','ticket_logs']); }catch(e){} try{ navTo(CUR_PAGE); }catch(e){}
+      note('場景②：資料讀不到 → 應看到「載入失敗，請重試」卡。幾秒後假裝網路恢復，請按「重試」'); 
+      var k=0, iv=setInterval(function(){ k++; if(document.querySelector('.load-fail')||k>40){ clearInterval(iv); setTimeout(function(){ window.__FAKE_FAIL=false; S.fail=false; save(); paint(); note('網路已恢復（假的），請按「重試」'); },3000); } },250); }
+    else if(n==='3'){ navTo('member_search'); setTimeout(function(){ var i=[].slice.call(document.querySelectorAll('#app-screen input')).filter(function(x){ return x.offsetParent; })[0];
+        if(i){ i.value='黃小美'; i.dispatchEvent(new Event('input',{bubbles:true})); } note('場景③：應寫「教練課 8 · 團課 5 · 自主訓練 6 · 待核對 8」，折抵券不算'); },900); }
+    else if(n==='4'){ if(typeof memh2SelfSlots==='function') memh2SelfSlots(dd1()); note('場景④：明天 13:00 三個場地全滿 → 12:30、13:00、13:30 寫「已額滿」；09:30–10:30 自己有課寫「你這時有課」'); }
+    else if(n==='5'){ navTo('mem_tickets'); note('場景⑤：分期票的圓點、🔒 未解鎖格與正式版相同'); }
+  }); }
 })();
