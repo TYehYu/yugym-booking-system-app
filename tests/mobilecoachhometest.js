@@ -20,8 +20,7 @@ ok('課表鈕跟舊版同一條判準（tlLoggable && tlCanLog && tlOwnsBk）', 
 ok('沒有新增任何寫入或查詢（sb.from／dbPut／rpc）', !/sb\.from|dbPut\(|\.rpc\(|dbGetAll\(/.test(blk));
 ok('快速簽到不在這一版（Dot：要單獨驗）', !/checkInBooking|_checkInBooking|ckbtn/.test(blk));
 console.log('\n③ 呈現');
-ok('剩 N 堂＝總堂數 − 這堂是第幾堂（沿用舊版「票券 n/總」的算法）', /l3=_tot>=999\?'<b>不限堂數<\/b>':`<b>剩 \$\{Math\.max\(0,_tot-_nth\)\} 堂<\/b>`;/.test(blk)
-  && /const _nth=Math\.min\(Math\.max\(1,_ud-_lt\), _tot\|\|_ud\|\|1\);/.test(blk));
+ok('可再約 N 堂＝現在還能預約的堂數（沿用 tkUnlockedLeft，分期未開通另外寫）', /const _can=tkUnlockedLeft\(tk\);/.test(blk) && /<b>可再約 \$\{_can\} 堂<\/b>\$\{_lock\?`・分期未開通 \$\{_lock\} 堂`:''\}/.test(blk) && !/_tot-_nth/.test(blk));
 ok('團課寫「已簽 x / n 人」（attObj＋grpLiveHeads）', /l3=_n\?`已簽 \$\{_ck\} \/ \$\{_n\} 人`:'';/.test(blk));
 ok('免打卡的人顯示「免打卡」，不是按鈕', /`<div class="mv2h-duty off"><span class="lb">今日值班<\/span><span class="pt">免打卡<\/span><\/div>`/.test(blk));
 ok('還沒打卡寫「掃碼上班」', /:'掃碼上班';/.test(blk));
