@@ -93,6 +93,7 @@ function buildEnv(now, calls, behavior, opts) {
     admCalHeaderHTML: async () => '<hdr/>',
     admCalMultiHTML: async () => `<multi date="${env.window._cagSelDate || ''}"/>`,
     renderCoachAgenda: async () => {},
+    mobileV2On: () => false,   // 2026-12-21 手機新版（m-v2）開關：這支驗的是舊版流程
     cagPositionWrap: () => {},
     C: { innerHTML: '' },
     window: { _navSeqNo: 0 },
