@@ -125,10 +125,22 @@ ok('★★ 沿用場地按鈕那套暗化語彙，沒有另做一套',
 ok('★★★ 快速預約的時段標籤帶「剩 N 台」（兩支挑時段 UI 都要有）',
    /return \(_n==null\)\?'跑步機':`跑步機 剩 \$\{_n\} 台`/.test(src)
    && /\$\{nm\} 剩 \$\{_tmn\} 台/.test(src));
-ok('★★ 剩餘台數在探測階段一起算好，且不多送一次請求（同一支有快取的當日佔用 RPC）',
-   /const _rows=await fetchDayOccupancy\(s\.date\)\.catch\(\(\)=>\[\]\);/.test(src)
-   && /return \{free,vids,tmFree,vlist,bh:_bh\};/.test(src)
-   && /改期時不把自己那一筆算進去，否則原時段會少算一台/.test(src));
+/* 2026-12-23（Dot 複核）：原斷言寫死整行 `return {free,vids,tmFree,vlist,bh:_bh};`，
+   PR #9 在回傳多帶一個 busy（取自同一輪 validateBooking 的結果）就失敗，
+   但這條要守的業務期待沒變。判準改成直接驗那三件事，不再綁回傳字串：
+   ① 跑步機剩幾台在 msbProbeFree 裡用同一支有快取的 fetchDayOccupancy 算好（只呼叫一次）；
+   ② 這支函式裡沒有別的資料請求（sb.rpc／sb.from／dbGetAll／dbGet／fetch）——請求次數不變；
+   ③ 改期不把自己算進去、回傳仍帶 tmFree（可多帶其他欄位）。 */
+{ const _pf=grabFn('msbProbeFree')||'';
+  const _code=_pf.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/[^\n]*/g,'');
+  ok('★★ 剩餘台數在探測階段一起算好，且不多送一次請求（同一支有快取的當日佔用 RPC）',
+     (_code.match(/fetchDayOccupancy\(/g)||[]).length===1
+     && /const _rows=await fetchDayOccupancy\(s\.date\)\.catch\(\(\)=>\[\]\);/.test(_code)
+     && /tmFree\[m\]=Math\.max\(0, _cap-Math\.min\(_used,_cap\)\);/.test(_code)
+     && !/sb\.rpc\(|sb\.from\(|dbGetAll\(|dbGet\(|[^A-Za-z_]fetch\(/.test(_code)
+     && /x\.id!==_selfId/.test(_code)
+     && /return \{free,vids,tmFree,vlist,bh:_bh(?:,[A-Za-z_$][\w$]*)*\};/.test(_code)
+     && /改期時不把自己那一筆算進去，否則原時段會少算一台/.test(_pf), _pf.length); }
 /* ⚠ 算不出來時要退回只寫「跑步機」，不可印出「剩 undefined 台」—— 兩支都要守 */
 ok('★★ 算不出台數時退回只寫場地名（不印「剩 undefined 台」）',
    /_tmn!=null\?`\$\{nm\} 剩 \$\{_tmn\} 台`:nm/.test(src)
