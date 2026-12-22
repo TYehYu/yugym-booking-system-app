@@ -22410,10 +22410,11 @@ function hapticFeedback(ms){
 
 /* ── 進入 App ── */
 /* ══ LINE 圖文選單深連結（2026-07-26 使用者指示）══
-   LIFF 網址帶 ?go=scan（掃碼簽到）／?go=book（預約自主訓練）／
+   LIFF 網址帶 ?go=book（預約自主訓練）／
    ?go=bookings（我的預約）／?go=tickets（我的票券）。
    LIFF 兩段導轉時參數會先包在 liff.state 裡，兩種形式都解。
-   用法：https://liff.line.me/2010821438-e2Kcw1Ca?go=scan */
+   用法：https://liff.line.me/2010821438-e2Kcw1Ca?go=book
+   （?go=scan 掃碼簽到已於 2026-12-21 移除：會員只用按鈕簽到；舊連結會落在預設的我的預約頁）*/
 /* 版本提醒的「重新整理」會帶 ?v=<版本> 進來（純為穿過 HTML 快取）——
    用完就從網址清掉，不然櫃檯複製網址時會一直帶著上一次的版本號（2026-08-01）。 */
 (function(){ try{
@@ -22436,7 +22437,6 @@ function applyDeepLink(){
   const go=window._deepGo; if(!go) return false;
   window._deepGo=null;
   if(SESSION && SESSION.role==='member'){
-    if(go==='scan'){ navTo('member_scan_checkin'); return true; }
     /* 2026-09-14 二修：LINE 圖文選單的「預約自主訓練」也走全螢幕視窗（原本是底部深綠面板） */
     if(go==='book'){ navTo('mem_bookings'); setTimeout(()=>{ try{ memh2SelfSlots(); }catch(_){} },400); return true; }
     if(go==='tickets'){ navTo('mem_tickets'); return true; }   // 我的票券（2026-07-27）
@@ -24106,7 +24106,7 @@ function coachBottomNavItems(){
 const MEMBER_BOTTOM_NAV=[
   {key:'mem_bookings', label:'我的預約'},   /* 2026-08-22 使用者指示：原本叫「首頁」 */
   /* 「簽到」中央鈕已移除（2026-07-20 使用者指示：手機版簽到入口另行安排，新位置待定；
-     __memscan 的處理程式與 scan_checkin 頁保留）。 */
+     2026-12-21 會員掃碼簽到整套移除，會員只用按鈕簽到；scan_checkin 頁是員工打卡用，保留）。 */
   {key:'mem_tickets',  label:'我的票券'},
   /* 訓練紀錄（2026-09-09 使用者：「要讓會員可以看到自己當天的紀錄」）——
      當天的在課卡點開就看得到，這一頁是歷史。
@@ -24224,15 +24224,7 @@ function buildBottomNav(){
   bn.style.display=''; // 交給 CSS（@media + role class）決定實際顯示
   bn.innerHTML=navItems.map(n=>{
     if(n.center){
-      // 會員：中間凸出「簽到」鈕（導掃碼簽到）；教練：打卡鈕
-      if(n.key==='__memscan'){
-        return `<div class="bn-center-slot">
-          <button class="bn-center" onclick="navTo('member_scan_checkin')" aria-label="上課簽到">
-            <span class="bn-center-ic">${BN_PUNCH_SVG.scan}</span>
-          </button>
-          <span class="bn-center-lb">簽到</span>
-        </div>`;
-      }
+      // 教練：中間打卡鈕
       // 中間格：凸出圓鈕（圈內相機 SVG），文字在圈下
       return `<div class="bn-center-slot">
         <button class="bn-center" id="bn-punch" onclick="punchFabTap()" aria-label="打卡">
@@ -25550,8 +25542,7 @@ function renderGreetBar(){
   // 角色對應的常駐圓鈕
   let actions='';
   if(SESSION.role==='member'){
-    actions=`<button class="gb-act gb-act-scan" onclick="openMemberScanModal()" title="掃碼簽到"><span class="gb-act-ic">📷</span><span class="gb-act-t">簽到</span></button>
-      <button class="gb-act gb-act-book" onclick="memSelfBookToggle()" title="預約自主訓練"><span class="gb-act-ic">＋</span><span class="gb-act-t">預約</span></button>`;
+    actions=`<button class="gb-act gb-act-book" onclick="memSelfBookToggle()" title="預約自主訓練"><span class="gb-act-ic">＋</span><span class="gb-act-t">預約</span></button>`;
   }
   if(actions){
     bar.style.display='';
@@ -32241,18 +32232,6 @@ function dashWorkforceSection(opts){
 }
 /* dashReminderSection() 已刪除：其結果 reminderSection 算出後從未被任何 innerHTML 使用，
    是「提醒事項」的更舊版本（純文字列、無 icon、inline style）。現由 todoCard 承接。 */
-
-function dashQuickActions(){
-  // ⑥ 快速操作：4 個高頻入口，2×2，全用既有 .btn + 既有跳轉/彈窗，不新增流程
-  return `<div class="dash-sec-label">快速操作</div>
-    <div class="card">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--space-3);">
-        <button class="btn btn-green" onclick="openBookingModal()">＋ 新增預約</button>
-        <button class="btn btn-ghost" onclick="openBackofficeMember()">＋ 新增會員</button>
-        <button class="btn btn-ghost" onclick="navTo('scan_checkin','g_booking')">掃碼簽到</button>
-      </div>
-    </div>`;
-}
 
 function dashToggleWorkforce(){
   const l=document.getElementById('wf-list');
@@ -49347,149 +49326,8 @@ async function memCheckin(id){
   await checkInBooking(id); // 內含時間檢查、發點、navTo 重繪
 }
 
-/* ════════ 會員掃碼簽到（掃店內 YUGYM-MEMBER-CHECKIN）════════
-   流程：掃到正確碼 → 找本人「30 分鐘窗內、未簽到」的課 → 一堂直接簽、多堂列出選 */
-// Modal 版：跳視窗掃碼，不切換目前閱讀的頁面
-function openMemberScanModal(){
-  _scanMode='member'; _scanBusy=false; window._scanInModal=true;
-  showModal(`<div style="text-align:center;padding:4px 2px;">
-    <div style="font-size:11px;letter-spacing:0.3em;color:var(--gold-d);margin-bottom:4px;">CHECK IN</div>
-    <div style="font-family:var(--serif);font-size:20px;font-weight:600;margin-bottom:16px;">掃碼簽到</div>
-    <div id="scan-stage">
-      <div class="scan-frame"><video id="scan-video" playsinline muted></video><div class="scan-reticle"></div></div>
-      <div id="scan-hint" style="font-size:13px;color:var(--t2);margin-top:14px;">正在開啟相機…</div>
-      <button class="btn btn-ghost" style="margin-top:14px;" onclick="stopScan();closeModal();">取消</button>
-      <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--bd);">
-        <div style="font-size:11.5px;color:var(--t3);line-height:1.7;">對準店內會員簽到碼，<br>課程開始前 30 分鐘起可簽到。</div>
-      </div>
-    </div>
-  </div>`);
-  startScan();
-}
-PAGES.member_scan_checkin=async function(){
-  _scanMode='member'; _scanBusy=false; window._scanInModal=false;
-  /* LINE 內建瀏覽器擋 getUserMedia（網頁相機開不起來＝會員回報的錯誤）——
-     在 LIFF 內改走官方 liff.scanCodeV2 掃碼器（2026-07-27）。
-     ⚠ 需在 LINE Developers Console 的 LIFF 設定開啟「Scan QR」。 */
-  let _useLiffScan=false;
-  try{
-    if((window.YUGYM_CONFIG||{}).lineLiffId){
-      await ensureLiff();
-      _useLiffScan = liff.isInClient && liff.isInClient() && typeof liff.scanCodeV2==='function';
-    }
-  }catch(_){}
-  if(_useLiffScan){
-    C.innerHTML=`<div style="max-width:480px;margin:0 auto;">
-      ${head('CHECK IN','掃碼簽到','按下方按鈕開啟 LINE 掃碼器，對準店內會員簽到碼')}
-      <div class="card" style="text-align:center;padding:28px 18px;">
-        <div id="scan-stage">
-          <button class="btn btn-green" style="width:100%;padding:16px;font-size:16.5px;" onclick="memberLiffScan()">開啟掃碼</button>
-          <button class="btn btn-ghost" style="width:100%;margin-top:10px;" onclick="navTo('mem_bookings')">取消</button>
-          <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--bd);">
-            <div style="font-size:11.5px;color:var(--t3);line-height:1.7;">簽到需掃描店內會員簽到碼，<br>且於課程開始前 30 分鐘起才能簽到。</div>
-          </div>
-        </div>
-      </div>
-    </div>`;
-    memberLiffScan();   // 進頁直接開掃碼器（取消會回到按鈕畫面）
-    return;
-  }
-  C.innerHTML=`<div style="max-width:480px;margin:0 auto;">
-    ${head('CHECK IN','掃碼簽到','對準店內會員簽到碼即可完成上課簽到')}
-    <div class="card" style="text-align:center;">
-      <div id="scan-stage">
-        <div class="scan-frame"><video id="scan-video" playsinline muted></video><div class="scan-reticle"></div></div>
-        <div id="scan-hint" style="font-size:13px;color:var(--t2);margin-top:14px;">正在開啟相機…</div>
-        <button class="btn btn-ghost" style="margin-top:14px;" onclick="stopScan();navTo('mem_bookings')">取消</button>
-        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--bd);">
-          <div style="font-size:11.5px;color:var(--t3);line-height:1.7;">簽到需掃描店內會員簽到碼，<br>且於課程開始前 30 分鐘起才能簽到。</div>
-        </div>
-      </div>
-    </div>
-  </div>`;
-  startScan();
-};
-async function memberLiffScan(){
-  try{
-    await ensureLiff();
-    const r=await liff.scanCodeV2();
-    const val=(r&&r.value)||'';
-    if(val===MEMBER_QR_CODE){ await doMemberScanCheckin(); }
-    else if(val){ showToast('QR Code 不正確，請掃描店內會員簽到碼'); }
-  }catch(e){
-    // 使用者按取消也會 reject——安靜返回按鈕畫面即可
-    const m=(e&&e.message)||'';
-    if(!/cancel/i.test(m)) showToast('掃碼失敗：'+(m||e));
-  }
-}
-// 掃到正確會員碼後：找出可簽到的課並處理
-async function doMemberScanCheckin(){
-  const today=ymd(TODAY);
-  const now=new Date();
-  let bookings=[];
-  try{ bookings=await dbGetAll('bookings'); }catch(_){}
-  // 本人、今日、狀態可簽（booked/scheduled）、已到 30 分鐘窗的課
-  /* 團課也能自己簽到（2026-08-05 使用者指示）——本人名額還沒簽到/請假的團課
-     一樣列入；實際簽到走 fn_member_group_checkin（逐名額、RPC 代寫）。 */
-  const _grpSelfLeft=b=>{
-    if(!bkIsGroup(b)) return false;
-    if(!mids(b).some(id=>String(id)===String(SESSION.id))) return false;
-    const att=attObj(b);
-    return seatKeys(b).some(k=>seatMid(k)===String(SESSION.id)&&['checked_in','leave'].indexOf(att[k]||'')<0);
-  };
-  const candidates=(bookings||[]).filter(b=>{
-    const isMine=b.member_id===SESSION.id;
-    const isGrpMine=_grpSelfLeft(b);
-    if(!isMine&&!isGrpMine) return false;
-    if(b.date!==today) return false;
-    if(b.status==='cancelled') return false;
-    if(isMine&&b.status!=='booked'&&b.status!=='scheduled') return false;
-    const slotDt=new Date(b.date+'T'+b.start_time+':00');
-    const openDt=new Date(slotDt.getTime()-30*60000);
-    return now>=openDt;
-  }).sort((a,b)=>a.start_time.localeCompare(b.start_time));
-
-  if(!candidates.length){
-    // 進一步分辨原因：今天有課但還沒到簽到時間 vs 完全沒課
-    const todayMine=(bookings||[]).filter(b=>b.member_id===SESSION.id&&b.date===today&&(b.status==='booked'||b.status==='scheduled'));
-    const msg = todayMine.length
-      ? '尚未開放簽到（課程開始前 30 分鐘起）'
-      : '目前沒有可簽到的課程';
-    showMemberScanResult(false,msg);
-    return;
-  }
-  if(candidates.length===1){
-    const c0=candidates[0];
-    if(bkIsGroup(c0)){ await memberGroupCheckin(c0); return; }
-    const ok=await checkInBooking(c0.id,{silent:true});  // 內含時間檢查、發點
-    showMemberScanResult(!!ok, ok?'簽到成功':'簽到失敗，請稍後再試', ok?c0:null);
-    return;
-  }
-  // 多堂 → 列出讓會員選
-  showMemberPickClass(candidates);
-}
-function showMemberPickClass(list){
-  const rows=list.map(b=>{
-    const cat=({'小班肌力':'團體課'})[b.category]||b.category||'課程';
-    return `<button class="btn btn-ghost" style="width:100%;text-align:left;padding:13px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;"
-      onclick="memberPickCheckin('${b.id}')">
-      <span><b>${b.start_time}</b>　${cat}</span><span style="color:var(--t3);">簽到 ›</span></button>`;
-  }).join('');
-  const stage=document.getElementById('scan-stage');
-  const html=`<div style="padding:8px 4px;">
-    <div style="font-size:16px;font-weight:700;color:var(--text);margin-bottom:4px;">你今天有多堂課</div>
-    <div style="font-size:12.5px;color:var(--t2);margin-bottom:16px;">請選擇要簽到的課程</div>
-    ${rows}
-    <button class="btn btn-ghost" style="width:100%;margin-top:6px;" onclick="if(window._scanInModal){stopScan();closeModal();}else{navTo('mem_bookings');}">取消</button>
-  </div>`;
-  if(stage) stage.innerHTML=html; else showToast('你今天有多堂課，請至我的預約簽到');
-}
-async function memberPickCheckin(id){
-  const b=await dbGet('bookings',id);
-  if(b&&bkIsGroup(b)){ await memberGroupCheckin(b); return; }
-  const ok=await checkInBooking(id,{silent:true});
-  showMemberScanResult(!!ok, ok?'簽到成功':'簽到失敗，請稍後再試', ok?b:null);
-}
+/* 會員掃碼簽到（掃碼視窗、member_scan_checkin 頁、多堂挑選、結果畫面）已於 2026-12-21 移除：
+   會員只用課卡上的按鈕簽到（memCheckin／memGrpCardCheckin／memGrpCheckin）。員工掃碼打卡不受影響。 */
 /* 課卡上的團課簽到（2026-08-05 使用者指示：會員統一點課卡簽到）——吐司回饋＋重繪 */
 async function memGrpCardCheckin(id){
   try{
@@ -49520,40 +49358,6 @@ async function _memGrpCheckin(id){
         ALREADY:'這堂課已簽到過了',NOT_TODAY:'只能簽今天的課',NOT_IN_CLASS:'你不在這堂課的名單裡'}[data&&data.error_code]||'簽到失敗，請稍後再試');
     }
   }catch(e){ showToast('簽到失敗：'+((e&&e.message)||e)); }
-}
-async function memberGroupCheckin(b){
-  try{
-    const{data,error}=await sb.rpc('fn_member_group_checkin',{p_booking_id:b.id});
-    dbCacheClear(['bookings']);
-    if(error){ showMemberScanResult(false,'簽到失敗：'+(error.message||error)); return; }
-    if(data&&data.ok){
-      showMemberScanResult(true,'簽到成功'+(Number(data.seat)>1?`（第 ${data.seat} 個名額）`:''), b);
-    }else{
-      const msg={TOO_EARLY:'尚未開放簽到（課程開始前 30 分鐘起）',ENDED:'這堂課已結束，請洽櫃檯補簽',
-        ALREADY:'這堂課已簽到過了',NOT_TODAY:'只能簽今天的課',NOT_IN_CLASS:'你不在這堂課的名單裡'}[data&&data.error_code]||'簽到失敗，請稍後再試';
-      showMemberScanResult(false,msg);
-    }
-  }catch(e){ showMemberScanResult(false,'簽到失敗：'+((e&&e.message)||e)); }
-}
-function showMemberScanResult(ok,msg,b){
-  const stage=document.getElementById('scan-stage');
-  /* 2026-09-05：原本是兩個 emoji，但顏色（下一行的 color）本來就在表達成功與否，
-     圖案只是把同一件事再講一次，而且三個系統長得不一樣。改成一個純色圓。 */
-  const icon=`<span style="display:inline-block;width:34px;height:34px;border-radius:999px;background:${ok?'var(--ok)':'var(--gold-d)'};"></span>`;
-  const color=ok?'var(--ok)':'var(--gold-d)';
-  const detail = (ok&&b)
-    ? `<div style="font-size:14px;color:var(--t2);line-height:1.9;">${b.start_time}　${b.category||'課程'}</div>`
-    : '';
-  const doneAction = window._scanInModal
-    ? `closeModal();if(CUR_PAGE==='mem_bookings')navTo('mem_bookings');`
-    : `navTo('mem_bookings');`;
-  const html=`<div style="padding:26px 8px;text-align:center;">
-      <div style="font-size:46px;margin-bottom:12px;">${icon}</div>
-      <div style="font-size:19px;font-weight:700;color:${color};margin-bottom:8px;">${msg}</div>
-      ${detail}
-      <button class="btn btn-green" style="width:100%;padding:14px;margin-top:22px;" onclick="${doneAction}">完成</button>
-    </div>`;
-  if(stage) stage.innerHTML=html; else showToast(msg);
 }
 /* ── 簽到自動發點數 ──
    教練課/體驗課 → 自主訓練點數 +2；友善教練課 → 友善自主訓練點數 +2
@@ -75234,8 +75038,7 @@ async function punchOut(){
 }
 // ════════ QR Code 掃描打卡（MVP）════════
 const STAFF_QR_CODE='YUGYM-STAFF-CHECKIN';   // 店內員工打卡碼
-const MEMBER_QR_CODE='YUGYM-MEMBER-CHECKIN'; // 店內會員上課簽到碼（與員工碼分開）
-let _scanMode='staff'; // 'staff'=員工打卡 / 'member'=會員上課簽到
+let _scanMode='staff'; // 只剩員工打卡（會員掃碼簽到 2026-12-21 移除）
 let _scanStream=null, _scanRAF=null, _scanBusy=false;
 // 員工掃碼打卡 Modal 版（跳視窗，不切頁）
 /* 快速預約（2026-08-22 使用者指示，教練手機首頁）——
@@ -75450,14 +75253,9 @@ function ensureJsQR(hint){
     document.head.appendChild(s);
   });
 }
-// 處理掃到的內容（依 _scanMode 分派）
+// 處理掃到的內容（員工打卡碼）
 function handleScanValue(val,hint){
   if(_scanBusy) return;
-  if(_scanMode==='member'){
-    if(val===MEMBER_QR_CODE){ _scanBusy=true; stopScan(); doMemberScanCheckin(); }
-    else if(val){ if(hint)hint.textContent='QR Code 不正確，請掃描店內會員簽到碼'; }
-    return;
-  }
   // 預設：員工打卡
   if(val===STAFF_QR_CODE){ _scanBusy=true; stopScan(); doScanPunch(); }
   else if(val){ if(hint)hint.textContent='QR Code 不正確，請掃描店內打卡碼'; }
