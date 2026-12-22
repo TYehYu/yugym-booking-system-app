@@ -35,5 +35,7 @@ ok('自主訓練列：一張直接一行；兩張以上先收成摘要、點了�
 ok('自主訓練列：圓卡那一段原樣（同一串 cards／＋N）', /el\.innerHTML=`\$\{_v2rows\}<span class="mh2-sbl">自主<br>訓練<\/span>\n      <div class="mh2-sbrow">\$\{cards\}/.test(src));
 ok('訓練紀錄圖示只在手機新版換 clipboard，其他照 BN_ICONS', /if\(typeof mobileV2On==='function'&&mobileV2On\(\)\)\n    bn\.querySelectorAll\('\.bn-item\[data-key="mem_training"\] \.bn-ic'\)\.forEach\(e=>\{ e\.innerHTML=BN_MEM_TRAIN_V2; \}\);/.test(src) && /<span class="bn-ic">\$\{BN_ICONS\[n\.key\]\|\|''\}<\/span>/.test(src) && /const BN_MEM_TRAIN_V2='<svg[^']*<rect width="8" height="4" x="8" y="2"/.test(src));
 ok('自主訓練列新樣式只掛在手機新版', src.split('\n').filter(l=>/^[.#h][^{]*\.mh2-sbtk/.test(l)).every(l=>l.indexOf('html:has(#app-screen.m-v2) #mem-selfbar')===0));
+ok('自主訓練列：還沒開始的票沿用圓卡那組的起訖寫法（_rangeTxt）', /const _when=\(_st&&_st>today\)\?_rangeTxt\(t,\{ex:_ex\}\):\(_ex\?_md\(_ex\)\+' 到期':'無期限'\);/.test(src));
+ok('自主訓練列：展開後清單限高、自己捲（摘要那一行一直在，可收起）', /\.mh2-sbtks-multi\.open \.mh2-sbtk-list\{display:block;[^}]*max-height:min\(152px,28vh\);overflow-y:auto;/.test(src));
 ok('新樣式全部在 .m-v2 底下', !/^\.mh2-next|^\.mck-v2-can/m.test(src));
 console.log(`\n${pass} 過 / ${fail} 失敗`); process.exit(fail?1:0);
