@@ -32,7 +32,7 @@ console.log('\n② 櫃檯會員搜尋（實跑）');
 async function runQuick(opts){
   const box={innerHTML:''};
   const TYPES=[{id:'tt-pt',name:'教練課',category:'私人教練'},{id:'tt-grp',name:'團體課',category:'小班肌力'},
-    {id:'tt-self',name:'自主訓練',category:'自主訓練'},{id:'tt-ms',name:'運動按摩',category:'運動按摩'},{id:'tt-disc',name:'折抵券',category:'折抵'}];
+    {id:'tt-self',name:'自主訓練',category:'自主訓練'},{id:'tt-ms',name:'運動按摩',category:'運動按摩'},{id:'tt-disc',name:'折抵券',category:'折抵'},{id:'tt-trial',name:'體驗課',category:'體驗'}];
   const TK=[
     {id:'a',member_id:'M1',ticket_type_id:'tt-pt',status:'usable',sessions_remaining:8,sessions_total:12},
     {id:'b',member_id:'M1',ticket_type_id:'tt-self',status:'usable',sessions_remaining:6,sessions_total:10},
@@ -40,6 +40,7 @@ async function runQuick(opts){
     {id:'d',member_id:'M1',ticket_type_id:'tt-ms',status:'usable',sessions_remaining:2,sessions_total:2},
     {id:'e',member_id:'M1',ticket_type_id:'tt-disc',status:'usable',sessions_remaining:1,sessions_total:1},
     {id:'f',member_id:'M1',ticket_type_id:'tt-grp',status:'usable',sessions_remaining:1,sessions_total:1,source:'makeup'},
+    ...(opts.extra||[]),
   ];
   const DB={members:[{id:'M1',name:'黃小美',phone:'0922000001'}],member_tickets:TK,ticket_types:TYPES,bookings:[]};
   const dbGetAll=async t=>{ if((opts.fail||[]).includes(t)) throw new Error('連線失敗，請確認網路後再試一次'); return DB[t].slice(); };
@@ -57,6 +58,17 @@ async function runQuick(opts){
   ok('★★★ 教練課只算教練課票（8，不是 8＋6＝14）', /教練課 8/.test(plain) && !/教練課 14/.test(plain), plain.match(/剩餘票券[^最]*/));
   ok('★★ 團課 5、自主訓練 6、運動按摩 2、補課 1 各自一格', /團課 5/.test(plain)&&/自主訓練 6/.test(plain)&&/運動按摩 2/.test(plain)&&/補課 1/.test(plain));
   ok('★ 折抵券不算堂數', !/折抵/.test(plain));
+  /* Dot 複驗（2026-12-22）：教練課 8 堂＋票種表查不到的舊票 4 堂＋舊折抵券 → 教練課仍是 8 */
+  {
+    const h2=(await runQuick({extra:[
+      {id:'g',member_id:'M1',ticket_type_id:'tt_legacy_x',plan_name:'舊系統課程',status:'usable',sessions_remaining:4,sessions_total:10},
+      {id:'h',member_id:'M1',ticket_type_id:'tt-discount-old',plan_name:'舊券',status:'usable',sessions_remaining:1,sessions_total:1},
+      {id:'i',member_id:'M1',ticket_type_id:'tt-trial',plan_name:'體驗',status:'usable',sessions_remaining:2,sessions_total:2}]}));
+    const p2=h2.replace(/<[^>]+>/g,'');
+    ok('★★★ 認不出票種的舊票不算教練課（教練課仍 8）', /教練課 8/.test(p2) && !/教練課 1[0-9]/.test(p2), p2.match(/剩餘票券[^最]*/));
+    ok('★★★ 認不出的列「待核對」（舊票 4 ＋ 查得到但不是私人教練的 2）', /待核對 6/.test(p2), p2.match(/剩餘票券[^最]*/));
+    ok('★★ 舊折抵券（只剩 tt-discount-* id）不算堂數', !/待核對 7/.test(p2) && !/教練課 9/.test(p2));
+  }
   for(const t of ['member_tickets','ticket_types','bookings']){
     const f=await runQuick({fail:[t]});
     ok(`★★★ ${t} 讀不到 → 失敗卡，不寫「無有效票券」`, /<FAIL renderMemQuickResult\(\)>/.test(f) && !/無有效票券|尚無紀錄/.test(f), f.slice(0,80));
@@ -68,6 +80,10 @@ async function runQuick(opts){
      /if\(!r\.free\.has\(m\) && r\.busy && r\.busy\.has\(m\)\) return \{k:'busy'[\s\S]{0,200}你這時有課[\s\S]{0,120}\n\s*if\(!r\.free\.has\(m\)\) return \{k:'full'/.test(src));
 
   console.log('\n④⑤ 櫃檯行事曆、會員票券頁');
+  ok('★★★ 會員票券：預約、扣堂紀錄讀不到就停（不 .catch 成空陣列）',
+     /\[tickets,types,logs,bookings,contracts,_me\]=await Promise\.all\(\[dbGetAll\('member_tickets'\),dbGetAll\('ticket_types'\),dbGetAll\('ticket_logs'\),dbGetAll\('bookings'\),/.test(src)
+     && /C\.innerHTML=loadFailHTML\('navTo\(CUR_PAGE\)', e&&e\.message\);\n\s*return;\n\s*\}/.test(src));
+  ok('★★ 失敗時清掉上一次的票券資料', /_memTkData=null;   \/\/ 失敗時不能留著上一次的資料/.test(src));
   ok('★★ 櫃檯行事曆不再寫「唯讀」', /head\('SCHEDULE','行事曆','點日期看當天預約'\)/.test(src) && !/點日期看當天預約（唯讀）/.test(src));
   ok('★★ 票券頁不再畫等級卡（含主顧客優惠鈕）', !/C\.innerHTML=\n\s*\(mtkV2\?memTierBlockV2/.test(src));
   ok('★★★ 持有張數算全部分頁的有效票（折抵券除外）', /const _liveN=mine\.filter\(t=>isLive\(t\)&&!isVoucherTk\(t\)\)\.length;/.test(src));

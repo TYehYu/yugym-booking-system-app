@@ -18779,8 +18779,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.0923';
-const APP_VERSION_LABEL = 'v261222.0923';
+const APP_VERSION = '261222.0941';
+const APP_VERSION_LABEL = 'v261222.0941';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -53503,15 +53503,23 @@ async function renderMemQuickResult(){
      折抵券不是堂數，不列。補課券照舊單獨一格。 */
   const typeMap=Object.fromEntries(types.map(t=>[t.id,t]));
   const sumOf=mid=>{
-    const s={pt:0,group:0,self:0,massage:0,makeup:0,selfInf:false,any:false};
+    const s={pt:0,group:0,self:0,massage:0,makeup:0,unknown:0,selfInf:false,any:false};
     allTk.forEach(t=>{
       if(t.member_id!==mid) return;
       const usable=t.status==='usable'&&t.sessions_remaining>0&&(!t.expire_date||t.expire_date>=today);
       if(!usable) return;
       if(t.source==='makeup'){ s.any=true; s.makeup+=t.sessions_remaining; return; }
-      const k=isSelfPtTicket(t,typeMap)?'self':tkClass5(t,typeMap);
+      /* 2026-12-22 Dot 複驗：
+         ・折抵券先攔（含舊券：票種已不在表上、方案名也沒寫「折抵」，只剩 tt-discount-* 這個 id）
+         ・認不出票種的（票種表查不到，或查得到但不是私人教練）不算教練課，列「待核對」——
+           tkClass5 認不出來時預設回 'pt'，那是給畫顏色用的，不能拿來算堂數。 */
+      const _tt=typeMap[t.ticket_type_id];
+      if(String(t.ticket_type_id||'').indexOf('tt-discount-')===0 || /折抵/.test(t.plan_name||'') || /折抵/.test((_tt&&_tt.name)||'')) return;
+      let k=isSelfPtTicket(t,typeMap)?'self':tkClass5(t,typeMap);
       if(k==='voucher') return;
+      if(k==='pt' && !(_tt && _tt.category==='私人教練')) k='unknown';
       s.any=true;
+      if(k==='unknown'){ s.unknown+=t.sessions_remaining; return; }
       if(k==='self'){ if(tkUnlimited(t)) s.selfInf=true; else s.self+=t.sessions_remaining; return; }
       if(k==='group'){ s.group+=t.sessions_remaining; return; }
       if(k==='massage'){ s.massage+=t.sessions_remaining; return; }
@@ -53541,6 +53549,7 @@ async function renderMemQuickResult(){
     if(s.self||s.selfInf) _seg.push(`自主訓練 ${s.selfInf?'不限':s.self}`);
     if(s.massage) _seg.push(`運動按摩 ${s.massage}`);
     if(s.makeup) _seg.push(`補課 ${s.makeup}`);
+    if(s.unknown) _seg.push(`<span style="color:var(--danger);font-weight:600;" title="票種無法辨識，請到桌機會員資料核對">待核對 ${s.unknown}</span>`);
     const tk=s.any
       ? _seg.map(x=>`<span style="white-space:nowrap;">${x}</span>`).join(' · ')
       : `<span style="color:#c0392b;">無有效票券</span>`;
@@ -82408,7 +82417,19 @@ function toggleMcCard(id){ _mcOpen[id]=!_mcOpen[id]; renderMemTickets(); }
 let _memTkData=null;
 PAGES.mem_tickets=async function(){
   memSignBannerCheck();   // 待簽合約浮動橫幅（我的票券頁也觸發，2026-07-28）
-  const[tickets,types,logs,bookings,contracts,_me]=await Promise.all([dbGetAll('member_tickets'),dbGetAll('ticket_types'),dbGetAll('ticket_logs').catch(()=>[]),dbGetAll('bookings').catch(()=>[]),dbGetAll('contracts').catch(()=>[]),dbGet('members',SESSION.id).catch(()=>null)]);
+  /* 預約、扣堂紀錄讀不到就停（2026-12-22 Dot 複驗 PR #9）——原本兩張都 .catch(()=>[])，
+     票券夾會把「剩 0 堂、最後一堂已預約還沒上」那張判成用完，持有張數少算、整張掉進歷史票，
+     使用紀錄也變成「尚無異動紀錄」。讀不到≠沒有，整頁換共用載入失敗卡，按重試重讀。
+     合約、本人資料維持原本的寬鬆讀法（只影響簽約提示與等級資訊，不影響堂數）。 */
+  _memTkData=null;   // 失敗時不能留著上一次的資料給分頁切換重畫
+  let tickets,types,logs,bookings,contracts,_me;
+  try{
+    [tickets,types,logs,bookings,contracts,_me]=await Promise.all([dbGetAll('member_tickets'),dbGetAll('ticket_types'),dbGetAll('ticket_logs'),dbGetAll('bookings'),dbGetAll('contracts').catch(()=>[]),dbGet('members',SESSION.id).catch(()=>null)]);
+  }catch(e){
+    if(CUR_PAGE!=='mem_tickets') return;   // 已經換到別頁
+    C.innerHTML=loadFailHTML('navTo(CUR_PAGE)', e&&e.message);
+    return;
+  }
   window._memContracts=(contracts||[]).filter(c=>c.member_id===SESSION.id);   // 我的合約（RLS 已限本人，這裡再過濾一次）
   window._ctByTicket=Object.fromEntries(window._memContracts.filter(c=>c.ticket_id).map(c=>[c.ticket_id,c.id]));   // 合約綁票券圓形卡（2026-07-28）
   /* 這張票的合約還沒簽（2026-08-22 使用者指示：「要簽約的票券，在圓形卡上方放一張簽名區，
