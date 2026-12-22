@@ -393,18 +393,34 @@ module.exports={employees,members,ticket_types,course_plans,venues,member_ticket
     var t=document.createElement('span'); t.className='fk-t';
     t.style.cssText='display:none;max-width:70vw;background:#b5372e;color:#fff;font:600 12px/1.4 sans-serif;padding:6px 8px;border-radius:8px;';
     bar.appendChild(t);
-    var b=document.createElement('button'); b.type='button'; b.textContent='假資料';
-    b.style.cssText='width:52px;height:52px;border-radius:50%;border:0;background:#b5372e;color:#fff;font:700 13px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.25);';
-    b.onclick=function(){ t.style.display=pane?'none':'block'; openPane(); };
+    var b=document.createElement('button'); b.type='button'; b.textContent='假資料'; b.setAttribute('aria-label','假資料測試版設定（可上下拖曳）');
+    b.style.cssText='width:48px;height:48px;border-radius:50%;border:0;background:#b5372e;color:#fff;font:700 12px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.25);opacity:.85;touch-action:none;';
+    /* 圓鈕可上下拖曳（Dot 15:21：浮鈕偶爾蓋住效期與時段）；移動超過 6px 算拖曳、不開面板；位置記住 */
+    var drag=null, moved=false;
+    try{ var top0=sessionStorage.getItem('yugymFakeBtnTop'); if(top0) bar.style.top=top0; }catch(e){}
+    b.addEventListener('pointerdown',function(e){ drag={y:e.clientY,top:bar.getBoundingClientRect().top}; moved=false; try{ b.setPointerCapture(e.pointerId); }catch(_){} });
+    b.addEventListener('pointermove',function(e){ if(!drag) return; var dy=e.clientY-drag.y; if(Math.abs(dy)>6) moved=true; if(!moved) return;
+      var nt=Math.max(8,Math.min(window.innerHeight-60,drag.top+dy)); bar.style.top=nt+'px'; });
+    b.addEventListener('pointerup',function(){ if(drag&&moved){ try{ sessionStorage.setItem('yugymFakeBtnTop',bar.style.top); }catch(e){} } drag=null; });
+    b.onclick=function(e){ if(moved){ moved=false; e.preventDefault(); return; } t.style.display=pane?'none':'block'; openPane(); };
     bar.appendChild(b);
     document.body.appendChild(bar); paint(); setInterval(paint,2000);
     if(window.__FAKE_SCENE) runScene(window.__FAKE_SCENE);
     else if(!sessionStorage.getItem('yugymFakeHello')){ try{ sessionStorage.setItem('yugymFakeHello','1'); }catch(e){} t.style.display='block'; openPane(); }
   });
 
-  function note(msg){ var n=document.createElement('div'); n.textContent=msg;
-    n.style.cssText='position:fixed;left:12px;right:70px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:2147483646;background:#7f1d1d;color:#fff;font:600 14px/1.5 sans-serif;padding:10px 12px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.25);';
-    document.body.appendChild(n); setTimeout(function(){ n.remove(); },9000); }
+  /* 場景說明（Dot 15:21：提示會蓋到效期與時段 → 可收合）：點一下收成左下角小標「假資料・說明」，再點一下展開；8 秒後自動收合 */
+  var _note=null;
+  function note(msg){ if(_note) _note.remove();
+    var n=_note=document.createElement('div'); n.setAttribute('role','status');
+    var txt=document.createElement('span'); txt.textContent=msg;
+    var x=document.createElement('span'); x.textContent='  ✕ 收合'; x.style.cssText='opacity:.8;font-weight:700;white-space:nowrap;';
+    n.appendChild(txt); n.appendChild(x);
+    var full='position:fixed;left:12px;right:70px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:2147483646;background:#7f1d1d;color:#fff;font:600 14px/1.5 sans-serif;padding:10px 12px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.25);cursor:pointer;';
+    var mini='position:fixed;left:8px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:2147483646;background:#7f1d1d;color:#fff;font:700 12px/1 sans-serif;padding:0 12px;min-height:32px;display:flex;align-items:center;border-radius:16px;opacity:.85;cursor:pointer;';
+    var open=true; function set(o){ open=o; n.style.cssText=o?full:mini; txt.style.display=o?'':'none'; x.textContent=o?'  ✕ 收合':'假資料・說明'; }
+    n.onclick=function(){ set(!open); }; set(true); document.body.appendChild(n);
+    setTimeout(function(){ if(open) set(false); },8000); }
   function whenReady(fn,tries){ tries=tries||0;
     var ok=typeof navTo==='function' && document.getElementById('app-screen') && (document.getElementById('app-screen').innerText||'').length>20;
     if(ok) return setTimeout(fn,600); if(tries>60) return; setTimeout(function(){ whenReady(fn,tries+1); },250); }
