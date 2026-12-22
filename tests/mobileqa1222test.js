@@ -105,6 +105,16 @@ async function runQuick(opts){
   ok('★★ 票券頁不再畫等級卡（含主顧客優惠鈕）', !/C\.innerHTML=\n\s*\(mtkV2\?memTierBlockV2/.test(src));
   ok('★★★ 持有張數算全部分頁的有效票（折抵券除外）', /const _liveN=mine\.filter\(t=>isLive\(t\)&&!isVoucherTk\(t\)\)\.length;/.test(src));
 
+  console.log('\n⑥ 會員桌機首頁一週日期列對比（12/22 魚先森回報）');
+  {
+    const m=src.match(/@media\(min-width:601px\)\{\n  #mem-days[\s\S]*?\n\}\n/); const css=m?m[0]:'';
+    ok('★★★ 只在桌機（≥601px）、只對會員那一列 #mem-days', !!css && !/\.cal-hero-week|#msb-sheet|\.admh/.test(css));
+    ok('★★★ 非選中：白底＋深色字（不再是近白字）', /#mem-days \.msb-date:not\(\.on\):not\(\.msb-sel\)\{background:#fff;color:var\(--t2\);\}/.test(css) && /:not\(\.msb-sel\) b\{color:var\(--text\);\}/.test(css));
+    ok('★★ 選中金底（msb-sel）不覆寫；可約金框（msb-ok）不蓋掉', !/#mem-days \.msb-date\.msb-sel/.test(css) && /:not\(\.msb-sel\):not\(\.msb-ok\)\{box-shadow/.test(css));
+    ok('★★ 當天選取實心綠白字、今天未選加金框', /\.on:not\(\.msb-sel\)\{background:var\(--green\)/.test(css) && /\.mem-today:not\(\.on\):not\(\.msb-sel\)\{box-shadow:inset 0 0 0 1\.6px var\(--gold/.test(css)
+       && /\$\{isToday\?' mem-today':''\}/.test(src));
+    ok('★★ 不加 border（版面高度與原版相同）', !/border:/.test(css));
+  }
   console.log('\n'+(fail?'✗ ':'✓ ')+pass+' 通過 / '+fail+' 失敗');
   process.exit(fail?1:0);
 })();
