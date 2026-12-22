@@ -18771,8 +18771,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.1009';
-const APP_VERSION_LABEL = 'v261222.1009';
+const APP_VERSION = '261222.1030';
+const APP_VERSION_LABEL = 'v261222.1030';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -36961,17 +36961,57 @@ function coachSlotClash(list, coachId, date, ns, ne, selfId){
   })||null;
 }
 /* 換教練那幾條路要的是「這一天最新的課表」，不是快取（兩台裝置同時排同一位教練）。
-   讀不到就退回 dbGetAll；最後一道仍是資料庫的 trg_bookings_coach_conflict。 */
+   ⚠ Dot 複驗 52a6833：讀不到就回 null ＝「無法確認」，呼叫端一律停下來講明，**不當成空課表、也不退回快取**。
+   本機模式（沒有 sb）才用 dbGetAll，而且讀失敗一樣回 null，不吞成空陣列。
+   最後一道仍是資料庫的 trg_bookings_coach_conflict。 */
 async function coachDayRows(date){
-  try{
-    if(sb){
+  if(sb){
+    try{
       const {data,error}=await sb.from(tbl('bookings'))
         .select('id,date,start_time,duration,status,coach_id,substitute_coach_id,sibling_of,pending_contract,ticket_id,contract_id,member_id')
         .eq('date',date);
       if(!error && Array.isArray(data)) return data;
-    }
-  }catch(_){}
-  return ((await dbGetAll('bookings').catch(()=>[]))||[]).filter(x=>x && x.date===date);
+    }catch(_){}
+    return null;
+  }
+  try{ return ((await dbGetAll('bookings'))||[]).filter(x=>x && x.date===date); }catch(_){ return null; }
+}
+/* 只改教練欄位的帶條件寫入（2026-12-22，Dot 複驗 52a6833：單堂換主責、代課、團課換主責都只動教練欄位，不影響其他欄位）。
+   patch 只能是 coach_id／substitute_coach_id；條件＝日期、時間、時長、狀態、原教練、原代課都跟讀到的一樣。
+   回傳 {r}：ok｜clash（資料庫擋下教練衝堂）｜changed（條件不符＝剛被改過，沒寫）｜failed（伺服器明確拒絕，why）
+   ｜unknown（送出後沒有收到伺服器的回覆 —— 可能寫了也可能沒寫，呼叫端一律當「待確認」、不重送）。 */
+async function coachCondUpdate(x, patch){
+  const p={};
+  for(const k of ['coach_id','substitute_coach_id']) if(Object.prototype.hasOwnProperty.call(patch,k)) p[k]=patch[k]||null;
+  if(!sb){   // 本機模式：沒有雲端可以帶條件，維持原本的整筆寫入
+    await dbPut('bookings', Object.assign({}, x, p));
+    return {r:'ok'};
+  }
+  let q=sb.from(tbl('bookings')).update(p).eq('id',x.id);
+  for(const k of ['date','start_time','duration','status','coach_id','substitute_coach_id']){
+    const v=(x[k]===undefined||x[k]==='')?null:x[k];
+    q=(v===null)?q.is(k,null):q.eq(k,v);
+  }
+  let res=null;
+  try{ res=await q.select('*').maybeSingle(); }catch(_){ return {r:'unknown'}; }
+  const data=res&&res.data, error=res&&res.error, status=Number(res&&res.status)||0;
+  if(error){
+    if(!status || status>=500 || status===408) return {r:'unknown'};   // 沒有伺服器的明確答覆
+    const msg=String(error.message||'')+' '+String(error.details||'');
+    if(/BOOKING\.TIME_CONFLICT/.test(msg)) return {r:'clash'};
+    return {r:'failed', why:(dbFriendlyError(error,'bookings','儲存')||{}).message||msg.trim()};
+  }
+  if(!data || data.id!==x.id) return {r:'changed'};
+  try{ dbCacheApply('bookings',data); }catch(_){}
+  try{ if(typeof mchgNotify==='function') mchgNotify('bookings',data,'save'); }catch(_){}
+  return {r:'ok', row:data};
+}
+function coachWriteMsg(w){
+  if(!w) return '這次沒有更換';
+  if(w.r==='clash') return '這位教練這個時段已經有課了（可能剛被別台裝置排進去），這次沒有更換';
+  if(w.r==='changed') return '這堂課剛被變更，這次沒有更換；請重新開啟後再確認';
+  if(w.r==='unknown') return '送出後沒有收到回覆，結果待確認；請先核對課卡（沒有自動重送）';
+  return '這次沒有更換：'+(w.why||'伺服器拒絕');
 }
 async function validateBooking(bk,date,time,duration,opts){
   const dur=duration||bk.duration||60;
@@ -47144,17 +47184,19 @@ async function _doGrpCoachLeave(id){
 async function bkOrbitSubSet(id, cid){
   const b = await dbGet('bookings', id); if(!b) return;
   /* 2026-12-22：清除代課也要查 —— 課回到主責身上，主責那時段可能已經接了別堂（取消代課＝換實際授課教練）。
-     判斷走 coachSlotClash，課表讀這一天最新的（coachDayRows），不靠快取。 */
+     判斷走 coachSlotClash，課表讀這一天最新的（coachDayRows），讀不到就停（不當成空課表）。
+     寫入只改代課欄位、帶條件（coachCondUpdate），不再整筆回寫；權限照舊（入口本來就只給櫃檯／主管以上）。 */
   const acting = cid || b.coach_id;
   if(b.status!=='cancelled' && acting && acting!==(b.substitute_coach_id||b.coach_id)){
     const s1=timeToMin(b.start_time), e1=s1+(Number(b.duration)||60);
-    if(coachSlotClash(await coachDayRows(b.date), acting, b.date, s1, e1, b.id)){
+    const rows=await coachDayRows(b.date);
+    if(rows===null){ showToast('讀不到當天課表，無法確認教練有沒有空，這次沒有更換', 6000); return; }
+    if(coachSlotClash(rows, acting, b.date, s1, e1, b.id)){
       showToast(cid ? '該教練此時段已有課程，無法代課' : '主責教練此時段已有其他課程，無法取消代課'); return;
     }
   }
-  b.substitute_coach_id = cid || null;
-  try{ await dbPut('bookings', b); }
-  catch(e){ showToast((e&&e.message)||'儲存失敗，請重新開啟後再試', 6000); return; }
+  const w=await coachCondUpdate(b, {substitute_coach_id: cid || null});
+  if(w.r!=='ok'){ showToast(coachWriteMsg(w), 6000); if(w.r==='unknown'){ collapseBkCard(); navTo(CUR_PAGE); } return; }
   showToast(cid ? '已改派代課教練' : '已清除代課，回歸主責教練');
   collapseBkCard();
   navTo(CUR_PAGE);
@@ -47187,14 +47229,16 @@ async function bkOrbitOwnerSet(id,cid){ return onceAct('bkowner:'+id+':'+cid, ()
 async function _bkOrbitOwnerSet(id,cid){
   if(!bkCanSub()){ showToast('只有櫃檯與主管以上可以更換主責教練'); return; }
   const b=await dbGet('bookings',id); if(!b||!cid) return;
-  /* 2026-12-22：換主責會清掉代課 → 新的實際授課教練就是 cid。同一支 coachSlotClash、讀這一天最新課表。 */
+  /* 2026-12-22：換主責會清掉代課 → 新的實際授課教練就是 cid。同一支 coachSlotClash、讀這一天最新課表（讀不到就停）。
+     寫入只改兩個教練欄位、帶條件（coachCondUpdate），不再整筆回寫。 */
   if(b.status!=='cancelled' && cid!==(b.substitute_coach_id||b.coach_id)){
     const s1=timeToMin(b.start_time), e1=s1+(Number(b.duration)||60);
-    if(coachSlotClash(await coachDayRows(b.date), cid, b.date, s1, e1, b.id)){ showToast('該教練此時段已有課程'); return; }
+    const rows=await coachDayRows(b.date);
+    if(rows===null){ showToast('讀不到當天課表，無法確認教練有沒有空，這次沒有更換', 6000); return; }
+    if(coachSlotClash(rows, cid, b.date, s1, e1, b.id)){ showToast('該教練此時段已有課程'); return; }
   }
-  b.coach_id=cid; b.substitute_coach_id=null;
-  try{ await dbPut('bookings',b); }
-  catch(e){ showToast((e&&e.message)||'儲存失敗，請重新開啟後再試', 6000); return; }
+  const w=await coachCondUpdate(b, {coach_id:cid, substitute_coach_id:null});
+  if(w.r!=='ok'){ showToast(coachWriteMsg(w), 6000); if(w.r==='unknown'){ closeModal(); navTo(CUR_PAGE); } return; }
   closeModal();
   showToast('已更換主責教練');
   navTo(CUR_PAGE);
@@ -50832,18 +50876,23 @@ async function grpCoachPick(id){
   const b=await dbGet('bookings',id); if(!b){ showToast('找不到預約'); return; }
   const list=(await dbGetAll('coaches').catch(function(){return [];}))
     .filter(function(c){ return c && c.status==='active' && c.can_teach!==false; });
-  const cur=bkCoachId(b);
-  const curNm=(function(){ const c=list.find(function(x){return x.id===cur;}); return c?coachDisp(c):'—'; })();
+  /* 2026-12-22（Dot 複驗 52a6833）：主責與代課分開標。原本用「實際授課教練」（代課優先）當目前那位，
+     原主責 A、代課 B 時，B 被標成目前、點不到，A 反而可以選 —— 「新主責就是既有代課」從畫面上做不到。
+     現在：主責那位不給點（目前主責）；代課那位可以點（選他＝他變主責、代課一併清掉）。 */
+  const lead=b.coach_id||null, sub=b.substitute_coach_id||null;
+  const _nm=function(cidx){ const c=list.find(function(x){return x.id===cidx;}); return c?coachDisp(c):'—'; };
   showModal('<div class="ash-sheetmk"></div><div class="modal-title">更換授課教練</div>'
     +'<div class="ash-eihead">'+String(b.date).replace(/-/g,'/')+' '+String(b.start_time).slice(0,5)
-    +'　·　目前：'+escH(curNm)+'</div>'
+    +'　·　主責：'+escH(_nm(lead))+(sub?('　·　代課：'+escH(_nm(sub))):'')+'</div>'
     +'<div style="font-size:11.5px;color:var(--t3);line-height:1.8;margin:2px 0 10px;">'
     +'改的是<b>主責教練</b>（這個班從此由誰帶），不是單堂代課。鐘點費會跟著換人。</div>'
     +list.map(function(c){
-        return '<button class="ash-eirow'+(c.id===cur?' ash-ei-off':'')+'"'
-          +(c.id===cur?'':(' onclick="grpCoachSet(\'' + id + '\',\'' + c.id + '\')"'))+'>'
+        const isLead=(c.id===lead), isSub=(!!sub && c.id===sub);
+        return '<button class="ash-eirow'+(isLead?' ash-ei-off':'')+'"'
+          +(isLead?'':(' onclick="grpCoachSet(\'' + id + '\',\'' + c.id + '\')"'))+'>'
           +'<span class="ash-eilb">'+escH(coachDisp(c))+'</span>'
-          +(c.id===cur?'<span class="ash-eisub">目前的授課教練</span>':'')+'</button>';
+          +(isLead?'<span class="ash-eisub">目前的主責教練</span>':'')
+          +(isSub?'<span class="ash-eisub">目前代課・選他會改成主責並清掉代課</span>':'')+'</button>';
       }).join('')
     +'<div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal();ashEditAsk(\'' + id + '\')">返回</button></div>');
 }
@@ -50896,83 +50945,80 @@ function grpCoachScopeKey(x){
 function grpCoachNextSub(x, cid){
   return (String((x&&x.substitute_coach_id)||'')===String(cid)) ? null : ((x&&x.substitute_coach_id)||null);
 }
-async function grpCoachCondUpdate(x, cid, newSub){
-  if(!sb){   // 本機模式：沒有雲端可以帶條件，維持原本的整筆寫入
-    await dbPut('bookings', Object.assign({}, x, {coach_id:cid, substitute_coach_id:newSub}));
-    return 'ok';
-  }
-  let q=sb.from(tbl('bookings')).update({coach_id:cid, substitute_coach_id:newSub}).eq('id',x.id);
-  for(const k of ['date','start_time','duration','status','coach_id','substitute_coach_id']){
-    const v=(x[k]===undefined||x[k]==='')?null:x[k];
-    q=(v===null)?q.is(k,null):q.eq(k,v);
-  }
-  const {data,error}=await q.select('*').maybeSingle();
-  if(error){
-    if(/BOOKING\.TIME_CONFLICT/.test(String(error.message||'')+String(error.details||''))) return 'clash';
-    const e=new Error(error.message||'更新失敗'); e._sent=true; throw e;
-  }
-  if(!data || data.id!==x.id) return 'changed';
-  try{ dbCacheApply('bookings',data); }catch(_){}
-  try{ if(typeof mchgNotify==='function') mchgNotify('bookings',data,'save'); }catch(_){}
-  return 'ok';
-}
 async function grpCoachOne(bid, cid, snapKey){
-  let x=null, newSub=null, sent=false;
+  /* 結果四種（Dot 複驗 52a6833）：ok＝成功；failed＝送出後伺服器明確拒絕；unknown＝送出後沒收到回覆（待確認）；
+     notsent＝檢查沒過或讀不到資料，沒有送出。 */
+  let x=null, sent=false;
   try{
-    x=await dbGet('bookings',bid);
-    if(!x) return {r:'changed', why:'找不到這堂課，未送出'};
-    if(snapKey && grpCoachScopeKey(x)!==snapKey) return {r:'changed', date:x.date, why:'課程已變更，未送出'};
-    newSub=grpCoachNextSub(x, cid);
+    try{ x=await dbGet('bookings',bid); }catch(_){ return {r:'notsent', why:'讀取這堂課失敗，無法確認，未送出'}; }
+    if(!x) return {r:'notsent', why:'找不到這堂課，未送出'};
+    if(snapKey && grpCoachScopeKey(x)!==snapKey) return {r:'notsent', date:x.date, why:'課程已變更，未送出'};
+    const newSub=grpCoachNextSub(x, cid);
     if(String(x.coach_id||'')===String(cid) && (x.substitute_coach_id||null)===newSub)
-      return {r:'ok', date:x.date, why:'本來就是這位教練'};
+      return {r:'ok', date:x.date, why:'本來就是這位教練（沒有送出）'};
     const oldActing=x.substitute_coach_id||x.coach_id, newActing=newSub||cid;
     if(x.status!=='cancelled' && String(newActing)!==String(oldActing||'')){
       const ns=timeToMin(x.start_time), ne=ns+(Number(x.duration)||60);
-      if(coachSlotClash(await coachDayRows(x.date), newActing, x.date, ns, ne, x.id))
-        return {r:'clash', date:x.date, why:'教練這個時段已有課，未更換'};
+      const rows=await coachDayRows(x.date);
+      if(rows===null) return {r:'notsent', date:x.date, why:'讀不到當天課表，無法確認教練有沒有空，未送出'};
+      if(coachSlotClash(rows, newActing, x.date, ns, ne, x.id))
+        return {r:'notsent', date:x.date, why:'教練這個時段已有課，未送出'};
     }
     sent=true;
-    const r=await grpCoachCondUpdate(x, cid, newSub);
-    if(r==='ok') return {r:'ok', date:x.date, why:newSub?'已更換（代課照舊）':'已更換'};
-    if(r==='clash') return {r:'clash', date:x.date, why:'教練這個時段已有課，未更換'};
-    return {r:'changed', date:x.date, why:'課程剛被變更，未更新'};
+    const w=await coachCondUpdate(x, {coach_id:cid, substitute_coach_id:newSub});
+    if(w.r==='ok') return {r:'ok', date:x.date, why:newSub?'已更換（代課照舊）':'已更換'};
+    if(w.r==='clash') return {r:'failed', date:x.date, why:'資料庫確認教練這個時段已有課（可能剛被別台裝置排進去），未更換'};
+    if(w.r==='changed') return {r:'failed', date:x.date, why:'課程剛被變更，未更換'};
+    if(w.r==='failed') return {r:'failed', date:x.date, why:'未更換：'+(w.why||'伺服器拒絕')};
+    return await grpCoachUnknown(bid, x, cid, newSub);
   }catch(e){
-    if(!sent) return {r:'changed', date:x&&x.date, why:'讀取或檢查失敗，未送出'};
-    /* 送出後沒有回覆：只查回、不重送 */
-    try{
-      const y=await dbGet('bookings',bid);
-      if(y && String(y.coach_id||'')===String(cid) && (y.substitute_coach_id||null)===newSub)
-        return {r:'ok', date:x.date, why:'已更換（連線中斷後查回確認）'};
-      if(y && grpCoachScopeKey(y)===grpCoachScopeKey(x))
-        return {r:'changed', date:x.date, why:'送出後沒有成功或沒有回覆，查回確認沒有更換（未重送）'};
-    }catch(_){}
-    console.error('換教練待核對',bid,e);
-    return {r:'unknown', date:x.date, why:'送出後沒有回覆，結果待確認，請先核對課卡（未重送）'};
+    console.error('換教練',bid,e);
+    if(!sent) return {r:'notsent', date:x&&x.date, why:'讀取或檢查失敗，未送出'};
+    return await grpCoachUnknown(bid, x, cid, grpCoachNextSub(x, cid));
   }
+}
+/* 送出後沒有回覆：只查原單給人參考，**不拿這一次讀回來判定成功或沒換**，一律維持「待確認」，不重送。 */
+async function grpCoachUnknown(bid, x, cid, newSub){
+  let seen='';
+  try{
+    const y=await dbGet('bookings',bid);
+    if(y) seen=(String(y.coach_id||'')===String(cid) && (y.substitute_coach_id||null)===newSub)
+      ? '查原單目前顯示新教練' : '查原單目前顯示原教練';
+  }catch(_){ seen='查原單也失敗'; }
+  return {r:'unknown', date:x&&x.date, why:'送出後沒有回覆，結果待確認（未重送）'+(seen?('；'+seen+'，仍請核對課卡'):'')};
 }
 async function _grpCoachRun(id, cid, laterIds){
   const ids=[id].concat(laterIds||[]);
   const snap=window._grpCoSnap||{};
   const _busy=uiBusy('更換中…');
   const out=[];
+  let halt='';
   try{
-    for(const bid of ids) out.push(await grpCoachOne(bid, cid, snap[bid]));
+    for(const bid of ids){
+      if(halt){ out.push({r:'notsent', date:(snap[bid]?JSON.parse(snap[bid])[1]:''), why:halt}); continue; }
+      let o;
+      try{ o=await grpCoachOne(bid, cid, snap[bid]); }
+      catch(e){ o={r:'unknown', date:(snap[bid]?JSON.parse(snap[bid])[1]:''), why:'處理時發生錯誤，結果待確認（未重送）'}; }
+      out.push(o);
+      /* 一堂待確認（通常是連線斷了）→ 後面的先不送，列「尚未送出」，不誤報成失敗 */
+      if(o.r==='unknown') halt='前一堂結果待確認，暫停送出';
+    }
   } finally { _busy(); }
   window._grpCoPend=null; window._grpCoSnap=null;
   dbCacheClear(['bookings']);
-  const okN=out.filter(o=>o.r==='ok').length;
-  const clashN=out.filter(o=>o.r==='clash').length;
-  const chgN=out.filter(o=>o.r==='changed').length;
-  const unkN=out.filter(o=>o.r==='unknown').length;
+  const cnt=function(r){ return out.filter(function(o){return o.r===r;}).length; };
+  const okN=cnt('ok'), failN=cnt('failed'), unkN=cnt('unknown'), nsN=cnt('notsent');
   if(ids.length===1 && okN===1){
     closeModal(); showToast('已更換授課教練', 4000); navTo(CUR_PAGE); return out;
   }
-  const terms=['已換 '+okN+' 堂', clashN?('撞課未換 '+clashN+' 堂'):'', chgN?('資料變更未換 '+chgN+' 堂'):'', unkN?('待確認 '+unkN+' 堂'):''].filter(Boolean).join('・');
+  const LB={ok:'成功',failed:'失敗',unknown:'待確認',notsent:'尚未送出'};
+  const terms=['成功 '+okN+' 堂', failN?('失敗 '+failN+' 堂'):'', unkN?('待確認 '+unkN+' 堂'):'', nsN?('尚未送出 '+nsN+' 堂'):''].filter(Boolean).join('・');
   showModal('<div class="modal-title">更換授課教練結果</div>'
     +'<div style="font-size:19px;font-weight:750;padding-bottom:10px;">'+escH(terms)+'</div>'
     +'<div class="sc-list">'+out.map(function(o){
         return '<div class="sc-row"><span class="sc-d">'+escH(String(o.date||'').replace(/-/g,'/'))+'</span>'
-          +'<span class="sc-x" style="flex:1;text-align:left;'+(o.r==='ok'?'':'color:var(--danger,#b5372e);')+'">'+escH(o.why)+'</span></div>';
+          +'<span class="sc-x" style="flex:1;text-align:left;'+(o.r==='ok'?'':'color:var(--danger,#b5372e);')+'">'
+          +'<b>'+LB[o.r]+'</b>　'+escH(o.why)+'</span></div>';
       }).join('')+'</div>'
     +'<div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal();navTo(CUR_PAGE)">知道了</button></div>');
   try{ cxSafeFocus(); }catch(_){}
