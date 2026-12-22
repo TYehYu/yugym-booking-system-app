@@ -9,7 +9,7 @@
 #   → 桌機和手機都開 http://192.168.1.23:8767/ （這時 127.0.0.1 不開）
 #   IP 必須是這台電腦自己的、屬於 10.x / 172.16–31.x / 192.168.x 私人網段，否則腳本會停。
 # 只送白名單裡的檔案，其他一律 404；只收 GET／HEAD。
-# 瀏覽器只准連這台電腦（Content-Security-Policy connect-src 'self'），頁面裡的假資料層也會擋下所有外部連線。
+# 瀏覽器只准從這台電腦載入任何東西（Content-Security-Policy default-src 'self'：連線、程式、字型、圖片都一樣），頁面裡的假資料層也會擋下所有外部連線。
 # 啟動腳本沿用 PR #7 候選版（claude/venue-whole-hour-rc）的伺服器寫法，只改：不連測試專案、改送假資料層、換埠號 8767。
 param([string]$PhoneIP = "")
 $ErrorActionPreference = "Stop"
@@ -44,6 +44,24 @@ $Sb = '<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></scri
 $N = ([regex]::Matches($Html, [regex]::Escape($Sb))).Count
 if ($N -ne 1) { throw "index.html 裡 supabase-js 的那一行應該剛好一行，實際 $N 行，停止" }
 $Html = $Html.Replace($Sb, '<script src="./fake-supabase.js"></script>')
+# 2b. 離線版（Dot 12/22 13:49）：外部字型、QR 碼套件、LINE SDK 這幾行拿掉，網頁完全不對外載入任何東西；
+#     每一行都要剛好出現一次才換，對不上就停（避免換錯地方）。少掉的顯示功能列在 README「離線時少了什麼」。
+$Strip = @(
+  '<link rel="preconnect" href="https://fonts.googleapis.com">',
+  '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
+  '<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;700;900&family=Noto+Serif+TC:wght@400;500;600&display=swap" rel="stylesheet">',
+  '<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>',
+  '<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>',
+  '@import url("https://font.emtech.cc/css/GenSenRoundedTW");'
+)
+foreach ($s in $Strip) {
+  $N = ([regex]::Matches($Html, [regex]::Escape($s))).Count
+  if ($N -ne 1) { throw "index.html 裡這一行應該剛好一行，實際 $N 行，停止：$s" }
+  $Rep = if ($s.StartsWith('@import')) { '/* 假資料離線版：拿掉外部字型 */' } else { '<!-- 假資料離線版：拿掉外部載入 -->' }
+  $Html = $Html.Replace($s, $Rep)
+}
+$Head = $Html.Substring(0, $Html.IndexOf('<body'))
+if ($Head -match '(?i)<(script|link)[^>]+(src|href)="https?://' -or $Head -match '(?i)@import\s+url\("https?://') { throw "頁首還有對外載入的 script／link／字型，停止" }
 [System.IO.File]::WriteAllText((Join-Path $Site "index.html"), $Html, (New-Object System.Text.UTF8Encoding($false)))
 Set-Content -Path (Join-Path $Site "sw.js") -Value "" -Encoding UTF8
 Set-Content -Path (Join-Path $Site "config.js") -Value "window.YUGYM_CONFIG = { url: 'https://fake.invalid', anonKey: 'fake', lineLiffId: '', lineLoginChannelId: '' };" -Encoding UTF8
@@ -64,7 +82,7 @@ if (Test-Path $ImgDir) {
   }
 }
 $Mime = @{ ".html"="text/html; charset=utf-8"; ".js"="text/javascript; charset=utf-8"; ".json"="application/json; charset=utf-8"; ".png"="image/png"; ".jpg"="image/jpeg"; ".jpeg"="image/jpeg"; ".svg"="image/svg+xml"; ".webp"="image/webp"; ".gif"="image/gif" }
-$Csp = "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+$Csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 function Send($Stream, [int]$Status, [string]$Reason, [string]$Type, [byte[]]$Body, [bool]$HeadOnly) {
   $H = "HTTP/1.1 $Status $Reason`r`nContent-Type: $Type`r`nContent-Length: $($Body.Length)`r`nCache-Control: no-store`r`nX-Content-Type-Options: nosniff`r`nReferrer-Policy: no-referrer`r`nContent-Security-Policy: $Csp`r`nConnection: close`r`n`r`n"
