@@ -10625,6 +10625,16 @@ body:has(#wtl-page),body:has(.cag-wrap){overscroll-behavior-y:none;}
 .m-v2 .mh2-next .mh2-next-s{font-size:16px;font-weight:700;}
 .m-v2 .mh2-next .mh2-next-k{display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:15px;font-weight:700;}
 .m-v2 .mh2-next .mh2-next-k .mh2-lockic{width:16px;height:16px;}
+/* 票券到期日加粗、自主訓練列每張票一行（清單 §3）——自主訓練列掛在 body，要用 :has 判斷手機新版 */
+.m-v2 .mck-v2-dates b{font-weight:800;color:#2E332B;}
+html:has(#app-screen.m-v2) #mem-selfbar{flex-wrap:wrap;row-gap:8px;}
+html:has(#app-screen.m-v2) #mem-selfbar .mh2-sbtks{flex:0 0 100%;display:flex;flex-direction:column;}
+html:has(#app-screen.m-v2) #mem-selfbar .mh2-sbtk{display:grid;grid-template-columns:minmax(0,1fr) auto 84px;gap:10px;align-items:center;min-height:30px;font-size:14px;color:#2E332B;}
+html:has(#app-screen.m-v2) #mem-selfbar .mh2-sbtk+.mh2-sbtk{border-top:1px solid #E3DED2;}
+html:has(#app-screen.m-v2) #mem-selfbar .mh2-sbtk-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+html:has(#app-screen.m-v2) #mem-selfbar .mh2-sbtk b{font-size:16px;font-weight:800;text-align:right;font-variant-numeric:tabular-nums;}
+html:has(#app-screen.m-v2) #mem-selfbar .mh2-sbtk-e{text-align:right;font-variant-numeric:tabular-nums;}
+html:has(#app-screen.m-v2) #mem-selfbar .mh2-sbtk-more{display:block;color:#5C6157;}
 .m-v2 .mh2-next.mh2-next-lock{background:#EDE8DC;color:#2E332B;box-shadow:inset 0 0 0 1.5px #B9B09C;}
 .m-v2 .mck-v2-can{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;line-height:1.25;white-space:nowrap;}
 .m-v2 .mck-v2-can b{font-size:20px;font-weight:800;color:#2E332B;}
@@ -18842,8 +18852,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261223.0500';
-const APP_VERSION_LABEL = 'v261223.0500';
+const APP_VERSION = '261223.0607';
+const APP_VERSION_LABEL = 'v261223.0607';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -24267,6 +24277,9 @@ async function refreshMoreNotifDot(){
     if(bnDot) bnDot.style.display=ns.length>0?'block':'none';
   }catch(_){}
 }
+/* 會員「訓練紀錄」分頁在手機新版用 clipboard（手機三端改版清單 §3，照示範 member.html）——
+   ⚠ 只換圖示，不換分頁、順序或標籤；桌機與 iPad 仍是 BN_ICONS.mem_training。 */
+const BN_MEM_TRAIN_V2='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>';
 function buildBottomNav(){
   const bn=document.getElementById('bottom-nav'); if(!bn) return;
   let navItems=null;
@@ -24296,7 +24309,7 @@ function buildBottomNav(){
     }
     const clickAction = n.key==='more_menu' ? 'openMoreMenu()' : `navTo('${n.key}')`;
     return `<button class="bn-item" data-key="${n.key}" onclick="${clickAction}">
-       <span class="bn-ic">${BN_ICONS[n.key]||''}</span>
+       <span class="bn-ic">${(n.key==='mem_training'&&typeof mobileV2On==='function'&&mobileV2On())?BN_MEM_TRAIN_V2:(BN_ICONS[n.key]||'')}</span>
        <span class="bn-lb">${n.label}</span>
        <span class="bn-badge" data-bnbadge="${n.key}" style="display:none;"></span>
      </button>`;
@@ -78044,7 +78057,20 @@ async function memSelfBarSync(){
     let el=host();
     if(!el){ el=document.createElement('div'); el.id='mem-selfbar'; el.className='mh2-selfbar';
       document.body.appendChild(el); }
-    el.innerHTML=`<span class="mh2-sbl">自主<br>訓練</span>
+    /* 手機新版：每張票一行「方案｜剩 N 點｜原到期日」（手機三端改版清單 §3，照示範的一方案一行）——
+       ⚠ 只是把上面已經篩好、排好的 _selfTk 換個寫法列出來：不另讀資料、不改哪張先扣、不改圓卡。
+       ⚠ 剩點用 tkUnlockedLeft，與票券頁「剩 N 點可預約」同一個口徑；不限次寫「不限次」。
+       ⚠ 最多列 3 張，其餘寫「另 N 張」，免得這條固定在底部的列把課卡蓋掉。 */
+    const _v2rows=(typeof mobileV2On==='function'&&mobileV2On()&&_selfTk.length)?(()=>{
+      const _r=_selfTk.slice(0,3).map(t=>{
+        const _ex=t.expire_date?String(t.expire_date).slice(0,10):'';
+        const _left=tkUnlimited(t)?'不限次':`剩 ${Math.max(0,tkUnlockedLeft(t))} 點`;
+        return `<div class="mh2-sbtk"><span class="mh2-sbtk-n">${escH(t.plan_name||'自主訓練')}</span><b>${_left}</b><span class="mh2-sbtk-e">${_ex?_md(_ex)+' 到期':'無期限'}</span></div>`;
+      }).join('');
+      const _rest=_selfTk.length-3;
+      return `<div class="mh2-sbtks">${_r}${_rest>0?`<div class="mh2-sbtk mh2-sbtk-more">另 ${_rest} 張</div>`:''}</div>`;
+    })():'';
+    el.innerHTML=`${_v2rows}<span class="mh2-sbl">自主<br>訓練</span>
       <div class="mh2-sbrow">${cards}${_more>0?`<div class="mh2-sbgrp"><div class="mh2-sbgrow"><span class="mh2-sbc mh2-sbmore">＋${_more}</span></div></div>`:''}</div>`;
     memSelfBarFit();
   }catch(_){ kill(); }
@@ -82995,7 +83021,7 @@ function renderMemTickets(){
           ${tkExtLineHTML(t, logs)}${tkRevokedNoteHtml(t)}
           <div class="mck-v2-foot">
             <span class="mck-v2-left">${_tag}${tkExtBadge(t)}${(window._ctByTicket&&window._ctByTicket[t.id])?`<button class="btn btn-ghost btn-sm" style="font-size:11px;padding:3px 10px;" onclick="event.stopPropagation();openContractView('${window._ctByTicket[t.id]}')">合約</button>`:''}</span>
-            <span class="mck-v2-dates">${_dates}</span>
+            ${(_ex&&typeof mobileV2On==='function'&&mobileV2On())?`<span class="mck-v2-dates">${_st?_st.replace(/-/g,'/'):'—'} ～ <b>${_ex.replace(/-/g,'/')}</b></span>`:`<span class="mck-v2-dates">${_dates}</span>`}
           </div>
           ${(!t.expire_date && t.valid_days && !t.activated_at)?`<div class="mck-notyet">使用期限自<b>第一次實際簽到的課程</b>起算 ${t.valid_days} 天（含當天）；排課或取消都不會開始倒數。</div>`:''}
         </div>

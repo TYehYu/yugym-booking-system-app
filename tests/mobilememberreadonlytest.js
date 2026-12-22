@@ -27,5 +27,13 @@ ok('下一堂課卡：待簽約／待繳費字樣與下方課卡同一套', (src
   && /\$\{_lkTxt\}・尚未付款，暫時不能簽到<\/span>/.test(nx) && /\$\{_lkTxt\}・尚未付款，暫時不能簽到<\/div>/.test(src));
 ok('下一堂課卡：其他提示走 memh2Hint，不另訂規則', /memh2Hint\(b, memh2CkState\(b\)\)/.test(nx) && !/memCheckin|memCancelTap|memEditAsk|dbPut|sb\.rpc/.test(nx));
 ok('下一堂課卡：待付款改淺色底＋鎖頭，不會看起來像已確認', /mh2-next\$\{_lk\?' mh2-next-lock':''\}/.test(nx) && /\.m-v2 \.mh2-next\.mh2-next-lock\{background:#EDE8DC/.test(src) && /MEMH2_LOCKIC\}\$\{_lkTxt\}/.test(nx));
+console.log('③ 到期日加粗、自主訓練列每張票一行、訓練紀錄圖示');
+ok('到期日加粗只在手機新版，原本那一行（_dates）原樣留在另一邊', /\(_ex&&typeof mobileV2On==='function'&&mobileV2On\(\)\)\?`<span class="mck-v2-dates">[^`]*<b>\$\{_ex\.replace\(\/-\/g,'\/'\)\}<\/b><\/span>`:`<span class="mck-v2-dates">\$\{_dates\}<\/span>`/.test(src));
+ok('自主訓練列：只在手機新版、只用已篩好的 _selfTk（不另讀資料）', /const _v2rows=\(typeof mobileV2On==='function'&&mobileV2On\(\)&&_selfTk\.length\)/.test(src) && !/dbGetAll|dbGet\(|sb\.rpc/.test(src.slice(src.indexOf('const _v2rows='),src.indexOf('el.innerHTML=`${_v2rows}'))));
+ok('自主訓練列：剩點與票券頁同口徑（tkUnlockedLeft）、不限次另寫、原到期日', /tkUnlimited\(t\)\?'不限次':`剩 \$\{Math\.max\(0,tkUnlockedLeft\(t\)\)\} 點`/.test(src) && /\$\{_ex\?_md\(_ex\)\+' 到期':'無期限'\}/.test(src));
+ok('自主訓練列：最多 3 張，其餘「另 N 張」', /_selfTk\.slice\(0,3\)/.test(src) && /另 \$\{_rest\} 張/.test(src));
+ok('自主訓練列：圓卡那一段原樣（同一串 cards／＋N）', /el\.innerHTML=`\$\{_v2rows\}<span class="mh2-sbl">自主<br>訓練<\/span>\n      <div class="mh2-sbrow">\$\{cards\}/.test(src));
+ok('訓練紀錄圖示只在手機新版換 clipboard，其他照 BN_ICONS', /\(n\.key==='mem_training'&&typeof mobileV2On==='function'&&mobileV2On\(\)\)\?BN_MEM_TRAIN_V2:\(BN_ICONS\[n\.key\]\|\|''\)/.test(src) && /const BN_MEM_TRAIN_V2='<svg[^']*<rect width="8" height="4" x="8" y="2"/.test(src));
+ok('自主訓練列新樣式只掛在手機新版', src.split('\n').filter(l=>l.indexOf('.mh2-sbtk')>=0&&/^[.#h]/.test(l)).every(l=>l.indexOf('html:has(#app-screen.m-v2) #mem-selfbar')===0));
 ok('新樣式全部在 .m-v2 底下', !/^\.mh2-next|^\.mck-v2-can/m.test(src));
 console.log(`\n${pass} 過 / ${fail} 失敗`); process.exit(fail?1:0);
