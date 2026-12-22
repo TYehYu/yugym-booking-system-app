@@ -22,5 +22,10 @@ ok('分期未開通另外寫', /\$\{_lock\?`・未開通 \$\{_lock\} \$\{_u\}`:'
 ok('同行、歷史、不限堂數照舊顯示已銷／總', /mobileV2On\(\)\) && !pt && !dim && !tkUnlimited\(t\) && total>0 && total<999;/.test(src) && /if\(!_v2\) return `<div class="mck-v2-use" title="已銷課堂數／總堂數"><b>\$\{usedCnt\}<\/b><span>\/\$\{total\}<\/span><\/div>`;/.test(src));
 ok('自主訓練寫「點」', /const _u=\(memh2TkKind\(t,typeMap\)==='self'\)\?'點':'堂';/.test(src));
 ok('到期日這輪不改（原版型測試釘住這一行）', /const _dates=_ex \? `\$\{_st\?_st\.replace\(\/-\/g,'\/'\):'—'\} ～ \$\{_ex\.replace\(\/-\/g,'\/'\)\}` : fmtExpire\(null,t\);/.test(src));
+ok('下一堂課卡：待付款判斷與下方課卡同一行（_lk）', (src.match(/const _lk=!!\(b\.pending_contract && !b\.ticket_id\);/g)||[]).length>=2);
+ok('下一堂課卡：待簽約／待繳費字樣與下方課卡同一套', (src.match(/const _lkTxt=_lk\?\(\(typeof bkIsInstHold==='function'&&bkIsInstHold\(b\)\)\?'待繳費':'待簽約'\):'';/g)||[]).length>=2
+  && /\$\{_lkTxt\}・尚未付款，暫時不能簽到<\/span>/.test(nx) && /\$\{_lkTxt\}・尚未付款，暫時不能簽到<\/div>/.test(src));
+ok('下一堂課卡：其他提示走 memh2Hint，不另訂規則', /memh2Hint\(b, memh2CkState\(b\)\)/.test(nx) && !/memCheckin|memCancelTap|memEditAsk|dbPut|sb\.rpc/.test(nx));
+ok('下一堂課卡：待付款改淺色底＋鎖頭，不會看起來像已確認', /mh2-next\$\{_lk\?' mh2-next-lock':''\}/.test(nx) && /\.m-v2 \.mh2-next\.mh2-next-lock\{background:#EDE8DC/.test(src) && /MEMH2_LOCKIC\}\$\{_lkTxt\}/.test(nx));
 ok('新樣式全部在 .m-v2 底下', !/^\.mh2-next|^\.mck-v2-can/m.test(src));
 console.log(`\n${pass} 過 / ${fail} 失敗`); process.exit(fail?1:0);
