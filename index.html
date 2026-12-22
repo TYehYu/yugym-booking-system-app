@@ -18816,8 +18816,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.2224';
-const APP_VERSION_LABEL = 'v261222.2224';
+const APP_VERSION = '261222.2346';
+const APP_VERSION_LABEL = 'v261222.2346';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -55899,32 +55899,34 @@ async function openRevPayPick(pid){
   const p=await dbGet('purchases',pid);
   if(!p){ showToast('找不到收款紀錄'); return; }
   const cur=p.payment_method||'';
-  const btn=k=>`<button type="button" class="btn ${cur===k?'btn-green':'btn-ghost'}" style="flex:1;" onclick="setRevPay('${pid}','${k}')">${REV_PAY_LB[k]}</button>`;
+  const desktop=!isMobileLayout();
+  const btn=k=>`<button type="button" class="btn ${cur===k?'btn-green':'btn-ghost'}" style="flex:1;${desktop?'min-height:44px;font-size:17px;':''}" onclick="setRevPay('${pid}','${k}')">${REV_PAY_LB[k]}</button>`;
   showModal(`<div class="modal-title">付款方式</div>
-    <div style="font-size:12.5px;color:var(--t2);line-height:1.8;margin-bottom:12px;">
-      ${String(p.plan_name||'收款').replace(/</g,'&lt;')}　$${Number(p.deal_amount||0).toLocaleString()}<br>
+    <div style="${desktop?'font-size:16px;color:var(--t2);line-height:1.55;margin-bottom:12px;':'font-size:12.5px;color:var(--t2);line-height:1.8;margin-bottom:12px;'}">
+      ${String(p.plan_name||'收款').replace(/</g,'&lt;')}${desktop?`<div style="font-size:30px;font-weight:800;color:var(--text);">$${Number(p.deal_amount||0).toLocaleString()}</div>`:`　$${Number(p.deal_amount||0).toLocaleString()}<br>`}
       改的是這一筆收款的付款方式，財務報表會跟著更新。</div>
     ${/* 刷卡不列（2026-08-03 使用者指示：沒提供刷卡功能）；REV_PAY_LB 保留 card 供舊資料顯示 */''}
     <div style="display:flex;gap:8px;">${btn('cash')}${btn('transfer')}
-      <button type="button" class="btn ${cur==='split'?'btn-green':'btn-ghost'}" style="flex:1.2;" onclick="openRevPaySplit('${pid}')">現金+匯款</button></div>
-    ${cur==='split'&&p.pay_split?`<div style="margin-top:8px;font-size:12px;color:var(--t2);">目前拆帳：現金 $${(Number(p.pay_split.cash)||0).toLocaleString()}　匯款 $${(Number(p.pay_split.transfer)||0).toLocaleString()}</div>`:''}
+      <button type="button" class="btn ${cur==='split'?'btn-green':'btn-ghost'}" style="flex:1.2;${desktop?'min-height:44px;font-size:17px;':''}" onclick="openRevPaySplit('${pid}')">現金+匯款</button></div>
+    ${cur==='split'&&p.pay_split?`<div style="margin-top:8px;font-size:${desktop?16:12}px;color:var(--t2);">目前拆帳：現金 $${(Number(p.pay_split.cash)||0).toLocaleString()}　匯款 $${(Number(p.pay_split.transfer)||0).toLocaleString()}</div>`:''}
     <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">取消</button></div>`);
 }
 /* 拆帳輸入（2026-08-12）：填現金收多少，其餘自動記匯款 */
 async function openRevPaySplit(pid){
   const p=await dbGet('purchases',pid); if(!p){ showToast('找不到收款紀錄'); return; }
   const total=Number(p.deal_amount)||0;
+  const desktop=!isMobileLayout();
   const curCash=(p.pay_split&&Number(p.pay_split.cash))||'';
   showModal(`<div class="modal-title">現金＋匯款 拆帳</div>
-    <div style="font-size:12.5px;color:var(--t2);line-height:1.8;margin-bottom:12px;">
-      ${String(p.plan_name||'收款').replace(/</g,'&lt;')}　總額 $${total.toLocaleString()}<br>
+    <div style="${desktop?'font-size:16px;color:var(--t2);line-height:1.55;margin-bottom:12px;':'font-size:12.5px;color:var(--t2);line-height:1.8;margin-bottom:12px;'}">
+      ${String(p.plan_name||'收款').replace(/</g,'&lt;')}${desktop?`<div style="font-size:14px;">收款總額</div><div style="font-size:30px;font-weight:800;color:var(--text);">$${total.toLocaleString()}</div>`:`　總額 $${total.toLocaleString()}<br>`}
       輸入其中「現金」收了多少，其餘自動記為匯款。</div>
     <div class="form-row"><label>現金金額</label>
-      <input type="number" id="rvp-cash" min="0" max="${total}" value="${curCash}" placeholder="例如 ${Math.round(total/2)}"
+      <input type="number" id="rvp-cash" ${desktop?'style="font-size:22px;min-height:44px;font-weight:700;"':''} min="0" max="${total}" value="${curCash}" placeholder="例如 ${Math.round(total/2)}"
         oninput="var c=Number(this.value)||0;var t=${total};document.getElementById('rvp-hint').textContent=(c<0||c>t)?'金額要在 0 ～ '+t.toLocaleString()+' 之間':'匯款：$'+(t-c).toLocaleString();"></div>
-    <div id="rvp-hint" style="font-size:12.5px;color:var(--gold-d,#b48a56);font-weight:700;">匯款：$${curCash===''?'—':(total-Number(curCash)).toLocaleString()}</div>
+    <div id="rvp-hint" style="font-size:${desktop?20:12.5}px;color:var(--gold-d,#b48a56);font-weight:700;">匯款：$${curCash===''?'—':(total-Number(curCash)).toLocaleString()}</div>
     <div class="modal-foot"><button class="btn btn-ghost" onclick="openRevPayPick('${pid}')">← 返回</button>
-      <button class="btn btn-green" onclick="setRevPaySplit('${pid}')">確定</button></div>`);
+      <button class="btn btn-green" ${desktop?'style="min-height:44px;font-size:17px;"':''} onclick="setRevPaySplit('${pid}')">確定</button></div>`);
 }
 async function setRevPaySplit(pid){ return onceAct('revpaysp:'+pid, ()=>_setRevPaySplit(pid)); }
 async function _setRevPaySplit(pid){
