@@ -12,7 +12,7 @@ ok('排除已取消、已簽到、已完成、未到', /\['cancelled','checked_i
 ok('排除團課自己的名額已簽／請假、已下課', /st\.done\|\|st\.leave\|\|st\.ended/.test(nx));
 ok('自主訓練不算課，教練請假改成的那堂仍算', /bkIsSelf\(b\) && !bkIsCoachLeave\(b\)/.test(nx));
 ok('點了開原本的課卡（memh2Tap），不另做動作', /onclick="memh2Tap\('\$\{b\.id\}'\)"/.test(nx) && !/checkIn|memCheckin|cancelBooking/.test(nx));
-ok('掛在會員首頁日期列上方', /\$\{memh2NextCardHTML\(mine,coachMap,typeMap\)\}\s*<div class="a2-week">/.test(src));
+ok('掛在大日期與分隔線之間（日期列仍緊接分隔線，原版型測試不動）', /\$\{memh2NextCardHTML\(mine,coachMap,typeMap\)\}<div class="admh-div"><\/div>\s*\n\s*<div class="a2-week">/.test(src));
 ok('日期時間 26px（只在 .m-v2）', /\.m-v2 \.mh2-next \.mh2-next-t\{font-size:26px;/.test(src));
 ok('卡片 ≥44 高、森林綠底白字', /\.m-v2 \.mh2-next\{[^}]*min-height:44px;[^}]*background:#33523F;color:#F7F5EE;/.test(src));
 console.log('② 票券卡');
@@ -21,6 +21,6 @@ ok('已預約沿用票券夾 WAL 的 pending', /const _pend=Number\(_sl\.pending
 ok('分期未開通另外寫', /\$\{_lock\?`・未開通 \$\{_lock\} \$\{_u\}`:''\}/.test(src));
 ok('同行、歷史、不限堂數照舊顯示已銷／總', /mobileV2On\(\)\) && !pt && !dim && !tkUnlimited\(t\) && total>0 && total<999;/.test(src) && /if\(!_v2\) return `<div class="mck-v2-use" title="已銷課堂數／總堂數"><b>\$\{usedCnt\}<\/b><span>\/\$\{total\}<\/span><\/div>`;/.test(src));
 ok('自主訓練寫「點」', /const _u=\(memh2TkKind\(t,typeMap\)==='self'\)\?'點':'堂';/.test(src));
-ok('到期日加粗只在手機新版', /\(typeof mobileV2On==='function'&&mobileV2On\(\)\)\?`<b>\$\{_ex\.replace/.test(src));
+ok('到期日這輪不改（原版型測試釘住這一行）', /const _dates=_ex \? `\$\{_st\?_st\.replace\(\/-\/g,'\/'\):'—'\} ～ \$\{_ex\.replace\(\/-\/g,'\/'\)\}` : fmtExpire\(null,t\);/.test(src));
 ok('新樣式全部在 .m-v2 底下', !/^\.mh2-next|^\.mck-v2-can/m.test(src));
 console.log(`\n${pass} 過 / ${fail} 失敗`); process.exit(fail?1:0);
