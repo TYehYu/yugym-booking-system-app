@@ -18476,6 +18476,17 @@ html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-pre
 .drj-delta{margin-inline-start:auto;font-variant-numeric:tabular-nums;color:var(--t1)}
 .drj-plan,.drj-meta{font-size:13px;color:var(--t2)}
 .drj-note{font-size:14px;margin:5px 0;white-space:pre-wrap}
+.drj-row.drj-result{background:var(--card);}
+.drj-row .drj-key{margin:5px 0 2px;font-size:24px;font-weight:800;color:var(--green);line-height:1.4;overflow-wrap:anywhere}
+.drj-key strong{font-size:28px;font-variant-numeric:tabular-nums}
+.drj-range{font-size:17px;font-weight:700;color:var(--t1);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.drj-range .drj-to{color:var(--green)}
+.drj-warning{font-size:14px;font-weight:700;color:var(--danger);margin-top:4px}
+.drj-result-foot{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:6px}
+.drj-result-foot details{max-width:100%;min-width:0;color:var(--t2)}
+.drj-result-foot details[open]{flex-basis:100%}
+.drj-result-foot summary{cursor:pointer;font-size:13px;color:var(--green);font-weight:700;padding:5px 0;min-height:32px}
+.drj-result-foot .drj-note{overflow-wrap:anywhere}
 .drj-close{min-height:44px}.drj-modal .modal-foot{margin-top:12px}
 </style>
 </head>
@@ -18788,8 +18799,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.1812';
-const APP_VERSION_LABEL = 'v261222.1812';
+const APP_VERSION = '261222.1816';
+const APP_VERSION_LABEL = 'v261222.1816';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -87112,6 +87123,24 @@ function finRefMonthMove(d){
   window._finRefMonth=`${nd.getFullYear()}-${String(nd.getMonth()+1).padStart(2,'0')}`;
   finRefunds();
 }
+/* Desktop course log presentation only. Unknown / changed notes are always shown in full. */
+function finRefResultSummary(l){
+  if(l?.action!=='adjust') return null;
+  const note=String(l.note||'');
+  const ext=note.match(/^展延一次：([0-9]{4}-[0-9]{2}-[0-9]{2})\s*→\s*([0-9]{4}-[0-9]{2}-[0-9]{2})（([1-9][0-9]*)\s*天，同原方案期限）；依合約展延之課程不得申請退費$/);
+  if(ext){
+    const valid=s=>{const d=new Date(s+'T00:00:00.000Z');return !isNaN(d)&&d.toISOString().slice(0,10)===s?d.getTime():NaN;};
+    const days=Number(ext[3]);
+    if(Number.isSafeInteger(days)&&(valid(ext[2])-valid(ext[1]))/86400000===days) return {type:'extend',label:'效期展延',days,from:ext[1],to:ext[2]};
+  }
+  const conv=note.match(/^新票轉正整理：轉正 ([0-9]+) 堂、分期保留 ([0-9]+) 堂、取消 ([0-9]+) 堂$/);
+  if(conv){
+    const amounts=conv.slice(1).map(Number);
+    if(amounts.every(Number.isSafeInteger)&&amounts.some(n=>n>0))return {type:'convert',label:'新票轉正',amounts};
+  }
+  return null;
+}
+
 function finRefOpenDeskDay(ds,D,list,trigger,returnLabel='返回日曆'){
   const e=escH;
   const rows=list.map(l=>{
@@ -87119,12 +87148,17 @@ function finRefOpenDeskDay(ds,D,list,trigger,returnLabel='返回日曆'){
     const d=new Date(l.created_at||'');
     const hm=isNaN(d)?'—':new Date(d.getTime()+8*3600000).toISOString().slice(11,16);
     const delta=l.delta?`<span class="drj-delta">${l.delta>0?'+':''}${e(l.delta)} 堂</span>`:'';
-    return `<article class="drj-row"><div class="drj-main">
+    const result=finRefResultSummary(l);
+    const info=`<div class="drj-meta">${hm}　·　經手：${e(D.staffMap[l.operator]||l.operator||'—')}</div>`;
+    const key=result?.type==='extend'
+      ?`<div class="drj-key">延長 <strong>${e(result.days)}</strong> 天</div><div class="drj-range"><span>${e(result.from.replace(/-/g,'/'))}</span><span aria-hidden="true">→</span><span class="drj-to">${e(result.to.replace(/-/g,'/'))}</span></div><div class="drj-warning">⚠ 展延課程不可申請退費</div>`
+      :result?.type==='convert'
+      ?`<div class="drj-key">${result.amounts.map((n,i)=>n?['轉正','分期保留','取消'][i]+' <strong>'+e(n)+'</strong> 堂':'').filter(Boolean).join('　・　')}</div>`:'';
+    return `<article class="drj-row${result?' drj-result':''}"><div class="drj-main">
        <strong>${e(D.memMap[tk.member_id]||'—')}</strong>
-       <span class="tag ${l.action==='refund'?'tag-danger':'tag-warn'}">${l.action==='refund'?'退回':'調整'}</span>${delta}</div>
+       <span class="tag ${l.action==='refund'?'tag-danger':'tag-warn'}">${result?e(result.label):l.action==='refund'?'退回':'調整'}</span>${delta}</div>
        <div class="drj-plan">${e(tk.plan_name||'—')}</div>
-       <div class="drj-note">${e(l.note||'—')}</div>
-       <div class="drj-meta">${hm}　·　經手：${e(D.staffMap[l.operator]||l.operator||'—')}</div>
+       ${result?`${key}<div class="drj-result-foot">${info}<details><summary>查看完整紀錄</summary><div class="drj-note">${e(l.note||'—')}</div></details></div>`:`<div class="drj-note">${e(l.note||'—')}</div>${info}`}
      </article>`;
   }).join('');
   const session=SESSION, page=CUR_PAGE;
