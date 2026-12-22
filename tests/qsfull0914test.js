@@ -97,7 +97,7 @@ ok('★★ 只吃 .qs-mtop 這一支，行事曆與 msb-sheet 的時段維持單
    ⚠ 最多兩列：VN.multi 是空字串（多功能是預設場地，刻意不標）。 */
 console.log('\n⑥ 一個時段有幾個場地有空就畫幾列（2026-09-22）');
 ok('★★★ 探測階段多算一份 vlist（每個時段哪些場地有空）',
-   /const vlist=\{\};/.test(src) && /return \{free,vids,tmFree,vlist,bh:_bh\};/.test(src));
+   /const vlist=\{\};/.test(src) && /return \{free,vids,tmFree,vlist,bh:_bh,busy\};/.test(src));   // 2026-12-22 多帶 busy（自己這時有課）
 ok('★★★ 用的是 msbPickSlot 那三顆場地鈕同一套判準（validateBooking 帶 venue_pref）',
    /venue_pref:vid\};\s*\n\s*return \(await validateBooking\(pb,s\.date,minToTime\(m\),60\)\) \? null : vid;/.test(src));
 ok('★★ 不自己數佔用的理由寫在原地（教室還有團課前清場那條規則）',
