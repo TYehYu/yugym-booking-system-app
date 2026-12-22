@@ -15,11 +15,11 @@ ok('排班表：mobileV2On() 而且不是從員工管理帶範圍進來', /if\(t
 ok('值班時段：mobileV2On()', /if\(typeof mobileV2On==='function' && mobileV2On\(\)\)\{ mv2DutyDay\(\); return; \}/.test(src));
 console.log('\n③ 員工表現：只有堂數');
 const perf=blk.slice(blk.indexOf('PAGES.mgr_perf=async function(){'));
-ok('只給店長、管理員', /if\(!\(SESSION && \(SESSION\.role==='admin'\|\|SESSION\.is_manager\)\)\)/.test(perf));
+ok('只給主管、管理員', /if\(!\(SESSION && \(SESSION\.role==='admin'\|\|SESSION\.is_manager\)\)\)/.test(perf));
 ok('沿用 staffMonthStats 的堂數', /await staffMonthStats\(coaches, ym\)/.test(perf));
 ok('不畫金額、續約、時數（主管讀不到收款與別人的打卡）', !/\.net\b|\.renew\b|\.hours\b|\$\{s\.net|NT\$/.test(perf));
 console.log('\n④ 主管看別人的課只能看');
-ok('別人的課：只有店長是按鈕，一般教練照舊不能點', /\(SESSION && SESSION\.is_manager\)\n\s*\/\*[^*]*\*\/\n\s*\? `<button type="button" class="mv2-card other other-tap/.test(src) && /: `<div class="mv2-card other course-/.test(src));
+ok('別人的課：只有主管是按鈕，一般教練照舊不能點', /\(typeof SESSION!=='undefined' && SESSION && SESSION\.is_manager\)\n\s*\/\*[^*]*\*\/\n\s*\? `<button type="button" class="mv2-card other other-tap/.test(src) && /: `<div class="mv2-card other course-/.test(src));
 ok('不走 openCourseCard（店長在那條路上能改），改開簡易課卡、不給圓鈕', /try\{ await bkCardPop\(el\|\|null, b, ''\); \}/.test(blk) && !/function mv2CalOtherTap[^]*?openCourseCard\(/.test(blk.slice(0, blk.indexOf('function mv2CalOwnTap'))));
 ok('拿掉備註鈕和標題卡的「調整課程」', /querySelectorAll\('\.ash-mnote'\)\.forEach\(x=>x\.remove\(\)\)/.test(blk) && /\[onclick\^="ashEditAsk\("\]/.test(blk));
 ok('點自己的課把唯讀關回來', /function mv2CalOwnTap\(id, el\)\{ if\(SESSION && SESSION\.is_manager\) window\._coachReadonly=false; wtlCardClick\(id, el\); \}/.test(blk));
