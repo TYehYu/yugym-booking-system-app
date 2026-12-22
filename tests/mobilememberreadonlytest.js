@@ -33,7 +33,7 @@ ok('自主訓練列：只在手機新版、只用已篩好的 _selfTk（不另�
 ok('自主訓練列：剩點與票券頁同口徑（tkUnlockedLeft）、不限次另寫、原到期日', /tkUnlimited\(t\)\?'不限次':`剩 \$\{Math\.max\(0,tkUnlockedLeft\(t\)\)\} 點`/.test(src) && /\$\{_ex\?_md\(_ex\)\+' 到期':'無期限'\}/.test(src));
 ok('自主訓練列：一張直接一行；兩張以上先收成摘要、點了展開（只切 class，不重抓）', /if\(_selfTk\.length===1\) return/.test(src) && /onclick="window\._mh2SbOpen=!window\._mh2SbOpen;this\.parentElement\.classList\.toggle\('open',window\._mh2SbOpen\);[^"]*memSelfBarFit\(\);"/.test(src) && /mh2-sbtk-sum\{width:100%;min-height:44px;/.test(src));
 ok('自主訓練列：圓卡那一段原樣（同一串 cards／＋N）', /el\.innerHTML=`\$\{_v2rows\}<span class="mh2-sbl">自主<br>訓練<\/span>\n      <div class="mh2-sbrow">\$\{cards\}/.test(src));
-ok('訓練紀錄圖示只在手機新版換 clipboard，其他照 BN_ICONS', /\(n\.key==='mem_training'&&typeof mobileV2On==='function'&&mobileV2On\(\)\)\?BN_MEM_TRAIN_V2:\(BN_ICONS\[n\.key\]\|\|''\)/.test(src) && /const BN_MEM_TRAIN_V2='<svg[^']*<rect width="8" height="4" x="8" y="2"/.test(src));
+ok('訓練紀錄圖示只在手機新版換 clipboard，其他照 BN_ICONS', /if\(typeof mobileV2On==='function'&&mobileV2On\(\)\)\n    bn\.querySelectorAll\('\.bn-item\[data-key="mem_training"\] \.bn-ic'\)\.forEach\(e=>\{ e\.innerHTML=BN_MEM_TRAIN_V2; \}\);/.test(src) && /<span class="bn-ic">\$\{BN_ICONS\[n\.key\]\|\|''\}<\/span>/.test(src) && /const BN_MEM_TRAIN_V2='<svg[^']*<rect width="8" height="4" x="8" y="2"/.test(src));
 ok('自主訓練列新樣式只掛在手機新版', src.split('\n').filter(l=>/^[.#h][^{]*\.mh2-sbtk/.test(l)).every(l=>l.indexOf('html:has(#app-screen.m-v2) #mem-selfbar')===0));
 ok('新樣式全部在 .m-v2 底下', !/^\.mh2-next|^\.mck-v2-can/m.test(src));
 console.log(`\n${pass} 過 / ${fail} 失敗`); process.exit(fail?1:0);
