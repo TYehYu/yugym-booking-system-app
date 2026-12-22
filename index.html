@@ -18921,8 +18921,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.1730';
-const APP_VERSION_LABEL = 'v261222.1730';
+const APP_VERSION = '261223.0203';
+const APP_VERSION_LABEL = 'v261223.0203';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -74814,11 +74814,17 @@ async function coachHomeV2(){
       if(grp){ const _a=attObj(b), _n=grpLiveHeads(b), _ck=Object.values(_a).filter(v=>v==='checked_in').length;
         l3=_n?`已簽 ${_ck} / ${_n} 人`:''; }
       else if(tk){
-        const _lt=(_tkBkMap[tk.id]||[]).filter(x=>x.date>b.date||(x.date===b.date&&String(x.start_time)>String(b.start_time))).length;
+        /* 「可再約」＝現在還能預約的堂數（2026-12-23 Dot 驗收：原本寫「剩 N 堂」卻是用
+           「總堂數 − 這堂是第幾堂」算的，後面已排的課沒扣、分期未開通的堂數也被當成可用，
+           例：12 堂剩 8、後面已排 3 堂 → 第一張卡寫剩 11，實際只能再約 8；
+               分期總 12、已開通 4、已預約扣 4 → 寫剩 8，實際能再約 0）。
+           ⚠ 沿用預約流程同一支 tkUnlockedLeft（非分期＝sessions_remaining；
+             分期＝min(剩餘, 已開通 − 已用)），不另算一套；不改任何扣堂或開通規則。
+           ⚠ 分期還有沒開通的堂數另外寫出來，不跟可再約混在一起。 */
         const _tot=Number(tk.sessions_total)||0;
-        const _ud=Math.max(0,_tot-(Number(tk.sessions_remaining)||0));
-        const _nth=Math.min(Math.max(1,_ud-_lt), _tot||_ud||1);
-        l3=_tot>=999?'<b>不限堂數</b>':`<b>剩 ${Math.max(0,_tot-_nth)} 堂</b>`;
+        const _can=tkUnlockedLeft(tk);
+        const _lock=tkIsInstall(tk)&&tk.unlocked_sessions!=null ? Math.max(0,_tot-(Number(tk.unlocked_sessions)||0)) : 0;
+        l3=_tot>=999?'<b>不限堂數</b>':`<b>可再約 ${_can} 堂</b>${_lock?`・分期未開通 ${_lock} 堂`:''}`;
       }
       else if(b.trial_name) l3='體驗・不扣堂';
       const _tlOk=tlLoggable(b) && tlCanLog() && tlOwnsBk(b);
