@@ -75,7 +75,7 @@ const names={c1:'SANDY',c2:'MANGO',c3:'BARRY'};
 const COACHES=Object.fromEntries(Object.entries(names).map(([id,name])=>[id,{id,name}]));
 let html='', err=null;
 try{
-  vm.createContext(ctx); vm.runInContext(H+';this.__H=mv2CoachCalHTML;',ctx);
+  vm.createContext(ctx); vm.runInContext(grabFn('cagFabHTML')+';'+H+';this.__H=mv2CoachCalHTML;',ctx);
   const o={allBk:BK,bookings:ALL,isMineBk:b=>b.coach_id==='c1',isGroupBk:b=>b.category==='小班肌力',memMap:{mb1:'陳小安（VIP）',mb2:'林大明'},
     coachObj:COACHES,selDate:D,todayStr:D,AG_START:9,AG_END:22,HOUR_H:64,yOf:t=>(ctx.timeToMin(t)-540)/60*64,nowMin:540,addLayer:'<div class="cag-addlayer"></div>'};
   vm.runInContext('_mv2CalMode="day"',ctx);
