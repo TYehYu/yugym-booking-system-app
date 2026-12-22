@@ -25,7 +25,7 @@
 
 ---
 
-- **這個分支 `claude/mobile-qa-batch1-rc` 只給點驗，不要合併、不要推到 master。** 內容＝PR #9（`claude/mobile-qa-batch1`，v261222.1813）＋這個資料夾＋停用的 `config.js`。
+- **這個分支 `claude/mobile-qa-batch1-rc` 只給點驗，不要合併、不要推到 master。** 內容＝PR #9（`claude/mobile-qa-batch1`，v261222.1818）＋這個資料夾＋停用的 `config.js`。
 - `config.js` 不含任何資料庫設定；直接雙擊 `index.html` 只會看到紅色停止畫面。
 - `serve-fake.ps1` 在 `%TEMP%\yugym-pr9-fake` 另外組出網站：`index.html` 的 supabase-js 換成 `fake-supabase.js`（假資料層），`config.js` 換成沒有資料庫的版本，`sw.js` 是空的。
 - **完全離線**：`serve-fake.ps1` 組網站時把外部字型（Google Fonts、源泉圓體）、QR 碼套件、LINE SDK 那幾行拿掉（每一行要剛好對到一次才換，對不上就停），並檢查頁首不再有任何對外的 script／link／字型。
