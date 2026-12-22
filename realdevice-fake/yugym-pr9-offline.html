@@ -18771,6 +18771,11 @@ html body .ycl-design[data-d03-calendar] .cal-ev.yslot .yslot-c-main>strong{flex
 .ydr-one-confirm p{font-size:18px;line-height:1.55;overflow-wrap:anywhere;margin:0 0 12px}
 .ydr-one-confirm .ydr-one-ref{color:var(--t2)}
 .ydr-one-confirm .ydr-one-effect{background:var(--card2);border:1px solid var(--bd);border-radius:8px;padding:10px 12px}
+.ydr-one-confirm .ydr-ticket-label{display:block;color:var(--t2);font-size:14px;font-weight:650}
+.ydr-one-confirm .ydr-ticket-name{display:block;font-weight:750;font-size:18px;margin:2px 0 8px}
+.ydr-one-confirm .ydr-count{font-size:32px;font-weight:800;line-height:1.3;color:var(--text);display:block}
+.ydr-one-confirm .ydr-count-label{display:block;color:var(--t2);font-size:14px}
+
 .ydr-one-actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin-top:14px}
 .ydr-one-actions .btn{font-size:17px;line-height:1.3;min-height:44px;white-space:normal}
 .ydr-one-actions .btn:focus-visible{outline:2px solid var(--green);outline-offset:2px}
@@ -18783,6 +18788,15 @@ html body .ycl-design[data-d03-calendar] .cal-ev.yslot .yslot-c-main>strong{flex
 }
 #modal-bg .yda-consequence span{display:block;}
 #modal-bg .yda-invoice-date li:first-child{font-size:16px;font-weight:750;color:var(--text);}
+#modal-bg .ymk-top{padding:14px 16px;background:var(--card2);border:1px solid var(--bd);border-radius:12px;margin:10px 0 14px;color:var(--text)}
+#modal-bg .ymk-key{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#modal-bg .ymk-label{display:block;font-size:14px;font-weight:650;color:var(--t2);line-height:1.35}
+#modal-bg .ymk-amount,#modal-bg .ymk-today{display:block;line-height:1.18;font-weight:800;overflow-wrap:anywhere}
+#modal-bg .ymk-amount{font-size:32px}
+#modal-bg .ymk-today{font-size:25px;margin-top:4px}
+#modal-bg .ymk-original{display:block;font-size:14px;line-height:1.4;margin-top:4px;color:var(--t2)}
+#modal-bg .ymk-who{border-top:1px solid var(--bd);margin:12px 0 0;padding-top:9px;font-size:16px;line-height:1.45;overflow-wrap:anywhere}
+#modal-bg .ymk-note{font-size:15px;line-height:1.45;color:var(--t2);margin:10px 0 6px}
 #modal-bg .yda-void-warning{font-size:16px;font-weight:750;color:var(--danger);}
 
 
@@ -19186,8 +19200,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.1818';
-const APP_VERSION_LABEL = 'v261222.1818';
+const APP_VERSION = '261222.2226';
+const APP_VERSION_LABEL = 'v261222.2226';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -53235,7 +53249,9 @@ async function deskRefundCancelledAsk(trigger,id){
     dialog.setAttribute('aria-labelledby','ydr-one-title');
     dialog.innerHTML=`<h2 id="ydr-one-title">確認特例補退 1 堂</h2>
       <p class="ydr-one-ref"><b>${escH(member?.name||b.trial_name)}</b> · ${escH(b.date)} ${escH(b.start_time)}<br>${escH(b.category||'課程')}</p>
-      <p class="ydr-one-effect"><span class="ydf-hero"><strong>原票券 +1 堂</strong><strong>不退款</strong></span><span class="ydf-secondary">不恢復預約，不改收款與發票。</span></p>
+      <p class="ydr-one-effect"><span class="ydr-ticket-label">原票券</span><strong class="ydr-ticket-name">${escH(tk.plan_name||'原票券')}</strong>
+      <span class="ydr-count-label">目前剩餘堂數（查詢時）</span><strong class="ydr-count">${tk.sessions_remaining!=null&&String(tk.sessions_remaining).trim()!==''&&Number.isInteger(Number(tk.sessions_remaining))&&Number(tk.sessions_remaining)>=0?escH(String(tk.sessions_remaining)):'待核對'}</strong>
+      <span class="ydf-hero"><strong>原票券 +1 堂</strong><strong>不退款</strong></span><span class="ydf-secondary">不恢復預約，不改收款與發票。</span></p>
       <p class="ydr-one-progress" tabindex="-1" role="status" hidden></p>
       <div class="ydr-one-actions">
         <button type="button" class="btn btn-ghost" autofocus>返回</button>
@@ -57039,19 +57055,33 @@ async function openInvMakeup(purId){
   const mem=pur.member_id?await dbGet('members',pur.member_id).catch(()=>null):null;
   window._invMkPur=purId;
   window._invGateBtn='invmk-go';
+  const desktop=!isMobileLayout();
+  const saleStamp=desktop&&pur.created_at?new Date(pur.created_at):null;
+  const saleDate=saleStamp&&Number.isFinite(saleStamp.getTime())
+    ? saleStamp.toLocaleDateString('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'})
+    : '未有紀錄';
+  const purchaseSummary=desktop
+    ? `<section class="ymk-top" aria-label="補開摘要">
+        <div class="ymk-key">
+          <div><span class="ymk-label">開立金額</span><strong class="num ymk-amount">$${amt.toLocaleString()}</strong></div>
+          <div><span class="ymk-label">發票開立日</span><strong class="ymk-today">今天開立</strong><span class="ymk-original">原收款日：${escH(saleDate)}</span></div>
+        </div>
+        <p class="ymk-who"><strong>${escH((mem&&mem.name)||'散客')}</strong>・${escH(pur.plan_name||'消費')}</p>
+      </section>`
+    : `<div style="background:var(--card2);border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.9;margin-bottom:12px;">
+        <div><span style="color:var(--t2);">會員</span>　${escH((mem&&mem.name)||'散客')}</div>
+        <div><span style="color:var(--t2);">項目</span>　${escH(pur.plan_name||'消費')}</div>
+        <div><span style="color:var(--t2);">金額</span>　<b class="num">$${amt.toLocaleString()}</b>
+          　·　${escH(String(pur.created_at||'').slice(0,10).replace(/-/g,'/'))}</div>
+      </div>`;
   showModal(`<div class="modal-title">補開發票</div>
-    <div style="background:var(--card2);border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.9;margin-bottom:12px;">
-      <div><span style="color:var(--t2);">會員</span>　${escH((mem&&mem.name)||'散客')}</div>
-      <div><span style="color:var(--t2);">項目</span>　${escH(pur.plan_name||'消費')}</div>
-      <div><span style="color:var(--t2);">金額</span>　<b class="num">$${amt.toLocaleString()}</b>
-        　·　${escH(String(pur.created_at||'').slice(0,10).replace(/-/g,'/'))}</div>
-    </div>
+    ${purchaseSummary}
     ${invFieldsHTML()}
-    <ul class="mk-pts${!isMobileLayout()?' yda-invoice-date':''}" style="margin-top:10px;">
-      <li>${isMobileLayout()?'開立日期是<b>今天</b>，不是原本的收款日（綠界不能回溯開立）':'<b>今天開立</b>，不能回填原收款日。'}</li>
-      <li>${isMobileLayout()?'開出去就不能改，要改只能作廢或開折讓':'開立後不能改，只能作廢或折讓。'}</li>
-    </ul>
-    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">${isMobileLayout()?'取消':'關閉，不開票'}</button>
+    ${desktop?`<p class="ymk-note">不回填原收款日；開立後只能作廢或折讓。</p>`:`<ul class="mk-pts" style="margin-top:10px;">
+      <li>開立日期是<b>今天</b>，不是原本的收款日（綠界不能回溯開立）</li>
+      <li>開出去就不能改，要改只能作廢或開折讓</li>
+    </ul>`}
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">${desktop?'關閉，不開票':'取消'}</button>
       <button class="btn btn-green" id="invmk-go" onclick="doInvMakeup()">確認開立</button></div>`);
   window._invMembers=(mem?[mem]:[]);
   try{ invSync({paid:true, memberId:(pur.member_id||''), members:(mem?[mem]:[]), defaultOn:true}); }catch(_){}
