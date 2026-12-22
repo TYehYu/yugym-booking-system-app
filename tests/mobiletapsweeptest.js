@@ -11,7 +11,8 @@ const css=(m?m[1]:'').replace(/\/\*[\s\S]*?\*\//g,'');
 const rules=[...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
 ok(rules.length>=40,'enough rules ('+rules.length+')');
 let scoped=true;
-rules.forEach(r=>r[1].split(',').map(x=>x.trim()).filter(Boolean).forEach(sel=>{
+const splitTop=str=>{ const out=[]; let d=0,cur=''; for(const ch of str){ if(ch==='('||ch==='[') d++; if(ch===')'||ch===']') d--; if(ch===','&&d===0){ out.push(cur); cur=''; } else cur+=ch; } out.push(cur); return out; };
+rules.forEach(r=>splitTop(r[1]).map(x=>x.trim()).filter(Boolean).forEach(sel=>{
   if(!(sel.startsWith('#app-screen.m-v2 ')||sel.startsWith('html:has(#app-screen.m-v2) '))){ scoped=false; console.log('  unscoped:',sel); }
 }));
 ok(scoped,'every selector is under the phone-only scope');
@@ -32,6 +33,8 @@ ok(has('.pp-rectab','min-height:44px')&&has('.tkf-btn','min-height:44px'),'detai
 ok(has('.mh2-sbc span','max(12px'),'self-training dates at least 12px');
 ok(!rules.some(r=>/\.mtk(?![-\w])/.test(r[1])),'ticket dots keep their size (would overflow the 35px circle)');
 ok(!rules.some(r=>r[1].includes('tb-lgm')),'logo wordmark untouched');
+ok(has(':is(#modal-bg,#qb-sheet,#tl-sheet) .ms-close','min-width:44px'),'popup close 44');
+ok(has(':is(#modal-bg,#qb-sheet,#tl-sheet) select','min-height:44px'),'popup selects/inputs 44 (punch time)');
 // 自主訓練圓圈
 const fit=src.slice(src.indexOf('function memSelfBarFit(){'),src.indexOf('function memSelfBarFit(){')+2500);
 ok(/const _sbMin=\(typeof mobileV2On==='function'&&mobileV2On\(\)\)\?56:44;/.test(fit),'self bar min 56 on phones only');
