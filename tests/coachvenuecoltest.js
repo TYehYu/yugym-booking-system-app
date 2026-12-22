@@ -95,7 +95,7 @@ ok('★★ 表頭：訓練架 1／2／3、教室，有沒場地的預約時多�
 ok('★★ 教練端不放跑步機', !card('b5'));
 ok('★★ 沒有 venue_unit → 放在「場地未記錄」那欄', /data-unit="4"/.test(card('b6')), card('b6').slice(0,160));
 ok('★ 照 venue_unit 放欄：訓練架 1 → 0、訓練架 2 → 1、教室 → 3', /data-unit="0"/.test(card('b1')) && /data-unit="1"/.test(card('b2')) && /data-unit="3"/.test(card('b4')));
-ok('★★ 自己的課：按鈕、點了照正式版 wtlCardClick 開課卡、顯示會員名（去掉括號）', /^<button/.test(card('b1')) && /onclick="wtlCardClick\('b1',this\)"/.test(card('b1')) && /陳小安/.test(card('b1')) && !/VIP/.test(card('b1')));
+ok('★★ 自己的課：按鈕、點了照正式版 wtlCardClick 開課卡、顯示會員名（去掉括號）', /^<button/.test(card('b1')) && (/onclick="wtlCardClick\('b1',this\)"/.test(card('b1')) || (/onclick="mv2CalOwnTap\('b1',this\)"/.test(card('b1')) && /function mv2CalOwnTap\(id, el\)\{[^}]*wtlCardClick\(id, el\); \}/.test(src))) && /陳小安/.test(card('b1')) && !/VIP/.test(card('b1')));
 ok('★★ 別人的課：照正式版不能點，只寫教練名不寫會員名', /^<div/.test(card('b2')) && !/onclick/.test(card('b2')) && /MANGO/.test(card('b2')) && !/林大明/.test(card('b2')));
 ok('★★ 一堂課只用一個場地（魚太太 12/21）：每筆預約只畫在自己那一欄，沒有「同堂」佔位、沒有跨兩欄', /data-unit="0"/.test(card('b8')) && /data-unit="1"/.test(card('b9')) && !/mv2-sibocc/.test(html) && !/\d 台/.test(html) && !/data-unit="\d\+/.test(html));
 ok('★ 新版不讀同行列（sibling_of）來畫第二台', !/sibling_of/.test(H));
