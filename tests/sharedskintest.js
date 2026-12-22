@@ -88,7 +88,8 @@ console.log('\n⑤ 涵蓋面：這一層一改，哪些頁面會跟著對齊');
   const noCard=pages.filter(p=>{
     const i=src.indexOf('PAGES.'+p+'=');
     const seg=src.slice(i, i+14000);
-    return !/class="card|lpTable\(|showModal\(|class="tag/.test(seg);
+    /* 手機新版（m-v2，2026-12-22）的頁面照通過的手機示範畫，用的是 .mv2home 那一套，不是這批共用元件 —— 不算漏 */
+    return !/class="card|lpTable\(|showModal\(|class="tag|class="mv2home/.test(seg);
   });
   ok('★ 絕大多數頁面都吃得到（沒吃到的很少）', noCard.length<=8, noCard);
 }
