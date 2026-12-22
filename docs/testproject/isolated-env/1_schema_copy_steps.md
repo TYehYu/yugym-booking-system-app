@@ -1,11 +1,10 @@
 # 複製正式庫結構（只有結構，沒有資料）——給魚先森
 
-⚠ 未執行。免費組織和新專案要等魚先森與魚太太核准才建。新專案選東京區、Postgres 17，和正式庫一樣。
+狀態：免費組織 `yugym-test-free`、專案 `yugym-mobile-isolated` 已建（12/22 21:48 確認 Free、東京、PG17）。本頁尚未執行。最小必要範圍見 `MINIMAL_SCOPE.md`；要批准的事集中在 README「待批准事項」。
 正式庫只授權**業主本人唯讀匯出結構**；密碼只留在你自己電腦，不寫進 repo、報告或聊天。
 
-需要（都裝在你自己的電腦）：
-- **Supabase CLI**、**Docker Desktop**（CLI 的匯出指令是在 Docker 裡跑 pg_dump，Docker 要先開著）
-- **psql 17**（Windows：PostgreSQL 官網安裝檔；Mac：`brew install postgresql@17`），裝好 `psql --version` 要看到 17
+工具（12/22 Dot 已在 Mac 上核對，不需再安裝）：Homebrew、Colima（profile `yugym`，取代 Docker Desktop）、Supabase CLI 3.4.0、psql 17.12。
+- 匯出前確認 Colima 在跑：`colima status -p yugym`。若 `supabase db dump` 說找不到 Docker，先執行 `export DOCKER_HOST="unix://$HOME/.colima/yugym/docker.sock"` 再跑。
 - 兩個連線字串：各專案後台右上 **Connect** → **Session pooler**（一般家用網路用這個）。字串裡的 `[YOUR-PASSWORD]` 換成資料庫密碼。
   - 正式庫的資料庫密碼：用你手上原本的。**如果忘了，不要在正式庫按 Reset password**（那是改正式庫），先停下告訴我。
   - 新專案的資料庫密碼：建專案時你自己設的那組。
@@ -26,7 +25,7 @@ supabase db dump --db-url "【正式庫 Session pooler 連線字串】" -f schem
 5. `roles.sql` 裡如果有 `PASSWORD` 字樣，停下告訴我（不要貼內容）。
 
 ## 階段 C：匯入新專案（失敗即停）
-先在**新專案**後台 Database → Extensions 打開兩個擴充：`pg_cron`、`pg_net`（正式庫有用到，結構裡的函式需要它們；只打開不會建立任何排程）。其他擴充新專案本來就有。
+先**不要**開 `pg_cron`、`pg_net`（最小必要原則；共用測試專案也沒開，前端照常可用）。先跑 `0b_empty_check_readonly.sql` 確認是空庫再匯入。若匯入因缺 `cron`／`net` schema 失敗，整份會退回，停下回報，列為待批准事項，不自己開。
 
 ```bash
 psql --single-transaction --variable ON_ERROR_STOP=1 \
