@@ -7,7 +7,9 @@ const g=(a,b)=>{const i=src.indexOf(a);return src.slice(i,src.indexOf(b,i)+b.len
 
 console.log('今日值班：依打卡狀態分流');
 ok('★ 兩格都改叫 chv2DutyTap（原本一律開掃碼視窗）',
-   (src.match(/onclick="chv2DutyTap\(\)"/g)||[]).length===2
+   /* 手機新版首頁（m-v2，2026-12-22）多一條「今日值班」整條按鈕，也走 chv2DutyTap → 舊版兩格＋新版一條＝3 */
+   (src.match(/onclick="chv2DutyTap\(\)"/g)||[]).length===3
+   && /<button type="button" class="mv2h-duty" id="mv2hDuty" onclick="chv2DutyTap\(\)">/.test(src)
    && /onkeydown="if\(event\.key==='Enter'\|\|event\.key===' '\)\{event\.preventDefault\(\);chv2DutyTap\(\);\}"/.test(src)
    && !/onclick="openStaffScanModal\(\)"[\s\S]{0,200}?admh-kpi admh-rev chv2-dutytap/.test(src));
 
