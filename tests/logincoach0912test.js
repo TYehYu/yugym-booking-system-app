@@ -41,10 +41,13 @@ ok('★ 清單不列目前的主責（換成自己沒有意義）', /c\.id!==b\.
   const run=(bk, all, session)=>{
     let toast='', put=null, painted=0;
     /* fnBody 是從 function 那個字切的，async 掉在前面 —— 要自己補回去（裡面有 await） */
-    const env=new Function('dbGet','dbGetAll','dbPut','showToast','closeModal','navTo','bkCanSub','timeToMin','CUR_PAGE','onceAct',
-      'async '+fnBody('_bkOrbitOwnerSet')+'\nreturn _bkOrbitOwnerSet;')(
-      async()=>bk, async()=>all, async(t,o)=>{put=JSON.parse(JSON.stringify(o));}, t=>{toast=t;}, ()=>{}, ()=>{painted++;},
-      ()=>session!=='coach', s=>Number(String(s).split(':')[0])*60+Number(String(s).split(':')[1]), 'calendar', (k,f)=>f());
+    /* 2026-12-22：衝堂判斷收斂成共用的 coachSlotClash＋coachDayRows（團課換教練／共用防衝堂）——注入真的那兩支；
+       sb＝null 時 coachDayRows 退回 dbGetAll，所以這裡給的 all 仍是判斷的來源。 */
+    const env=new Function('dbGet','dbGetAll','dbPut','showToast','closeModal','navTo','bkCanSub','timeToMin','CUR_PAGE','onceAct','sb','tbl','bkHoldExpired',
+      fnBody('coachSlotClash')+'\nasync '+fnBody('coachDayRows')+'\nasync '+fnBody('_bkOrbitOwnerSet')+'\nreturn _bkOrbitOwnerSet;')(
+      /* 每次回一份新的（原本回同一個物件，第一輪寫入後 base 就被改成新教練，第二輪變成「沒換人」） */
+      async()=>JSON.parse(JSON.stringify(bk)), async()=>all, async(t,o)=>{put=JSON.parse(JSON.stringify(o));}, t=>{toast=t;}, ()=>{}, ()=>{painted++;},
+      ()=>session!=='coach', s=>Number(String(s).split(':')[0])*60+Number(String(s).split(':')[1]), 'calendar', (k,f)=>f(), null, t=>t, ()=>false);
     return env(bk.id,'C-NEW').then(()=>({toast,put,painted}));
   };
   const base={id:'B1',date:'2026-09-18',start_time:'20:00',duration:60,coach_id:'C-OLD',substitute_coach_id:'C-SUB'};
