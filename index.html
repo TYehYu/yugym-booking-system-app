@@ -18771,8 +18771,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261222.0032';
-const APP_VERSION_LABEL = 'v261222.0032';
+const APP_VERSION = '261222.1355';
+const APP_VERSION_LABEL = 'v261222.1355';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -22290,7 +22290,7 @@ async function submitStaffSetup(id){
   const host=document.getElementById('invite-screen'); if(host) host.remove();
   enterApp();
 }
-async function doLogout(){ ashReturnInvalidate(null); d03Visual.clear(); window._loggingOut=true;
+async function doLogout(){ ashReturnInvalidate(null); d03Visual.clear(); window._loggingOut=true; try{ mbkReset(); }catch(_){}
   /* 登出要把本機存的那份資料清掉（2026-08-04）：那是「這個登入者看得到的資料」，
      下一個人（可能是別的角色）不該在這台裝置上留有前一個人的快取。 */
   try{ await cacheWipe(); }catch(_){}
@@ -24335,6 +24335,128 @@ window.addEventListener('resize', ()=>{
   try{ inkApply(); }catch(_){}
 });
 window.addEventListener('orientationchange', ()=>{ setTimeout(()=>{ try{ inkApply(); }catch(_){} },200); });
+/* ══ 手機返回鍵／返回手勢（2026-12-22 手機驗收 高2） ══
+   原本程式裡沒有任何 pushState／popstate：換分頁、開課卡、開彈窗都不會在瀏覽器歷史留紀錄，
+   所以按安卓返回鍵、iPhone 從左邊緣右滑、或 LINE 內建瀏覽器的返回，會整個離開系統
+   （LINE 直接關頁、加到桌面的 App 跳回桌面）。
+
+   做法：只在手機版面＋已登入時，於目前這筆歷史上面多墊一筆「返回守衛」。
+   使用者按返回 → 瀏覽器退回底下那筆 → popstate → 我們自己決定：
+     1. 有彈窗／抽屜／課卡開著 → 關掉最上面那一層（MBK_LAYERS 表，取 z-index 最高、同高取後掛上的）
+     2. 沒有，但之前換過分頁 → 回上一個分頁（_mbk.stack）
+     3. 都沒有（停在首頁） → 真的離開（再 history.back() 一次）
+   處理完還有東西可退，就再墊一筆守衛。
+   ⚠ 只改「按返回會怎樣」，不改任何頁面、彈窗本身的行為；關閉一律呼叫各彈窗原本的關閉函式。
+   ⚠ 桌機（含教練桌機 coach-wide、櫃台 mc-mode）不墊守衛，瀏覽器返回照舊。
+   ⚠ 關掉要改 MOBILE_BACK=false 再發布一次。 */
+const MOBILE_BACK=true;
+const _mbk={armed:false, stack:[], restoring:false};
+function mbkOn(){
+  try{ return MOBILE_BACK && !!SESSION && !window._loggingOut && typeof isMobileLayout==='function' && isMobileLayout(); }
+  catch(_){ return false; }
+}
+/* 各角色的首頁＝手機底部導覽第一顆（跟 enterApp 的落點同一套） */
+function mbkHome(){
+  try{
+    const r=SESSION&&SESSION.role;
+    const it = r==='admin'?MOBILE_ADMIN_NAV : r==='coach'?mobileCoachNavItems() : r==='front_desk'?MOBILE_FRONTDESK_NAV : (NAV[r]||[]);
+    return (it&&it[0]&&it[0].key)||null;
+  }catch(_){ return null; }
+}
+/* 返回時要先關的層：[選擇器, 關閉方式]。關閉方式一律走各自原本的關閉函式。
+   ⚠ 新增會蓋住畫面的彈窗／抽屜時，記得來這裡加一筆，否則按返回會直接換頁（彈窗留著）。 */
+const MBK_LAYERS=[
+  ['#bkask-ov', el=>el.click()],                                   // 確認小窗：點背景＝取消（resolve false）
+  ['dialog[open]', el=>el.dispatchEvent(new Event('cancel',{cancelable:true}))],
+  ['#sign-full', ()=>signFullCancel()],
+  ['#bkfam-ov', el=>{ window._bkFamUser=null; el.remove(); }],
+  ['#mpk-sheet', ()=>mpkSheetClose()],
+  ['#bk-mem-sheet', ()=>closeMemberSheet()],
+  ['#qb-mem-pick', ()=>qbCloseMemberPick()],
+  ['#qb-date-pick', ()=>qbCloseDatePick()],
+  ['#bk-fd', ()=>bkFullDetailClose()],
+  ['#tl-add-sheet', ()=>closeAddExercise()],
+  ['#adp-sheet', ()=>ashDateClose()],
+  ['#admcal-filter', ()=>admCalFilterClose()],
+  ['#admh-mcal', el=>el.remove()],
+  ['#salary-sheet-ov', ()=>closeSalarySheet()],
+  ['#contract-reader', ()=>closeContractReader()],
+  ['#pp-sheet', ()=>ppClose()],
+  ['#modal-bg', ()=>{ if(window._scanInModal){ try{ stopScan(); }catch(_){} } closeModal(); }],
+  ['#day-timeline-modal', ()=>closeDayTimeline()],
+  ['#bk-card-pop', ()=>bkUserClose()],
+  ['#mem-task-pop', ()=>memTaskClose()],
+  ['#qb-sheet', ()=>closeQuickBook()],
+  ['#tl-sheet', ()=>closeTrainingLog()],
+  ['#msb-sheet', ()=>msbExit()],
+  ['#tb-acct-menu.open', ()=>closeAcctMenu()],
+  ['#tb-butler-pop.open', el=>el.classList.remove('open')]
+];
+function mbkVisible(el){
+  if(!el||!el.isConnected) return false;
+  try{ const cs=getComputedStyle(el); if(cs.display==='none'||cs.visibility==='hidden') return false; }catch(_){}
+  return true;
+}
+/* 目前開著、最上面那一層 */
+function mbkTopLayer(){
+  let best=null;
+  for(const [sel,close] of MBK_LAYERS){
+    let els=[]; try{ els=document.querySelectorAll(sel); }catch(_){}
+    for(const el of els){
+      if(!mbkVisible(el)) continue;
+      let z=0; try{ z=parseInt(getComputedStyle(el).zIndex,10)||0; }catch(_){}
+      if(!best || z>best.z || (z===best.z && (best.el.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)))
+        best={el,close,z,sel};
+    }
+  }
+  return best;
+}
+function mbkNeed(){ return !!mbkTopLayer() || _mbk.stack.length>0; }
+function mbkArm(){
+  if(_mbk.armed || !mbkOn()) return;
+  try{
+    history.replaceState(Object.assign({}, history.state||{}, {ygBase:1}), '');
+    history.pushState({ygBack:1}, '');
+    _mbk.armed=true;
+  }catch(_){}
+}
+function mbkSync(){ try{ if(mbkOn() && mbkNeed()) mbkArm(); }catch(_){} }
+function mbkReset(){ _mbk.stack=[]; }
+/* navTo 開頭呼叫：記下「從哪一頁來」 */
+function mbkOnNav(key, gkey){
+  if(!mbkOn() || _mbk.restoring) return;
+  if(!CUR_PAGE || key===CUR_PAGE) return;            // 重繪同一頁（簽到、換日期…）不算換頁
+  if(key===mbkHome()){ _mbk.stack=[]; return; }       // 回到首頁＝重新開始，下一次返回就離開
+  const i=_mbk.stack.findIndex(s=>s.key===key);
+  if(i>=0){ _mbk.stack.length=i; return; }            // 繞回去過的頁：截斷，不越堆越長
+  _mbk.stack.push({key:CUR_PAGE, gkey:CUR_GROUP});
+  if(_mbk.stack.length>20) _mbk.stack.shift();
+}
+function mbkHandleBack(){
+  const top=mbkTopLayer();
+  if(top){ try{ top.close(top.el); }catch(e){ console.warn('返回鍵關閉失敗', top.sel, e); } return true; }
+  if(_mbk.stack.length){
+    const prev=_mbk.stack.pop();
+    _mbk.restoring=true;
+    try{ navTo(prev.key, prev.gkey); }finally{ _mbk.restoring=false; }
+    return true;
+  }
+  return false;
+}
+window.addEventListener('popstate', e=>{
+  const st=e.state||{};
+  if(st.ygBack){ _mbk.armed=true; return; }           // 使用者按了「下一頁」回到守衛
+  if(!_mbk.armed) return;                             // 不是我們墊的那筆
+  _mbk.armed=false;
+  if(!mbkOn()){ try{ history.back(); }catch(_){} return; }   // 已登出／換成桌機：照一般返回走
+  if(mbkHandleBack()){ setTimeout(mbkSync,0); return; }
+  try{ history.back(); }catch(_){}                    // 停在首頁、沒東西可關：真的離開
+});
+/* 有東西開起來就墊守衛：彈窗多半掛在 body 底下，課卡、帳號選單是點了才開 */
+try{
+  new MutationObserver(()=>{ if(!_mbk.armed) setTimeout(mbkSync,0); }).observe(document.body||document.documentElement,{childList:true});
+}catch(_){}
+document.addEventListener('click', ()=>{ if(!_mbk.armed) setTimeout(mbkSync,0); }, true);
 function navTo(key, gkey, returnContext){
   d03Visual.clear(); // D03: remove view ownership before navigation (also denied navigation)
   if(typeof HR08!=='undefined'&&HR08.navGuard&&!HR08.navGuard(key)) return;   /* HR08：留停員工只能進本人頁；既有 session 也會受限（見 HR08 模組） */
@@ -24345,6 +24467,7 @@ function navTo(key, gkey, returnContext){
   if(document.getElementById('tl-sheet')){ try{ closeTrainingLog(); }catch(_){} }
   try{ setTimeout(bkAttSchedule,0); }catch(_){}   // 切頁：舊畫面的等待按鈕不在了就清計時器
   if(key==='more_menu'){ openMoreMenu(); return; }
+  try{ mbkOnNav(key, gkey); }catch(_){}   /* 手機返回鍵：記下從哪一頁來（見 MOBILE_BACK） */
   /* R1：換頁就收掉課卡（含載入中的）並作廢回卡旗標；本次就要換頁，不需要收卡時的原頁重繪 */
   try{ if(key!==CUR_PAGE){ if(window._rosterDirty){ window._rosterDirty=false; window._calDataCache=null; dbCacheClear(['bookings']); } collapseBkCard(); ashBackDrop(null); } }catch(_){}
   /* 教練首頁 V2 的外框樣式（2026-08-21）：頂列米色、底部導覽品牌綠、小管家收進帳號選單。
