@@ -9,7 +9,7 @@ const mem=id=>base.members.find(m=>m.id===id);
 mem('M-3').name='歐陽佳蓉'; mem('M-8').name='司馬晴雯'; mem('M-6').name='上官志遠';
 // 家人使用：黃小美幫媽媽約的 10:00 教練課 → 卡上顯示「黃小美・媽媽」
 base.bookings.forEach(b=>{ if(b.member_id==='M-1'&&b.date===D(0)&&b.start_time==='10:00') b.trial_name='媽媽'; });
-// 票券日期較多：吳大明 TK-2PT 26 堂，補 14 堂已上、8 堂已約
+// 票券日期較多：吳大明 TK-2PT（方案名「教練課 24 堂」，課卡畫面 24 格），補 14 堂已上、8 堂已約
 const tk=base.member_tickets.find(t=>t.id==='TK-2PT'); tk.sessions_remaining=4;
 let k=0; for(let d=-60; d<-2; d+=4){ if(k++>=14) break; base.bookings.push({id:'BKD-P'+d,date:D(d),start_time:'14:00',duration:60,coach_id:'E-C1',member_id:'M-2',ticket_id:'TK-2PT',ticket_type_id:'tt_pt',category:'私人教練',format:'1v1',status:'completed',checked_in_at:at(d,'14:05'),created_by:'E-DESK',created_at:at(d-7,'10:00'),venue_unit:'multi_1'}); }
 for(let d=2; d<=30; d+=4) base.bookings.push({id:'BKD-F'+d,date:D(d),start_time:'14:00',duration:60,coach_id:'E-C1',member_id:'M-2',ticket_id:'TK-2PT',ticket_type_id:'tt_pt',category:'私人教練',format:'1v1',status:'booked',created_by:'E-DESK',created_at:at(-1,'10:00'),venue_unit:'multi_1'});
