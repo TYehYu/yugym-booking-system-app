@@ -11,22 +11,22 @@
   2. 教練（含店長，role 是 coach）手機行事曆改走新的 `mv2CoachCalHTML`：一日場地分欄、「場地未記錄」欄、七日只列自己的課（含代課）、日期列、左右滑換週（`mv2CalSwipeInit`）、`mv2CalPick／Shift／Today／SetMode`。
   3. 讀取相容：沿用 `renderCoachAgenda` 已讀進來的同一批資料，**沒有新增任何讀寫**（diff 裡沒有新的 dbGet／dbPut／RPC）；舊預約沒有場地時放進「場地未記錄」欄，不會消失、也不會算成別人的。
   4. 「＋預約時段」改由 `cagFabHTML()` 一處產生，桌機與手機共用（桌機像素不變，60 張為證）。
-- 精確差異（接在 2358 上）：index.html ＋269／−3、新測試 `coachvenuecoltest.js` 111 行、`coachcaltktest.js` 1 行。
+- 精確差異（接在 2358 上）：index.html ＋268／−3（含版號 2 行）、新測試 `coachvenuecoltest.js` 111 行、`coachcaltktest.js` 1 行。
 - 已驗（0308 預覽 A `claude/preview-6-on-2358` `b9479d9`，沿用不重做）：tests/ 只多 coachvenuecoltest 34／0；375／390／430 一日、七日、舊預約無場地、點開明細、關閉回同一天全過；p6test 24／0；桌機與 iPad 60 張只差時鐘；離線檔五角色開得起來。
 
 ### 批 B：PR #17 手機尺寸優化（**原版** `99b3287` 的內容）
 - 相依：**只靠批 A**（`mobileV2On`、`.m-v2`）。⚠ 現在的分支頭 `9cdab2e` 已經疊在 #13／#14／#15 上，**單獨上要用 0309 預覽 B（`claude/preview-6-17-on-2358` `6e63249`）那份內容**，不是分支頭。
-- 精確差異（對批 A）：一個 `<style id="m-v2-tap-style">` 區塊 66 條、全部 `#app-screen.m-v2` 或 `html:has(#app-screen.m-v2)` 開頭；JS 只有 1 行：自主訓練圓圈在手機新版最小 56（原 44）。新測試 `mobiletapsweeptest.js`、`selfbargrouptest.js` 改 4 行。
+- 精確差異（對批 A）：index.html ＋103／−3（含版號）。一個 `<style id="m-v2-tap-style">` 區塊 66 條、全部 `#app-screen.m-v2` 或 `html:has(#app-screen.m-v2)` 開頭；JS 只有 1 行：自主訓練圓圈在手機新版最小 56（原 44）。新測試 `mobiletapsweeptest.js`、`selfbargrouptest.js` 改 4 行。
 - 已驗（0309 預覽 B）：tests/ 再多 mobiletapsweeptest 24／0；點擊區 <44 從 145 處降到 22、字級 <12px 從 224 降到 73；桌機與 iPad 60 張只差時鐘。
 
 ### 批 C：教練手機課卡純視覺（`claude/mobile-coach-card` `28282bd`）
 - 相依：批 A。不需要 #9、#13–#15（店長在正式版本來就是 `role-coach`，0510 已驗店長也吃得到）。
-- 精確差異：**純 CSS 5 條**，全部 `html:has(#app-screen.m-v2.role-coach) #bk-card-pop` 開頭：時間 28、會員 24、取消（`evo-r1.evo-danger`）獨立一列。新測試 `mobilecoachcardtest.js` 8 條。
+- 精確差異：index.html ＋12／−2（含版號），**純 CSS 5 條**，全部 `html:has(#app-screen.m-v2.role-coach) #bk-card-pop` 開頭：時間 28、會員 24、取消（`evo-r1.evo-danger`）獨立一列。新測試 `mobilecoachcardtest.js` 8 條。
 - 已驗：0510、0720、0820 三份預覽；業主、櫃檯不吃（仍 14.5px、取消圓鈕 62 寬）。
 
 ### 批 D：會員手機唯讀呈現（`claude/mobile-member-readonly` `9a9567a`）
 - 相依：批 A。**不需要 #9**：在 0413／0640 預覽（沒有 #9）與 0820 整合（有 #9）都驗過，合併只有版號衝突，兩邊數字一致。
-- 精確差異：index.html ＋157／−6，CSS 24 條（全部 `.m-v2` 或 `html:has(#app-screen.m-v2)`），JS 只在 `mobileV2On()` 成立時才走：
+- 精確差異：index.html ＋123／−6（含版號），CSS 24 條（全部 `.m-v2` 或 `html:has(#app-screen.m-v2)`），JS 只在 `mobileV2On()` 成立時才走：
   - `memh2NextCardHTML`（新）＋`memh2HTML` 插一行：下一堂課卡；待簽約／待繳費判斷與字樣和下方課卡同兩行、提示走 `memh2Hint`。
   - `renderMemTickets`：手機新版票券右上「剩 N 堂可預約／已預約／未開通」（`tkUnlockedLeft`、`WAL.pending`）、到期日 `<b>`；原 `_dates` 那行原樣留在非手機那邊。
   - `memSelfBarSync`：底部自主訓練列加 `_v2rows`（方案｜剩 N 點｜到期；多張收摘要、限高可捲；未開始寫起訖或「M/D 起・未生效」），只用原本 `_selfTk`。
@@ -39,7 +39,7 @@
   - **E1**（不靠 #9）：員工名單色塊→左色條（CSS 6 條）、櫃檯票券方案「要改方案請找業主」（`PAGES.fd_plans` 加 2 行）。
   - **E2**（#9 之後）：會員搜尋剩幾堂 22px／電話 12.5px（`renderMemQuickResult`，照 #9 的項目只放大數字）。
   - 拆分只是把同一份改動分兩次提交，內容不變；要拆時再照 Dot 指示做。
-- 精確差異：index.html ＋34／−6，CSS 11 條，JS 只在 `mobileV2On()`；沒有新增讀寫。新測試 `mobileadminreadonlytest.js` 7 條（整合版照 #9 改寫）。
+- 精確差異：index.html ＋28／−6（含版號），CSS 11 條，JS 只在 `mobileV2On()`；沒有新增讀寫。新測試 `mobileadminreadonlytest.js` 7 條（整合版照 #9 改寫）。
 
 ### 其他手機 PR（照業主 12/22 定的順序，這份不改）
 #9 → #4 → #11、#12 → #6、#13、#14、#15 → #17 → #16。批 C、D、E1 可以接在 #6（或 #17）後面任何一個位置；E2 一定在 #9 之後。
