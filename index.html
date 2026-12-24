@@ -90045,7 +90045,7 @@ if(typeof _pglWrap==='function'){
    ⚠ 只在手機版面（≤600px、或橫式高 ≤520px）、登入後的 App 畫面。桌機、iPad、登入／申辦／
      邀請／綁定頁都不放護欄，行為與原本一樣。
    ⚠ Chrome 會跳過「使用者還沒操作就推進去」的歷史，所以護欄在第一次點按後才放。 */
-const MBK={armed:false,stack:[],home:null,popping:false,exitT:null,reset:false};
+const MBK={armed:false,stack:[],home:null,popping:false,exitT:null,reset:false,obs:null};
 function mbkOn(){
   try{
     if(!SESSION||document.body.classList.contains('mc-mode')) return false;
@@ -90066,7 +90066,23 @@ function mbkArm(){ if(!MBK.armed && !MBK.exitT && mbkOn()) mbkPush(); }
 function mbkCancelExit(){
   if(!MBK.exitT) return;
   clearTimeout(MBK.exitT); MBK.exitT=null;
+  try{ if(MBK.obs) MBK.obs.disconnect(); }catch(_){}
+  try{ const t=document.getElementById('toast'); if(t&&t.textContent==='再按一次返回鍵離開') t.classList.remove('show'); }catch(_){}   // 提示一起收掉，免得誤以為還在等離開
   if(!MBK.armed && mbkOn()) mbkPush();
+}
+/* 等待離開的 2 秒內才盯畫面：任何 DOM 變動（新增節點、class／style 改變，例如抽屜加 open、
+   時間軸改成顯示）只要讓「有可關的視窗」成立、或 body 多出新的一層，就取消離開。 */
+function mbkWatchExit(){
+  try{
+    if(!MBK.obs) MBK.obs=new MutationObserver(ms=>{
+      if(!MBK.exitT) return;
+      for(const m of ms) for(const n of m.addedNodes||[]){
+        if(n.nodeType===1 && n.parentNode===document.body && n.id && n.id!=='toast'){ mbkCancelExit(); return; }
+      }
+      try{ if(mbkTopLayer()) mbkCancelExit(); }catch(_){}
+    });
+    MBK.obs.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style']});
+  }catch(_){}
 }
 /* 登入、角色預覽切換：換角色就清空返回紀錄，下一次換頁也不把上一個角色的頁記進來 */
 function mbkReset(home){
@@ -90098,13 +90114,16 @@ function mbkLocked(root){
   if(!root) return false;
   if(root.querySelector('#ct-sign,#ap-sig,#ct-sign-full')) return true;   // 簽名中
   if(root.querySelector('.cx-busy')) return true;                         // cxBusy 處理中
-  return Array.from(root.querySelectorAll('button[disabled],button[aria-busy="true"]'))
-    .some(b=>/處理中|儲存中|送出中|付款中|上傳中/.test(b.textContent||''));
+  /* 各流程送出時把按鈕鎖住並改成「○○中…」（預約中、儲存中、收款中、套用中…近 40 種），
+     統一看「鎖住的按鈕上寫著『中…』」，不逐一列字 */
+  return Array.from(root.querySelectorAll('button[disabled],button[aria-busy="true"],[aria-disabled="true"]'))
+    .some(b=>/中(…|\.\.\.)/.test(b.textContent||''));
 }
 /* 最上層的視窗／抽屜：依實際 z-index 比高低（一樣高時後加進來的在上面） */
 function mbkTopLayer(){
   const C=[];
-  const add=(el,close,lock)=>{ if(el&&el.isConnected&&el.getClientRects().length) C.push({el,close,lock:!!lock}); };
+  /* 每一層都套同一套處理中檢查（mbkLocked）—— 不只一般彈窗 */
+  const add=(el,close,lock)=>{ if(el&&el.isConnected&&el.getClientRects().length) C.push({el,close,lock:!!lock||mbkLocked(el)}); };
   const $=id=>document.getElementById(id);
   add($('sign-full'),null,true);
   { const cr=$('contract-reader'); if(cr) add(cr,()=>closeContractReader(),mbkLocked(cr)); }
@@ -90156,13 +90175,11 @@ window.addEventListener('popstate',()=>{
     mbkPush(); return;
   }
   showToast('再按一次返回鍵離開',2000);
-  MBK.exitT=setTimeout(()=>{ MBK.exitT=null; if(!MBK.armed && mbkOn()) mbkPush(); },2000);
+  MBK.exitT=setTimeout(()=>{ MBK.exitT=null; try{ if(MBK.obs) MBK.obs.disconnect(); }catch(_){} if(!MBK.armed && mbkOn()) mbkPush(); },2000);
+  mbkWatchExit();
 });
 ['pointerdown','click','touchend','keydown'].forEach(t=>document.addEventListener(t,()=>{ try{ mbkCancelExit(); mbkArm(); }catch(_){} },true));
-/* 程式自己開出來的視窗（例如更新說明、登入逾時）也算「有事發生」：取消離開待確認 */
-try{ new MutationObserver(ms=>{ if(!MBK.exitT) return;
-  for(const m of ms) for(const n of m.addedNodes){ if(n.nodeType===1 && n.id && n.id!=='toast'){ mbkCancelExit(); return; } } })
-  .observe(document.body,{childList:true}); }catch(_){}
+
 // 註冊 PWA service worker（讓網站可加入主畫面、離線可開）
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); });
