@@ -18742,7 +18742,9 @@ html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-pre
     color:inherit;font:inherit;text-align:left;cursor:pointer;display:flex;flex-direction:column;justify-content:center;gap:2px;}
   #mem-selfbar.mh2-sb-ph .sbp-ttl{font-size:15px;font-weight:800;line-height:1.2;}
   #mem-selfbar.mh2-sb-ph .sbp-line{display:flex;align-items:center;gap:8px;font-size:13px;line-height:1.3;white-space:nowrap;opacity:.92;min-width:0;}
-  #mem-selfbar.mh2-sb-ph .sbp-line .sbp-big{font-size:18px;font-weight:800;opacity:1;}
+  #mem-selfbar.mh2-sb-ph .sbp-line .sbp-big{font-size:18px;font-weight:800;opacity:1;white-space:normal;}
+  #mem-selfbar.mh2-sb-ph .sbp-subl{font-size:12.5px;line-height:1.35;opacity:.88;white-space:normal;}
+  #mem-selfbar.mh2-sb-ph .sbp-t.sbp-t2{background:transparent;color:#F7F5EE;border:1px solid rgba(247,245,238,.6);}
   #mem-selfbar.mh2-sb-ph .sbp-line svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s;}
   #mem-selfbar.mh2-sb-ph .sbp-sum[aria-expanded="true"] .sbp-line svg{transform:rotate(180deg);}
   #mem-selfbar.mh2-sb-ph .sbp-book{flex:none;min-height:44px;padding:0 18px;border:0;border-radius:4px;background:#F7F5EE;color:#33523F;font:inherit;font-size:15px;font-weight:800;cursor:pointer;}
@@ -19069,8 +19071,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261224.1900';
-const APP_VERSION_LABEL = 'v261224.1900';
+const APP_VERSION = '261224.1930';
+const APP_VERSION_LABEL = 'v261224.1930';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -78054,23 +78056,49 @@ async function memSelfBarSync(){
        ⚠ 只在手機寬度；iPad、桌機照舊是圓卡列。 */
     let _ph=false; try{ _ph=window.matchMedia('(max-width:600px),(orientation:landscape) and (max-height:520px)').matches; }catch(_){}
     if(_ph){
-      const _left=_selfTk.reduce((s,t)=>s+(tkUnlimited(t)?0:(Number(t.sessions_remaining)||0)),0);
-      const _inf=_selfTk.some(t=>tkUnlimited(t));
-      const _first=_selfTk[0]||null;
-      const _fst=_first&&_first.start_date?String(_first.start_date).slice(0,10):'';
-      const _from=(_fst&&_fst>today)?_fst:today, _fex=_first&&_first.expire_date?String(_first.expire_date).slice(0,10):'';
-      const _sum=(_left||_inf)
-        ? `<b class="sbp-big">${_inf&&!_left?'不限次數':`剩 ${_left} 點${_inf?'＋不限':''}`}</b>${_fex?`<span>最早 ${_md(_fex)} 到期</span>`:''}`
-        : `<span>點數已用完，可改已約好的時段</span>`;
-      const _rows=_selfTk.map(t=>{
+      /* ── 口徑（Dot 12/24 18:30）：數字一律跟上面圓卡同一套 ──
+         ・每張票「可再約」＝ 上面［＋可約］的算法：min(票面剩餘, 總點數−這張票已約幾堂)；不限次卡算「不限」
+         ・已生效（起日 ≤ 今天）才算進「可再約」；還沒生效的另外標「N 點 M/D 起」
+         ・不另算扣點、不改點數或期限；12 顆上限只是圓卡的顯示上限，數字不受它影響 */
+      const _bkOf=t=>booked.filter(b=>String(b.ticket_id||'')===String(t.id)).length;
+      const _tkI=_selfTk.map(t=>{
         const st=t.start_date?String(t.start_date).slice(0,10):'', ex=t.expire_date?String(t.expire_date).slice(0,10):'';
-        const nm=escH(String(t.plan_name||(typeMap[t.ticket_type_id]||{}).name||'自主訓練'));
-        return `<div class="sbp-row"><span class="sbp-n"><span class="sbp-nm">${nm}</span>${st&&st>today?`<i class="sbp-t">${_md(st)} 起</i>`:''}</span><b>${tkUnlimited(t)?'不限':`${Number(t.sessions_remaining)||0} 點`}</b><span class="sbp-e">${ex?`${_md(ex)} 到期`:'無期限'}</span></div>`;
+        const inf=tkUnlimited(t), mn=_bkOf(t);
+        const left=inf?0:Math.max(0, Math.min(Number(t.sessions_remaining)||0, (Number(t.sessions_total)||0)-mn));
+        return {t, st, ex, inf, mn, left, eff:!(st&&st>today), from:(st&&st>today)?st:today};
+      });
+      const _avail=_tkI.filter(x=>x.eff).reduce((s,x)=>s+x.left,0), _effInf=_tkI.some(x=>x.eff&&x.inf);
+      const _fut=_tkI.filter(x=>!x.eff&&(x.left>0||x.inf));
+      const _futN=_fut.reduce((s,x)=>s+x.left,0), _futInf=_fut.some(x=>x.inf);
+      const _futFrom=_fut.map(x=>x.st).sort()[0]||'';
+      const _bkN=booked.filter(b=>b.status==='booked').length;   // 「已約」只算還沒上的（今天已簽到那堂不算）
+      /* 預約鈕＝第一顆［＋可約］的同一組參數：先找已生效、還有可約的票；都沒有才用最早生效的未生效票 */
+      const _tgt=_tkI.find(x=>x.eff&&(x.left>0||x.inf)) || _fut.slice().sort((a,b)=>a.st.localeCompare(b.st))[0] || null;
+      const _canRsAny=booked.some(b=>b.member_id===SESSION.id && b.status==='booked' && b.coach_leave!==true);
+      const _effEx=_tkI.filter(x=>x.eff&&(x.left>0||x.inf)).map(x=>x.ex).filter(Boolean).sort()[0]||'';
+      const _futTxt=(_futN||_futInf)?`${_futInf&&!_futN?'不限次':`${_futN} 點`} ${_md(_futFrom)} 起`:'';
+      let _big, _sub=[];
+      if(_avail||_effInf){
+        _big=_effInf&&!_avail?'可再約：不限次數':`可再約 ${_avail} 點${_effInf?'＋不限':''}`;
+        if(_effEx) _sub.push(`最早 ${_md(_effEx)} 到期`);
+        if(_futTxt) _sub.push(`另 ${_futTxt}`);
+      } else if(_futTxt){
+        _big=`${_futTxt}可約`;
+        const fx=_fut.map(x=>x.ex).filter(Boolean).sort()[0]; if(fx) _sub.push(`${_md(fx)} 到期`);
+      } else {
+        _big=_canRsAny?'點數已用完，可改已約好的時段':'點數已用完';
+      }
+      if(_bkN) _sub.push(`已約 ${_bkN} 堂`);
+      const _sum=`<b class="sbp-big">${_big}</b>`, _subH=_sub.length?`<span class="sbp-subl">${_sub.join('・')}</span>`:'';
+      const _first=_tgt?_tgt.t:null, _from=_tgt?_tgt.from:today, _fex=_tgt?_tgt.ex:'';
+      const _rows=_tkI.map(x=>{
+        const nm=escH(String(x.t.plan_name||(typeMap[x.t.ticket_type_id]||{}).name||'自主訓練'));
+        return `<div class="sbp-row"><span class="sbp-n"><span class="sbp-nm">${nm}</span>${!x.eff?`<i class="sbp-t">${_md(x.st)} 起</i>`:''}${x.mn?`<i class="sbp-t sbp-t2">已約 ${x.mn}</i>`:''}</span><b>${x.inf?'不限':`${x.left} 點`}</b><span class="sbp-e">${x.ex?`${_md(x.ex)} 到期`:'無期限'}</span></div>`;
       }).join('');
       const _open=!!window._mh2SbOpen;
       el.classList.add('mh2-sb-ph');
       el.innerHTML=`<div class="sbp-top">
-          <button type="button" class="sbp-sum" aria-expanded="${_open}" onclick="memSelfBarToggle()"><b class="sbp-ttl">自主訓練</b><span class="sbp-line">${_sum}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></button>
+          <button type="button" class="sbp-sum" aria-expanded="${_open}" onclick="memSelfBarToggle()"><b class="sbp-ttl">自主訓練</b><span class="sbp-line">${_sum}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>${_subH}</button>
           ${_first?`<button type="button" class="sbp-book" onclick="memh2SelfSlots('${_from}','${_fex}')">預約</button>`:''}
         </div>
         <div class="sbp-detail"${_open?'':' hidden'}>${_rows}${_row}</div>`;
