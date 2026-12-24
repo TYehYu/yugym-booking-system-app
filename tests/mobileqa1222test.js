@@ -116,7 +116,7 @@ async function runQuick(opts){
     ok('★★ 不加 border（版面高度與原版相同）', !/border:/.test(css));
   }
   console.log('\n⑦ 介面放大（12/24 Dot：重點數字放大、分組、失敗標題＋圖示，少色、不改規則）');
-  ok('★★ 持有張數數字放大（品牌綠）', /\.mtk-count b\{[^}]*font-size:26px;[^}]*color:var\(--green\)/.test(src));
+  ok('★★ 持有張數數字放大（品牌綠）', /\.mtk-count b\{[^}]*font-size:22px;[^}]*color:var\(--green\)/.test(src));
   ok('★★ 失敗卡：標題 18px＋灰色圖示', /\.load-fail \.lf-t\{font-size:18px;/.test(src) && /\.load-fail \.lf-i\{[^}]*color:var\(--t3\)/.test(src) && /<svg class="lf-i"/.test(src));
   ok('★★ 櫃檯票種分組小標籤，只用綠（教練課）與紅（待核對）', /\.mq-tk\.pt b\{color:var\(--green\);\}/.test(src) && /\.mq-tk\.warn \.mq-tk-l,\.mq-tk\.warn b\{color:var\(--danger\);\}/.test(src)
      && !/\.mq-tk[^{]*\{[^}]*(#[0-9a-fA-F]{3,6}(?!;?\s*\})[^}]*){2,}/.test(''));
