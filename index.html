@@ -23389,9 +23389,10 @@ function enterApp(){
     /* 下拉更新後回到原分頁（2026-08-19 使用者指示：行事曆留在行事曆、報表留在報表） */
     let _ptrBack=null; try{ _ptrBack=sessionStorage.getItem('_admPtrBack'); if(_ptrBack!=null) sessionStorage.removeItem('_admPtrBack'); }catch(_){}
     /* 會員 V2 也走同一套下拉更新（2026-08-22），所以還原原分頁的條件跟著放寬 */
-    try{ MBK.home=(firstItems[0]&&firstItems[0].key)||null; MBK.stack=[]; }catch(_){}   /* 手機返回鍵：本角色首頁 */
+    try{ mbkReset(firstItems[0]&&firstItems[0].key); }catch(_){}   /* 手機返回鍵：本角色首頁、清空返回紀錄 */
     if(_ptrBack && (SESSION.role==='admin'||SESSION.role==='member')){ navTo(_ptrBack); }
     else if(!applyDeepLink() && firstItems[0]) navTo(firstItems[0].key);
+    try{ MBK.reset=false; }catch(_){}
   }
   renderPreviewBar();
 }
@@ -23447,9 +23448,10 @@ function switchPreviewRole(role){
     /* 下拉更新後回到原分頁（2026-08-19 使用者指示：行事曆留在行事曆、報表留在報表） */
     let _ptrBack=null; try{ _ptrBack=sessionStorage.getItem('_admPtrBack'); if(_ptrBack!=null) sessionStorage.removeItem('_admPtrBack'); }catch(_){}
     /* 會員 V2 也走同一套下拉更新（2026-08-22），所以還原原分頁的條件跟著放寬 */
-    try{ MBK.home=(firstItems[0]&&firstItems[0].key)||null; MBK.stack=[]; }catch(_){}   /* 手機返回鍵：本角色首頁 */
+    try{ mbkReset(firstItems[0]&&firstItems[0].key); }catch(_){}   /* 手機返回鍵：本角色首頁、清空返回紀錄 */
     if(_ptrBack && (SESSION.role==='admin'||SESSION.role==='member')){ navTo(_ptrBack); }
     else if(!applyDeepLink() && firstItems[0]) navTo(firstItems[0].key);
+    try{ MBK.reset=false; }catch(_){}
   }
   renderPreviewBar();
   refreshHeaderPunch();
@@ -90043,7 +90045,7 @@ if(typeof _pglWrap==='function'){
    ⚠ 只在手機版面（≤600px、或橫式高 ≤520px）、登入後的 App 畫面。桌機、iPad、登入／申辦／
      邀請／綁定頁都不放護欄，行為與原本一樣。
    ⚠ Chrome 會跳過「使用者還沒操作就推進去」的歷史，所以護欄在第一次點按後才放。 */
-const MBK={armed:false,stack:[],home:null,popping:false,exitT:null};
+const MBK={armed:false,stack:[],home:null,popping:false,exitT:null,reset:false};
 function mbkOn(){
   try{
     if(!SESSION||document.body.classList.contains('mc-mode')) return false;
@@ -90059,17 +90061,45 @@ function mbkPush(){
   }catch(_){ MBK.armed=false; }
 }
 function mbkArm(){ if(!MBK.armed && !MBK.exitT && mbkOn()) mbkPush(); }
+/* 首頁「再按一次離開」的 2 秒內，只要使用者做了任何事（點按、換頁、開出視窗），
+   就取消離開、立刻補回護欄 —— 下一次返回要回到正常的關窗／回前頁，不能直接離開。 */
+function mbkCancelExit(){
+  if(!MBK.exitT) return;
+  clearTimeout(MBK.exitT); MBK.exitT=null;
+  if(!MBK.armed && mbkOn()) mbkPush();
+}
+/* 登入、角色預覽切換：換角色就清空返回紀錄，下一次換頁也不把上一個角色的頁記進來 */
+function mbkReset(home){
+  if(MBK.exitT){ clearTimeout(MBK.exitT); MBK.exitT=null; }
+  MBK.home=home||null; MBK.stack=[]; MBK.reset=true;
+}
 /* navTo 換頁時呼叫（CUR_PAGE 還是舊頁）：記下離開的那一頁 */
 function mbkOnNav(key){
+  if(MBK.reset){ MBK.reset=false; return; }   // 換角色後的第一次換頁：舊角色的頁不記
+  mbkCancelExit();
   if(MBK.popping || !CUR_PAGE || key===CUR_PAGE || !mbkOn()) return;
   if(MBK.stack[MBK.stack.length-1]!==CUR_PAGE) MBK.stack.push(CUR_PAGE);
   if(MBK.stack.length>10) MBK.stack.shift();
 }
+/* 「不能被返回鍵關掉」的狀態 —— 依程式本身的處理中機制判斷，不只看按鈕字：
+   · 全域：讀取／處理遮罩 #ui-busy 顯示中、onceAct 有動作還在跑（_actBusy）、登入逾時窗。
+   · 視窗內：cxBusy 掛的「處理中」列（.cx-busy，會把視窗按鈕全鎖住）、簽名欄（合約／全螢幕／申辦）、
+     以及各流程自己把按鈕鎖成「處理中／儲存中／送出中／付款中／上傳中」的情況。 */
+function mbkBusyGlobal(){
+  try{
+    const ub=document.getElementById('ui-busy');
+    if(ub && ub.style.display!=='none' && ub.getClientRects().length) return true;
+    if(typeof _actBusy==='object' && _actBusy && Object.keys(_actBusy).length) return true;
+    if(document.getElementById('auth-expired')) return true;
+  }catch(_){}
+  return false;
+}
 function mbkLocked(root){
   if(!root) return false;
   if(root.querySelector('#ct-sign,#ap-sig,#ct-sign-full')) return true;   // 簽名中
+  if(root.querySelector('.cx-busy')) return true;                         // cxBusy 處理中
   return Array.from(root.querySelectorAll('button[disabled],button[aria-busy="true"]'))
-    .some(b=>/處理中|儲存中|送出中/.test(b.textContent||''));
+    .some(b=>/處理中|儲存中|送出中|付款中|上傳中/.test(b.textContent||''));
 }
 /* 最上層的視窗／抽屜：依實際 z-index 比高低（一樣高時後加進來的在上面） */
 function mbkTopLayer(){
@@ -90095,7 +90125,7 @@ function mbkTopLayer(){
   { const d=$('day-timeline-modal'); if(d&&d.style.display!=='none'&&d.innerHTML) add(d,()=>closeDayTimeline()); }
   if(document.body.classList.contains('acct-drawer-open')) add($('tb-acct-menu'),()=>closeAcctMenu());
   { const bp=$('tb-butler-pop'); if(bp&&bp.classList.contains('open')) add(bp,()=>bp.classList.remove('open')); }   // 小管家面板
-  if(window._expandedBkEl) add($('bk-card-pop')||window._expandedBkEl,()=>collapseBkCard());
+  if(window._expandedBkEl) add($('bk-card-pop')||window._expandedBkEl,()=>(typeof bkUserClose==='function'?bkUserClose():collapseBkCard()));   // 課卡右上 ✕ 同一支
   if(!C.length) return null;
   const z=el=>{ const v=parseInt(getComputedStyle(el).zIndex,10); return isNaN(v)?0:v; };
   let top=C[0];
@@ -90109,6 +90139,7 @@ window.addEventListener('popstate',()=>{
   if(!MBK.armed) return;            // 不是我們的護欄（桌機、未登入、等待離開的 2 秒內）
   MBK.armed=false;                   // 已退到護欄底下
   if(!mbkOn()) return;
+  if(mbkBusyGlobal()){ showToast('處理中，請稍候',1800); mbkPush(); return; }
   const top=mbkTopLayer();
   if(top){
     if(top.lock) showToast('請用畫面上的按鈕操作',1800);
@@ -90127,7 +90158,11 @@ window.addEventListener('popstate',()=>{
   showToast('再按一次返回鍵離開',2000);
   MBK.exitT=setTimeout(()=>{ MBK.exitT=null; if(!MBK.armed && mbkOn()) mbkPush(); },2000);
 });
-['click','touchend','keydown'].forEach(t=>document.addEventListener(t,()=>{ try{ mbkArm(); }catch(_){} },true));
+['pointerdown','click','touchend','keydown'].forEach(t=>document.addEventListener(t,()=>{ try{ mbkCancelExit(); mbkArm(); }catch(_){} },true));
+/* 程式自己開出來的視窗（例如更新說明、登入逾時）也算「有事發生」：取消離開待確認 */
+try{ new MutationObserver(ms=>{ if(!MBK.exitT) return;
+  for(const m of ms) for(const n of m.addedNodes){ if(n.nodeType===1 && n.id && n.id!=='toast'){ mbkCancelExit(); return; } } })
+  .observe(document.body,{childList:true}); }catch(_){}
 // 註冊 PWA service worker（讓網站可加入主畫面、離線可開）
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); });
