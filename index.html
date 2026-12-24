@@ -2790,6 +2790,11 @@ tr:hover td{background:var(--card2);}
 .empty{text-align:center;padding:40px 20px;color:var(--t3);}
 .empty .em-ic{font-size:32px;margin-bottom:10px;opacity:.4;}
 .empty .em-t{font-size:13px;}
+/* 共用載入失敗卡（2026-12-22，見 loadFailHTML）：主要鈕森林綠白字、點擊區 ≥44px */
+.load-fail{background:var(--card,#fff);border:1px solid var(--bd);border-radius:14px;padding:24px 18px;margin:12px 0;text-align:center;}
+.load-fail .lf-t{font-size:15px;font-weight:700;color:var(--text);}
+.load-fail .lf-s{font-size:13px;line-height:1.6;color:var(--t2);margin-top:6px;}
+.load-fail .lf-btn{margin-top:14px;min-height:44px;min-width:120px;padding:0 22px;border:0;border-radius:10px;background:var(--green);color:#fff;font:inherit;font-size:15px;font-weight:700;cursor:pointer;}
 
 .stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-bottom:20px;}
 .dash-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:18px;align-items:start;}
@@ -3951,6 +3956,9 @@ body.mc-mode #tl-sheet,body.mc-mode #tl-add-sheet{top:60px;}
   padding:15px 17px;margin:0 0 12px;display:flex;flex-direction:column;gap:9px;
   box-shadow:0 1px 2px rgba(0,0,0,.03);}
 .mem-tier-card .mtc-row1{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+/* 我的票券頁頂的持有張數（2026-12-22 取代等級卡；數字用無襯線數字字） */
+.mtk-count{font-size:13px;color:var(--t2);margin:2px 2px 12px;}
+.mtk-count b{font-family:var(--num);font-weight:700;color:var(--text);}
 .mem-tier-card .mtc-sub{font-size:12px;color:var(--t3);}
 .mem-tier-card .mtc-month{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--t2);flex-wrap:wrap;}
 .mem-tier-card .mtc-month b{font-family:var(--num);font-weight:700;color:var(--text);}
@@ -18849,8 +18857,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261223.2235';
-const APP_VERSION_LABEL = 'v261223.2235';
+const APP_VERSION = '261224.0916';
+const APP_VERSION_LABEL = 'v261224.0916';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -19552,7 +19560,9 @@ async function dbBookingsRange(startDate,endDate){
       .gte('date',startDate).lte('date',endDate)
       .order('id',{ascending:true})
       .range(from,from+page-1);
-    if(error){ console.error('dbBookingsRange失敗:',error); break; }
+    /* 讀取失敗要往上拋（2026-12-22 手機驗收高1）：原本 break 會回傳空陣列／半份資料，
+       畫面就照常畫成「這一天沒有課程」、空白行事曆——教練會以為下午沒課。 */
+    if(error){ console.error('dbBookingsRange失敗:',error); throw dbFriendlyError(error,'bookings','讀取'); }
     out.push(...(data||[]));
     if(!data || data.length<page) break;
     from+=page;
@@ -19572,12 +19582,25 @@ async function dbBookingsForCoach(coachId,cols){
       .or(`coach_id.eq.${coachId},substitute_coach_id.eq.${coachId}`)
       .order('id',{ascending:true})
       .range(from,from+page-1);
-    if(error){ console.error('dbBookingsForCoach失敗:',error); break; }
+    if(error){ console.error('dbBookingsForCoach失敗:',error); throw dbFriendlyError(error,'bookings','讀取'); }   // 同上，不可當成 0 筆
     out.push(...(data||[]));
     if(!data || data.length<page) break;
     from+=page;
   }
   return out;
+}
+/* ══ 共用「載入失敗，請重試」卡（2026-12-22 手機驗收高1）══
+   讀不到資料 ≠ 沒有資料。原本好幾頁把讀取失敗當成空陣列，畫面寫「這一天沒有課程」
+   「無有效票券」或一整片空白時間格，教練和櫃檯會照著講錯。
+   ⚠ 一律用這一張卡，不要各頁自己寫一份；重試鈕至少 44px 高（手機規格）。
+   retryJs＝按「重試」要跑的那一行（例如 navTo(CUR_PAGE)），不可含雙引號。 */
+function loadFailHTML(retryJs, detail){
+  const d=String(detail||'').trim();
+  return `<div class="load-fail" role="alert">
+    <div class="lf-t">載入失敗，請重試</div>
+    <div class="lf-s">${d?escH(d):'網路不穩或暫時讀不到資料，這不代表沒有資料。'}</div>
+    ${retryJs?`<button type="button" class="lf-btn" onclick="${retryJs}">重試</button>`:''}
+  </div>`;
 }
 async function dbGetAll(store,opts){
   const key=tbl(store);
@@ -24541,7 +24564,9 @@ function navTo(key, gkey, returnContext){
     if(typeof refreshCalLayers==='function') refreshCalLayers();   // 掛在 body 的滿版行事曆圖層也要跟著重畫（2026-08-01）
   }).catch(e=>{
     console.error('頁面執行錯誤 '+key+':',e);
-    C.innerHTML='<div class="empty"><div class="em-t">資料載入錯誤</div><div style="font-size:11px;margin-top:6px;color:var(--danger);">'+(e&&e.message?e.message:e)+'</div></div>';
+    /* 2026-12-22：改用共用載入失敗卡（同一張卡、帶重試鈕），原因字照樣寫出來 */
+    if(_navSeq!==window._navSeqNo) return;   // 已經換到別頁，不要蓋掉新頁
+    C.innerHTML=loadFailHTML('navTo(CUR_PAGE)', e&&e.message?e.message:String(e||''));
   }).finally(()=>{ clearTimeout(_pglT); if(_pglNav===_pglSeq) hidePageLoading(); });
   if(typeof refreshNavBadges==='function') refreshNavBadges();
   if(typeof renderGreetBar==='function') renderGreetBar();
@@ -39255,14 +39280,25 @@ async function renderCoachAgenda(){
   const _selForRange=parseYmd(window._cagSelDate)||new Date(TODAY);
   const _rgStart=new Date(_selForRange); _rgStart.setDate(_selForRange.getDate()-3);
   const _rgEnd=new Date(_selForRange); _rgEnd.setDate(_selForRange.getDate()+3);
-  let dayRangeBk=[],myAllBk=[];
+  let dayRangeBk=[],myAllBk=[],_bkFail=null;
   /* myAllBk（月曆格cntByDate）實際只用到這5欄——mergeSiblingUnits要id/sibling_of/venue_unit，
      cntByDate的forEach只用date/status，已逐一核對過函式本體，不是憑印象猜的。
      dayRangeBk不縮欄位：它要餵給後面一整段課卡渲染（會員姓名/時間/備註等很多欄位都用得到）。 */
   try{ [dayRangeBk,myAllBk]=await Promise.all([
     dbBookingsRange(ymd(_rgStart),ymd(_rgEnd)),
     dbBookingsForCoach(myId,['id','date','status','sibling_of','venue_unit'])
-  ]); }catch(_){}
+  ]); }catch(e){ _bkFail=e||new Error('讀取失敗'); }
+  /* 預約讀不到就停在這裡（2026-12-22 手機驗收高1）：原本吞掉錯誤、照常畫一整片空白時間格，
+     看起來像這天沒有課。表頭（日期列／一日一週）留著，下面換成共用載入失敗卡。 */
+  if(_bkFail){
+    if(window._cagAgendaGen!==_myAgendaGen) return;
+    const _hdrF=(((SESSION&&SESSION.role==='admin')||window._chvCal)&&!window._admCalHdrOff)
+      ?`<div class="admh-sticky admcal-sticky" style="position:static;">${window._admCalHdr||''}</div>`:'';
+    host.innerHTML=`<div class="cag-wrap" id="cag-wrap">${_hdrF}
+      <div class="cag-body" id="cag-body" style="padding:0 12px;">${loadFailHTML('renderCoachAgenda()', _bkFail.message)}</div></div>`;
+    try{ cagPositionWrap(); }catch(_){}
+    return;
+  }
   const bookings=dayRangeBk;
   if(!window._ttCache){
     const _tt=dbPeek('ticket_types');
@@ -53526,22 +53562,53 @@ async function renderMemQuickResult(){
   const box=document.getElementById('mq-result'); if(!box) return;
   const q=_memQuickQuery.trim().toLowerCase();
   if(!q){ box.innerHTML=`<div class="card" style="padding:30px 20px;text-align:center;color:var(--t3);"><div style="font-size:30px;margin-bottom:8px;">🔍</div><div style="font-size:13px;">輸入姓名或電話開始查詢</div></div>`; return; }
-  const[members,allTk,types]=await Promise.all([dbGetAll('members'),dbGetAll('member_tickets').catch(()=>[]),dbGetAll('ticket_types').catch(()=>[])]);
+  /* 讀取失敗不冒充「無有效票券／尚無紀錄」（2026-12-22 手機驗收高1）——
+     原本票券、票種、預約讀不到都 .catch(()=>[])，櫃檯會照著跟客人說沒有堂數。
+     任何一張讀不到就整塊換成共用載入失敗卡。 */
+  const _q0=_memQuickQuery;
+  let members,allTk,types,allBk;
+  try{
+    [members,allTk,types,allBk]=await Promise.all([dbGetAll('members'),dbGetAll('member_tickets'),dbGetAll('ticket_types'),dbGetAll('bookings')]);
+  }catch(e){
+    if(_q0!==_memQuickQuery || !document.getElementById('mq-result')) return;   // 已經改字或離開這一頁
+    box.innerHTML=loadFailHTML('renderMemQuickResult()', e&&e.message);
+    return;
+  }
+  if(_q0!==_memQuickQuery) return;   // 讀取期間又改了字，交給後一次畫
   const matched=members.filter(m=>(m.name||'').toLowerCase().includes(q)||(m.phone||'').includes(q));
   if(!matched.length){ box.innerHTML=`<div class="card" style="padding:30px 20px;text-align:center;color:var(--t2);">查無符合的會員</div>`; return; }
-  const allBk=await dbGetAll('bookings').catch(()=>[]);
   // 票券彙整（只看可用）
   const today=ymd(TODAY);
-  const typeCatMap=Object.fromEntries(types.map(t=>[t.id,t.category]));
+  /* 堂數照票種分開（2026-12-22 手機驗收高3）：原本只分「團體課」和「其他」，
+     自主訓練點數、運動按摩全部被加進教練課（黃小美教練課 8＋自主 6 → 寫「教練課 14」）。
+     分類看票種類別（見下面 _CAT；第三輪起不再用 tkClass5 從方案名稱猜）。
+     折抵券不是堂數，不列。補課券照舊單獨一格。認不出票種的列「待核對」。 */
+  const typeMap=Object.fromEntries(types.map(t=>[t.id,t]));
   const sumOf=mid=>{
-    const s={pt:0,group:0,makeup:0,any:false};
+    const s={pt:0,group:0,self:0,massage:0,makeup:0,unknown:0,selfInf:false,any:false};
     allTk.forEach(t=>{
       if(t.member_id!==mid) return;
       const usable=t.status==='usable'&&t.sessions_remaining>0&&(!t.expire_date||t.expire_date>=today);
-      if(!usable) return; s.any=true;
-      if(t.source==='makeup'){ s.makeup+=t.sessions_remaining; return; }
-      const cat=typeCatMap[t.ticket_type_id]||'';
-      if(cat==='小班肌力') s.group+=t.sessions_remaining; else s.pt+=t.sessions_remaining;
+      if(!usable) return;
+      if(t.source==='makeup'){ s.any=true; s.makeup+=t.sessions_remaining; return; }
+      /* 2026-12-22 Dot 複驗：
+         ・折抵券先攔（含舊券：票種已不在表上、方案名也沒寫「折抵」，只剩 tt-discount-* 這個 id）
+         ・認不出票種的（票種表查不到，或查得到但不是私人教練）不算教練課，列「待核對」——
+           tkClass5 認不出來時預設回 'pt'，那是給畫顏色用的，不能拿來算堂數。 */
+      const _tt=typeMap[t.ticket_type_id];
+      if(String(t.ticket_type_id||'').indexOf('tt-discount-')===0 || /折抵/.test(t.plan_name||'') || /折抵/.test((_tt&&_tt.name)||'')) return;
+      /* 2026-12-22 Dot 第三輪：只認「票種」本身，不看方案名稱猜 ——
+         票種表查不到的「舊團購優惠方案」名稱含「團」，tkClass5 會把它歸成團課。
+         ・查得到票種：照票種類別歸類（現行與歷史票種都一樣）
+         ・查不到：只有舊的自主訓練 id（self_training／self_friendly）認得，其餘列待核對 */
+      const _CAT={'私人教練':'pt','小班肌力':'group','團體課':'group','自主訓練':'self','運動按摩':'massage'};
+      let k=isSelfPtTicket(t,typeMap)?'self':(_tt?(_CAT[_tt.category]||'unknown'):'unknown');
+      s.any=true;
+      if(k==='unknown'){ s.unknown+=t.sessions_remaining; return; }
+      if(k==='self'){ if(tkUnlimited(t)) s.selfInf=true; else s.self+=t.sessions_remaining; return; }
+      if(k==='group'){ s.group+=t.sessions_remaining; return; }
+      if(k==='massage'){ s.massage+=t.sessions_remaining; return; }
+      s.pt+=t.sessions_remaining;
     });
     return s;
   };
@@ -53562,8 +53629,14 @@ async function renderMemQuickResult(){
   const card=m=>{
     const s=sumOf(m.id);
     const d=TIER_DEFS[effTier(m)]||TIER_DEFS.regular;
+    /* 教練課與團課一定列（櫃檯最常被問的兩種，0 也要看得到）；自主訓練、運動按摩、補課有才列 */
+    const _seg=[`<span style="color:var(--green);font-weight:600;">教練課 ${s.pt}</span>`, `團課 ${s.group}`];
+    if(s.self||s.selfInf) _seg.push(`自主訓練 ${s.selfInf?'不限':s.self}`);
+    if(s.massage) _seg.push(`運動按摩 ${s.massage}`);
+    if(s.makeup) _seg.push(`補課 ${s.makeup}`);
+    if(s.unknown) _seg.push(`<span style="color:var(--danger);font-weight:600;" title="票種無法辨識，請到桌機會員資料核對">待核對 ${s.unknown}</span>`);
     const tk=s.any
-      ? `<span style="color:var(--green);font-weight:600;">教練課 ${s.pt}</span> · 團課 ${s.group} · 補課 ${s.makeup}`
+      ? _seg.map(x=>`<span style="white-space:nowrap;">${x}</span>`).join(' · ')
       : `<span style="color:#c0392b;">無有效票券</span>`;
     const last=lastClassOf(m.id);
     return `<div class="card" style="margin-bottom:10px;padding:16px 18px;">
@@ -66333,7 +66406,8 @@ PAGES.fd_calendar=async function(){
   const all=bookings.filter(b=>b.status!=='cancelled');
   window._fdCalData={all,memMap,coachMap};
   _fdCalMonth=null; _fdCalSel=null;
-  C.innerHTML=head('SCHEDULE','行事曆','點日期看當天預約（唯讀）')+`<div class="card"><div id="fd-cal"></div></div>`;
+  /* 2026-12-22 使用者定案：櫃檯手機上可以取消預約 —— 課卡本來就有取消鈕，拿掉「唯讀」兩字 */
+  C.innerHTML=head('SCHEDULE','行事曆','點日期看當天預約')+`<div class="card"><div id="fd-cal"></div></div>`;
   renderFdMonthView();
 };
 function renderFdMonthView(){
@@ -73788,7 +73862,9 @@ async function admCalMultiHTML(nDays){
        場地容量/其他教練占用判斷維持原樣。
      2026-11-03：連「全表掃一次」都還是整張11MB+下載到手機——改成只查這一週(dbBookingsRange)，
      members/coaches本來就小張，維持dbGetAll。 */
-  try{ [bks,mems,cos]=await Promise.all([dbBookingsRange(ymd(days[0]),ymd(days[6])),dbGetAll('members'),dbGetAll('coaches')]); }catch(_){}
+  /* 讀取失敗不畫空白週曆（2026-12-22 手機驗收高1）——回共用載入失敗卡 */
+  try{ [bks,mems,cos]=await Promise.all([dbBookingsRange(ymd(days[0]),ymd(days[6])),dbGetAll('members'),dbGetAll('coaches')]); }
+  catch(e){ return loadFailHTML('navTo(CUR_PAGE)', e&&e.message); }
   const byDate={};
   (bks||[]).forEach(b=>{ if(b&&b.status!=='cancelled'){ (byDate[b.date]||(byDate[b.date]=[])).push(b); } });
   const mm={}; (mems||[]).forEach(m=>{ mm[m.id]=m.name; });
@@ -77945,6 +78021,8 @@ async function memh2SelfSlots(ds, until, reschedId){
       title="這張預約目前就在這個時段">${t}<span class="cag-slot-tag">目前</span></button>`};
     if(_nowMin>=0 && m<_nowMin) return {k:'past', h:`<button type="button" class="cag-slot cag-slot-off" disabled
       title="這個時段已經過了">${t}<span class="cag-slot-tag">已過</span></button>`};
+    if(!r.free.has(m) && r.busy && r.busy.has(m)) return {k:'busy', h:`<button type="button" class="cag-slot cag-slot-off" disabled
+      title="這個時段你已經有其他預約">${t}<span class="cag-slot-tag">你這時有課</span></button>`};
     if(!r.free.has(m)) return {k:'full', h:`<button type="button" class="cag-slot cag-slot-off" disabled
       title="這個時段三個場地都被約走了">${t}<span class="cag-slot-tag">已額滿</span></button>`};
     /* 有空的場地各畫一列（2026-09-22 使用者：「該時段團課教室跟跑步機同時顯示　分成兩列」）——
@@ -79392,7 +79470,11 @@ async function msbProbeFree(){
     const err=await validateBooking(vbk,s.date,minToTime(m),60);
     return [m,err,vbk.venue_unit];
   }));
-  results.forEach(([m,err,vu])=>{ if(!err){ free.add(m); vids[m]=String(vu||'').split('_')[0]; } });
+  /* 自己這時有課（2026-12-22 手機驗收中7）：validateBooking 回「會員於該時段已有預約」
+     不是場地滿了，畫面要分開寫，不然客人以為整個時段都沒位。 */
+  const busy=new Set();
+  results.forEach(([m,err,vu])=>{ if(!err){ free.add(m); vids[m]=String(vu||'').split('_')[0]; }
+    else if(err==='會員於該時段已有預約') busy.add(m); });
   /* 每個時段的跑步機剩幾台（2026-09-16 使用者：「跑步機的數量有辦法顯示在快速預約介面嗎」）——
      客人挑時段時就該看得到還剩幾台，不必點進去才發現只剩一台。
      ⚠ 走 fetchDayOccupancy：與 validateBooking、msbPickSlot 同一支「當日佔用」RPC，
@@ -79442,7 +79524,7 @@ async function msbProbeFree(){
     }));
     _r.forEach(([m,vs])=>{ vlist[m]=vs.length?vs:(vids[m]?[vids[m]]:[]); });
   }catch(_){ [...free].forEach(m=>{ vlist[m]=vids[m]?[vids[m]]:[]; }); }
-  return {free,vids,tmFree,vlist,bh:_bh};
+  return {free,vids,tmFree,vlist,bh:_bh,busy};
 }
 async function msbLoadSlots(){
   const s=window._msb; if(!s) return;
@@ -82436,7 +82518,19 @@ function toggleMcCard(id){ _mcOpen[id]=!_mcOpen[id]; renderMemTickets(); }
 let _memTkData=null;
 PAGES.mem_tickets=async function(){
   memSignBannerCheck();   // 待簽合約浮動橫幅（我的票券頁也觸發，2026-07-28）
-  const[tickets,types,logs,bookings,contracts,_me]=await Promise.all([dbGetAll('member_tickets'),dbGetAll('ticket_types'),dbGetAll('ticket_logs').catch(()=>[]),dbGetAll('bookings').catch(()=>[]),dbGetAll('contracts').catch(()=>[]),dbGet('members',SESSION.id).catch(()=>null)]);
+  /* 預約、扣堂紀錄讀不到就停（2026-12-22 Dot 複驗 PR #9）——原本兩張都 .catch(()=>[])，
+     票券夾會把「剩 0 堂、最後一堂已預約還沒上」那張判成用完，持有張數少算、整張掉進歷史票，
+     使用紀錄也變成「尚無異動紀錄」。讀不到≠沒有，整頁換共用載入失敗卡，按重試重讀。
+     合約、本人資料維持原本的寬鬆讀法（只影響簽約提示與等級資訊，不影響堂數）。 */
+  _memTkData=null;   // 失敗時不能留著上一次的資料給分頁切換重畫
+  let tickets,types,logs,bookings,contracts,_me;
+  try{
+    [tickets,types,logs,bookings,contracts,_me]=await Promise.all([dbGetAll('member_tickets'),dbGetAll('ticket_types'),dbGetAll('ticket_logs'),dbGetAll('bookings'),dbGetAll('contracts').catch(()=>[]),dbGet('members',SESSION.id).catch(()=>null)]);
+  }catch(e){
+    if(CUR_PAGE!=='mem_tickets') return;   // 已經換到別頁
+    C.innerHTML=loadFailHTML('navTo(CUR_PAGE)', e&&e.message);
+    return;
+  }
   window._memContracts=(contracts||[]).filter(c=>c.member_id===SESSION.id);   // 我的合約（RLS 已限本人，這裡再過濾一次）
   window._ctByTicket=Object.fromEntries(window._memContracts.filter(c=>c.ticket_id).map(c=>[c.ticket_id,c.id]));   // 合約綁票券圓形卡（2026-07-28）
   /* 這張票的合約還沒簽（2026-08-22 使用者指示：「要簽約的票券，在圓形卡上方放一張簽名區，
@@ -82869,8 +82963,14 @@ function renderMemTickets(){
     ? `<div class="mtk-tabs">${_tabs.map(([k,l])=>
         `<button class="mtk-tab${window._mtkTab===k?' on':''}" onclick="mtkPickTab('${k}')">${l}</button>`).join('')}</div>`
     : '';
+  /* 會員等級卡與「主顧客優惠」先下架（2026-12-22 使用者定案：「先移除」）——
+     1 月等級制度要改，已通過的手機示範也拿掉了。memTierBlock／memTierBlockV2／openLoyalPerks
+     先留著不刪，1 月新制定案後再決定怎麼接回來。
+     「目前持有 N 張」改算全部分頁的有效票券（手機驗收低12）：原本 usable 只是目前分頁的，
+     切到團體課數字就跟著變。折抵券不是課程票券，不算進去。 */
+  const _liveN=mine.filter(t=>isLive(t)&&!isVoucherTk(t)).length;
   C.innerHTML=
-  (mtkV2?memTierBlockV2(tier, usable.length):memTierBlock(tier, usable.length))+
+  `<div class="mtk-count">${_liveN?`目前持有 <b>${_liveN}</b> 張有效票券`:'購課請洽櫃檯或您的教練'}</div>`+
   (mtkV2?tabRow:`<div class="mtk-entry-row">${selfPtEntryHTML()}${voucherEntryHTML()}</div>`)+
   memCreditEntryHTML()+
   memContractEntryHTML()+

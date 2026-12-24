@@ -12,9 +12,11 @@ const eq=(n,a,e)=>ok(n,JSON.stringify(a)===JSON.stringify(e),`得到 ${JSON.stri
 const grabFn=n=>{const i=src.indexOf('function '+n+'(');if(i<0)return'';let d=0;for(let k=src.indexOf('{',i);k<src.length;k++){if(src[k]==='{')d++;else if(src[k]==='}'){d--;if(!d)return src.slice(i,k+1);}}return'';};
 
 console.log('① 頁面結構');
-ok('★ 大標「我的票券」退場、改等級卡開頭',
-   /* 2026-08-22：V2 換成 memTierBlockV2（三條進度表），舊版仍是 memTierBlock */
-   /C\.innerHTML=\n\s*\(mtkV2\?memTierBlockV2\(tier, usable\.length\):memTierBlock\(tier, usable\.length\)\)\+/.test(src)
+/* 2026-12-22 使用者定案：等級卡與「主顧客優惠」先下架（1 月新制前），頁首改成全部分頁的持有張數 */
+ok('★ 頁首改持有張數、等級卡下架（memTierBlock／V2 仍保留待 1 月接回）',
+   /const _liveN=mine\.filter\(t=>isLive\(t\)&&!isVoucherTk\(t\)\)\.length;\n\s*C\.innerHTML=\n\s*`<div class="mtk-count">/.test(src)
+   && !/C\.innerHTML=\n\s*\(mtkV2\?memTierBlockV2/.test(src)
+   && /function memTierBlockV2\(ti, usableCount\)\{/.test(src)
    && !/<h1>我的票券<\/h1>/.test(src));
 ok('★ 載入本人資料（算 tier_epoch 起點用）', /dbGet\('members',SESSION\.id\)\.catch\(\(\)=>null\)\]\);/.test(src));
 /* 2026-08-05 二修（使用者附截圖）：規則不寫「與抽獎目標同一套」、VIP 條目不顯示 */
