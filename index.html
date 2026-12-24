@@ -19101,8 +19101,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261224.2000';
-const APP_VERSION_LABEL = 'v261224.2000';
+const APP_VERSION = '261224.2030';
+const APP_VERSION_LABEL = 'v261224.2030';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -78105,8 +78105,11 @@ async function memSelfBarSync(){
       const _futN=_fut.reduce((s,x)=>s+x.left,0), _futInf=_fut.some(x=>x.inf);
       const _futFrom=_fut.map(x=>x.st).sort()[0]||'';
       const _bkN=booked.filter(b=>b.status==='booked').length;   // 「已約」只算還沒上的（今天已簽到那堂不算）
-      /* 預約鈕＝第一顆［＋可約］的同一組參數：先找已生效、還有可約的票；都沒有才用最早生效的未生效票 */
-      const _tgt=_tkI.find(x=>x.eff&&(x.left>0||x.inf)) || _fut.slice().sort((a,b)=>a.st.localeCompare(b.st))[0] || null;
+      /* 預約鈕＝舊版圓卡列「第一顆［＋可約］」，原封不動沿用它的 from／ex（Dot 12/24 19:30：不自訂排序）——
+         圓卡列照票的到期日排；若排在最前面的是還沒生效的票，預約鈕就跟舊版一樣從那張的起日開始。
+         ⚠ 這可能跟摘要的「可再約（已生效）」不是同一張票，差異寫在 docs/mobile-g3-selfbar/README.md，等業主決定 */
+      const _fc=groups.reduce((r,g)=>r||g.cards.find(c=>!c.bk)||null,null);
+      const _tgt=_fc?{t:(groups.find(g=>g.cards.includes(_fc))||{}).tk||null, from:_fc.from, ex:_fc.ex||''}:null;
       const _canRsAny=booked.some(b=>b.member_id===SESSION.id && b.status==='booked' && b.coach_leave!==true);
       const _effEx=_tkI.filter(x=>x.eff&&(x.left>0||x.inf)).map(x=>x.ex).filter(Boolean).sort()[0]||'';
       /* 未生效可能好幾批、起日不同（Dot 12/24 19:00）：寫「共 N 點｜最早 M/D 起」，不要寫成全部都 M/D 起；各批起日在展開區 */
@@ -78124,7 +78127,7 @@ async function memSelfBarSync(){
       }
       if(_bkN) _sub.push(`已約 ${_bkN} 堂`);
       const _sum=`<b class="sbp-big">${_big}</b>`, _subH=_sub.length?`<span class="sbp-subl">${_sub.join('・')}</span>`:'';
-      const _first=_tgt?_tgt.t:null, _from=_tgt?_tgt.from:today, _fex=_tgt?_tgt.ex:'';
+      const _first=_tgt, _from=_tgt?_tgt.from:today, _fex=_tgt?_tgt.ex:'';
       const _rows=_tkI.map(x=>{
         const nm=escH(String(x.t.plan_name||(typeMap[x.t.ticket_type_id]||{}).name||'自主訓練'));
         return `<div class="sbp-row"><span class="sbp-n"><span class="sbp-nm">${nm}</span>${!x.eff?`<i class="sbp-t">${_md(x.st)} 起</i>`:''}${x.mnB?`<i class="sbp-t sbp-t2">已約 ${x.mnB}</i>`:''}</span><b>${x.inf?'不限':`${x.left} 點`}</b><span class="sbp-e">${x.ex?`${_md(x.ex)} 到期`:'無期限'}</span></div>`;
