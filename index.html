@@ -18791,6 +18791,24 @@ html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-pre
   body.mc-mode #app-screen.desktop-wide #content .ycl-design[data-d03-calendar]:has(.cal-body.cal-7d) .ycl-one-coach > span {font-size:13px;}
 }
 </style>
+<style id="m-coach-leave-askmgr-261225">
+.lv-undo-detail{display:flex;flex-direction:column;gap:6px;font-size:15px;line-height:1.45;color:#2E332B;}
+.lv-undo-detail{list-style:none;padding-left:14px;}
+.lv-undo-detail>li{display:grid;grid-template-columns:4.6em minmax(0,1fr);column-gap:8px;}
+.lv-undo-detail b{color:#33523F;font-weight:800;}
+.lv-undo-detail .lv-q{color:#8A2418;font-weight:800;}
+.lv-undo-stop{margin:8px 0 0;padding:10px 12px;border-radius:10px;background:#FBEDEA;color:#8A2418;font-size:15px;font-weight:700;}
+/* 教練請假請找主管登記（業主 12/24 23:00 選 A）：手機上一般教練與櫃檯看到的提示列——
+   沿用「按不動、但寫清楚原因」的 .ash-ei-off 版型，字色加深，不要淡到看不清。只在手機寬度。
+   回退：刪掉這段、coachLeaveAskMgrPh 與四個常數、六處 coachLeaveAskMgrPh() 分支、bkCoachLeave 的 _cn。 */
+@media (max-width:600px), (orientation:landscape) and (max-height:520px){
+  .ash-eirow.ash-ei-off.ash-ei-askmgr{border:1px solid #C9D8C6;background:#EEF2EC;}
+  .ash-eirow.ash-ei-off.ash-ei-askmgr .ash-eilb{font-size:15px;font-weight:800;color:#33523F;}
+  .ash-eirow.ash-ei-off.ash-ei-askmgr .ash-eisub{color:#4A5A4E;font-size:12.5px;}
+  .bkd-cleave-ask{display:inline-flex;align-items:center;margin-left:6px;padding:3px 10px;border-radius:999px;
+    font-size:12px;font-weight:800;color:#33523F;background:#EEF2EC;border:1px solid #C9D8C6;}
+}
+</style>
 </head>
 <body>
 <!-- Lucide icons, ISC. -->
@@ -19101,8 +19119,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261225.1400';
-const APP_VERSION_LABEL = 'v261225.1400';
+const APP_VERSION = '261225.1500';
+const APP_VERSION_LABEL = 'v261225.1500';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -37904,7 +37922,9 @@ async function ashEditAsk(id,ui){
     rows+=row(`closeModal();ashSubPick('${b.id}')`,'指派代課教練','從教練名單挑一位，或清除代課');
   else if(!_leave && (A.subLeave==='leave' || (A.isGroup && A.sub==='sub'))
           && typeof canCoachLeave==='function' && canCoachLeave(b) && !bkIsCoachLeave(b))
-    rows+=row(`closeModal();bkCoachLeave('${b.id}')`,'教練請假',
+    rows+=(typeof coachLeaveAskMgrPh==='function' && coachLeaveAskMgrPh())
+      ? row('',COACH_LEAVE_ASK_MGR_LB,COACH_LEAVE_ASK_MGR_SUB,'ash-ei-off ash-ei-askmgr')
+      : row(`closeModal();bkCoachLeave('${b.id}')`,'教練請假',
       (typeof bkCoachLeaveSub==='function')?bkCoachLeaveSub(b):'','ash-ei-danger');
   else if(!_leave && !A.isGroup && !(typeof bkIsSelf==='function' && bkIsSelf(b)))
     rows+=row('','指派代課教練',_lockWhy||'這堂目前不能指派代課','ash-ei-off');
@@ -37992,7 +38012,10 @@ async function ashEditAsk(id,ui){
      已請假的堂，這一張清單只留復原（且團課的請假是整堂取消、救不回來，照舊說清楚）。 */
   if(_leave){
     rows += (b.status==='coach_leave')
-      ? row(`ashCoachLeaveUndoAsk('${b.id}')`,'取消教練請假（復原）','本堂恢復原本的課、票券與效期一併回復','ash-ei-danger')
+      ? ((typeof coachLeaveAskMgrPh==='function' && coachLeaveAskMgrPh())
+          /* 復原也只有主管以上（業主 12/25 09:03）：手機上櫃檯與一般教練看到請找主管，不能按。 */
+          ? row('',COACH_LEAVE_UNDO_ASK_MGR_LB,COACH_LEAVE_UNDO_ASK_MGR_SUB,'ash-ei-off ash-ei-askmgr')
+          : row(`ashCoachLeaveUndoAsk('${b.id}')`,'取消教練請假（復原）','本堂恢復原本的課、票券與效期一併回復','ash-ei-danger'))
       : `<div class="ash-einote">這堂的教練請假是<b>整堂取消</b>，無法復原——需要的話請重新建課。</div>`
         + ((A.staff && !b.card_hidden)
            ? row(`closeModal();ashHideLeftAsk('${b.id}')`,'刪除預約',
@@ -38180,8 +38203,10 @@ async function ashSubPick(bid){
      acts.sub 的條件（!bkIsSelf）就不成立、這張挑選視窗根本進不來，
      把復原放這裡等於藏起來。 */
   const _lvRow=(typeof canCoachLeave==='function' && canCoachLeave(b) && !bkIsCoachLeave(b))
-    ? row(`closeModal();bkCoachLeave('${bid}')`,'教練請假',
-        (typeof bkCoachLeaveSub==='function')?bkCoachLeaveSub(b):'','ash-ei-danger')
+    ? ((typeof coachLeaveAskMgrPh==='function' && coachLeaveAskMgrPh())
+        ? row('',COACH_LEAVE_ASK_MGR_LB,COACH_LEAVE_ASK_MGR_SUB,'ash-ei-off ash-ei-askmgr')
+        : row(`closeModal();bkCoachLeave('${bid}')`,'教練請假',
+        (typeof bkCoachLeaveSub==='function')?bkCoachLeaveSub(b):'','ash-ei-danger'))
     : '';
   showModal(`<div class="ash-sheetmk"></div><div class="modal-title">指派代課教練</div>
     <div class="ash-eihead">${calMoveWho(b)}</div>
@@ -38193,12 +38218,56 @@ async function ashSubPick(bid){
 async function ashCoachLeaveUndoAsk(id){
   const b=await dbGet('bookings',id); if(!b){ showToast('找不到預約'); return; }
   if(b.status!=='coach_leave'){ showToast('這堂不是可復原的教練請假（團課請假是整堂取消，請重新建課）'); return; }
+  /* 手機版把「會變成什麼」逐項寫出來（業主 12/25：原課、票、效期警示照留，查不到原課不猜）——
+     只讀、不寫；判斷與下面 _bkCoachLeaveUndo 實際做的事同一套（原課取備註的「（原：…）」、票看有沒有當初的退堂帳）。
+     ⚠ 桌機照舊（桌機那批由另一份工作處理）。 */
+  let _ph=false; try{ _ph=window.matchMedia('(max-width:600px),(orientation:landscape) and (max-height:520px)').matches; }catch(_){}
+  let _detail='', _stop=false;
+  if(_ph){ try{
+    /* Dot 12/25 11:16：原課別、應退扣堂、效期來源任何一項無法確認 → 寫「待核對」並停止復原（確定鈕換成不能按），不猜。
+       只用這次復原本來就會讀的資料（預約、票券帳本、那張票；同一週其他請假看已載入的預約快取），不另開讀取。 */
+    const Q='<span class="lv-q">待核對</span>';
+    const _m=String(b.note||'').match(/（原：([^）]+)）/g);
+    const _orig=_m?_m[_m.length-1].replace(/（原：|）/g,'').split('；')[0]:'';
+    const _nm=async id=>{ if(!id) return ''; const c=await dbGet('coaches',id).catch(()=>null); return c?(coachDisp(c)||''):''; };
+    const _mn=b.coach_id?await _nm(b.coach_id):'', _sn=b.substitute_coach_id?await _nm(b.substitute_coach_id):'';
+    const _who=b.substitute_coach_id?`主責 ${_mn?escH(_mn):Q}・代課 ${_sn?escH(_sn):Q}`:(_mn?escH(_mn):Q);
+    const _logs=await dbGetAll('ticket_logs').catch(()=>null);
+    const _rf=(_logs||[]).filter(l=>l&&l.booking_id===b.id&&l.action==='refund')
+      .sort((x,y)=>String(x.created_at||'').localeCompare(String(y.created_at||''))).pop();
+    const _tid=(_rf&&_rf.ticket_id)||b.ticket_id||null;
+    const _t=_tid?await dbGet('member_tickets',_tid).catch(()=>null):null;
+    let _tk='', _ex='';
+    if(_logs===null || !_tid || !_t){ _tk=Q+'（查不到這堂用的票券）'; _stop=true; }
+    else if(_rf){ if(_t.status==='refunded'||(Number(_t.sessions_remaining)||0)<1){ _tk=Q+'（當初退回的那 1 堂已被用掉或票已作廢）'; _stop=true; }
+      else _tk=`「${escH(_t.plan_name||'票券')}」扣回當初退的 1 堂（剩 ${Number(_t.sessions_remaining)||0} → ${(Number(_t.sessions_remaining)||0)-1}）`; }
+    else _tk=`「${escH(_t.plan_name||'票券')}」當初沒有退堂，不用扣回`;
+    if(_t && !_stop){
+      if(!_t.expire_date){ _ex='這張票沒有到期日，不用調整'; }
+      else{
+        const _wk=leaveWeekKey(String(b.date).slice(0,10));
+        const _ext=leaveExtNet(_logs, _tid).filter(l=>leaveWeekKey(String(l.note).slice(0,10))===_wk);
+        const _others=(await dbGetAll('bookings').catch(()=>[])).filter(x=>x&&x.id!==b.id&&bkIsCoachLeave(x)&&x.status!=='cancelled'
+          &&String(x.ticket_id||'')===String(_tid)&&leaveWeekKey(String(x.date).slice(0,10))===_wk);
+        if(!_ext.length){ _ex=Q+'（帳本查不到這一週的展延紀錄）'; _stop=true; }
+        else if(_others.length) _ex=`同一週還有 ${_others.length} 堂教練請假，延長的 7 天保留不動`;
+        else _ex=`撤回這一週延長的 7 天（目前到期 ${String(_t.expire_date).replace(/-/g,'/')}）`;
+      }
+    }
+    if(!_orig) _stop=true;
+    _detail=`<ul class="ash-eibox lv-undo-detail">
+      <li><b>原本的課</b><span>${_orig?escH(_orig):Q+'（紀錄裡查不到）'}</span></li>
+      <li><b>教練</b><span>${_who}</span></li>
+      <li><b>票券</b><span>${_tk}</span></li>
+      <li><b>效期</b><span>${_ex||Q}</span></li></ul>
+      ${_stop?'<div class="lv-undo-stop">有項目待核對，先不復原。請核對紀錄後再處理。</div>':''}`;
+  }catch(_){ _detail='<div class="lv-undo-stop">資料讀不到，先不復原。</div>'; _stop=true; } }
   showModal(`<div class="ash-sheetmk"></div><div class="modal-title">取消教練請假？</div>
     <div class="ash-eihead">${calMoveWho(b)}　·　${String(b.date).replace(/-/g,'/')} ${String(b.start_time).slice(0,5)}</div>
-    <div class="ash-eibox" style="color:#1f6f54;">
-      本堂會恢復成原本的課別與狀態，當初退回的票券扣回、展延的效期也一併回調。</div>
+    ${_detail||`<div class="ash-eibox" style="color:#1f6f54;">
+      本堂會恢復成原本的課別與狀態，當初退回的票券扣回、展延的效期也一併回調。</div>`}
     <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">返回</button>
-      <button class="btn btn-green" onclick="closeModal();bkCoachLeaveUndo('${b.id}')">確定復原</button></div>`);
+      ${_stop?'<button class="btn btn-green" disabled>待核對，暫停復原</button>':`<button class="btn btn-green" onclick="closeModal();bkCoachLeaveUndo('${b.id}')">確定復原</button>`}</div>`);
 }
 function calMoveWho(b){
   if(!b) return '';
@@ -46899,6 +46968,17 @@ function bkCoachLeaveMode(b){ const v=b?bkPocketNow(b).coachLeave:null; return v
    沒有票可退、之後還可能被轉正誤綁（吳宜玲 8/21 案例）；這種堂請用「取消」釋出時段。
    團課例外：團課的票本來就不在 ticket_id、記在 ticket_logs 帳本。 */
 function canCoachLeave(b){ return !!b && !!bkCoachLeaveMode(b) && (bkIsGroup(b) || !!b.ticket_id); }
+/* 教練請假由主管以上登記（業主 12/24 23:00 選定 A；手機先做，桌機由桌機線同批對齊）——
+   一般教練（不是店長）與共用櫃檯：原本「教練請假」那一列改成看得清楚、但按不動的提示「請找主管登記」；
+   店長、管理員照舊。⚠ 只換手機上的入口長相，bkCoachLeave／_bkCoachLeaveGo、權限、後端、票券、通知都沒動；
+   iPad、桌機照舊（isMobileLayout 含 iPad 直式，所以另外用手機寬度判斷）。 */
+function coachLeaveAskMgrPh(){
+  let ph=false; try{ ph=window.matchMedia('(max-width:600px),(orientation:landscape) and (max-height:520px)').matches; }catch(_){}
+  if(!ph || typeof SESSION==='undefined' || !SESSION) return false;
+  return SESSION.role==='front_desk' || (SESSION.role==='coach' && !SESSION.is_manager);
+}
+const COACH_LEAVE_ASK_MGR_LB='教練請假｜請找主管登記', COACH_LEAVE_ASK_MGR_SUB='這堂請假要由店長或管理員登記';
+const COACH_LEAVE_UNDO_ASK_MGR_LB='取消教練請假｜請找主管', COACH_LEAVE_UNDO_ASK_MGR_SUB='要復原這堂請假，請由店長或管理員處理';
 /* 已經標記過教練請假了嗎 —— 教練課看狀態（coach_leave），團課是整堂取消、
    狀態會變 cancelled，所以另外立了 bookings.coach_leave 這個旗標記錄「為什麼取消」。 */
 function bkIsCoachLeave(b){ return !!b && (b.status==='coach_leave' || b.coach_leave===true); }
@@ -47013,13 +47093,17 @@ function bkCoachLeaveBtn(b, editable){
   /* 復原（2026-08-14 使用者需求：「不小心按錯的話沒有返回的功能嗎」）——
      教練課的請假（status=coach_leave）可一鍵復原；團課請假是整堂取消，無法復原、請重新建課。 */
   if(bkIsCoachLeave(b)){
-    const undoBtn=(editable && b.status==='coach_leave')
+    const undoBtn=(editable && b.status==='coach_leave' && typeof coachLeaveAskMgrPh==='function' && coachLeaveAskMgrPh())
+      ? `<span class="bkd-cleave-ask">${COACH_LEAVE_UNDO_ASK_MGR_LB}</span>`
+      : (editable && b.status==='coach_leave')
       ? `<button class="btn btn-ghost btn-sm" style="margin-left:6px;padding:2px 10px;font-size:11px;" onclick="bkCoachLeaveUndo('${b.id}')" title="按錯了？把這堂恢復成原本的課、票券扣回、效期回調">復原</button>`:'';
     return '<span class="tag" style="background:#fbe9e7;color:#b5372e;">教練請假</span>'+undoBtn;
   }
   if(!(editable && canCoachLeave(b))) return '';
   if(b.status==='cancelled'||b.status==='checked_in'||b.status==='completed') return '';
   const tip=bkCoachLeaveMode(b)==='cancel'?'整堂取消、逐名額退票、效期＋7 天':'退票、效期＋7 天、課種改自主訓練';
+  if(typeof coachLeaveAskMgrPh==='function' && coachLeaveAskMgrPh())
+    return `<span class="bkd-cleave-ask">${COACH_LEAVE_ASK_MGR_LB}</span>`;
   return `<button class="btn btn-ghost btn-sm bkd-cleave" onclick="bkCoachLeave('${b.id}')" title="${tip}">教練請假</button>`;
 }
 /* 先看清楚再按（2026-08-30 使用者指示：「請假展延的訊息要先提醒在確認」）——
@@ -47139,6 +47223,12 @@ async function bkCoachLeave(id){
   const _dupWk=(_t&&_from)?await leaveExtDoneThisWeek(b.ticket_id,b.date):false;
   const _f=x=>String(x||'').replace(/-/g,'/');
   const _mn=b.member_id?((await dbGet('members',b.member_id).catch(()=>null))||{}).name||'':'';
+  /* 手機上把「哪位教練」也寫出來（G 教練請假，12/24：日期、時段、教練、會員要清楚）；桌機照舊 */
+  /* 有代課時分開寫主責與代課（Dot 12/25 02:35）；查不到名字寫「待核對」，不猜 */
+  let _cn=''; try{ if(window.matchMedia('(max-width:600px),(orientation:landscape) and (max-height:520px)').matches && (b.coach_id||b.substitute_coach_id)){
+    const _nm=async id=>{ if(!id) return ''; const _c=await dbGet('coaches',id).catch(()=>null); return _c?(coachDisp(_c)||'待核對'):'待核對'; };
+    const _main=b.coach_id?await _nm(b.coach_id):'待核對';
+    _cn=b.substitute_coach_id?`主責 ${_main}・代課 ${await _nm(b.substitute_coach_id)}`:_main; } }catch(_){}
   const _wd=['日','一','二','三','四','五','六'];
   const _dt=parseYmd(b.date);
   /* 2026-09-11 收斂成四條短句（使用者：「每個視窗都清楚乾淨　不要規則一大堆」）。
@@ -47147,7 +47237,7 @@ async function bkCoachLeave(id){
        結果（綠底）→ 條件式警示（金框，只有踩到才出現）→ 規則短句 → 另一條路（分隔線下）。
      同一週只補一次的理由（2026-08-30 使用者：一週排五堂就會多延五週）留在這裡，畫面只寫結論。 */
   showModal(`<div class="ash-sheetmk"></div><div class="modal-title">教練請假・改為自主訓練</div>
-    <div class="lv-sub"><b>${String(b.date).slice(5).replace(/-/g,'/')}（${_dt?_wd[_dt.getDay()]:''}）${String(b.start_time).slice(0,5)}</b>　${escH(b.category||'')}${_mn?`　·　${escH(_mn)}`:''}</div>
+    <div class="lv-sub"><b>${String(b.date).slice(5).replace(/-/g,'/')}（${_dt?_wd[_dt.getDay()]:''}）${String(b.start_time).slice(0,5)}</b>　${escH(b.category||'')}${_cn?`　·　${escH(_cn)}`:''}${_mn?`　·　${escH(_mn)}`:''}</div>
     <div class="lv-out"><i>🏋️</i><span>這堂改成<b>自主訓練</b>　場地與時段保留，會員可以自己來練</span></div>
     ${_dupWk?`<div class="lv-warn"><span>⚠</span><span>效期<b>不再延長</b>　${_f(leaveWeekKey(b.date))} 那週已經延過（同一週只補一次）</span></div>`:''}
     <ul class="mk-pts" style="margin-top:0;">
