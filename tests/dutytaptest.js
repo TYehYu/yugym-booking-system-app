@@ -7,7 +7,8 @@ const g=(a,b)=>{const i=src.indexOf(a);return src.slice(i,src.indexOf(b,i)+b.len
 
 console.log('今日值班：依打卡狀態分流');
 ok('★ 兩格都改叫 chv2DutyTap（原本一律開掃碼視窗）',
-   (src.match(/onclick="chv2DutyTap\(\)"/g)||[]).length===2
+   /* 2026-12-25 手機重排 v3 多一個入口（值班打卡那一列），同樣呼叫 chv2DutyTap，所以至少 2 個 */
+   (src.match(/onclick="chv2DutyTap\(\)"/g)||[]).length>=2
    && /onkeydown="if\(event\.key==='Enter'\|\|event\.key===' '\)\{event\.preventDefault\(\);chv2DutyTap\(\);\}"/.test(src)
    && !/onclick="openStaffScanModal\(\)"[\s\S]{0,200}?admh-kpi admh-rev chv2-dutytap/.test(src));
 
