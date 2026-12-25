@@ -12,7 +12,7 @@
 | 桌機 | Work 的 R1 另做；兩邊顯示一致才評估上線 |
 
 ## 2. 這條流程在測試環境需要的東西（最小必要）
-**資料表**（結構照正式，資料全合成）：`employees`（＋非管理員讀的 `employees_public` 檢視）、`members`、`ticket_types`、`member_tickets`、`bookings`、`ticket_logs`、`change_log`（觸發器）。不需要：薪資、合約、發票、LINE 樣板、排程、通知推送設定、錢包／金流、真實帳密。
+**資料表**（結構照正式，資料全合成）：`employees`（＋非管理員讀的 `employees_public` 檢視）、`members`、`ticket_types`、`member_tickets`、`bookings`、`ticket_logs`、`shifts`（登記時會在排班表補登一筆請假，見 `coachLeaveToRoster`）、`change_log`（觸發器）。不需要：薪資、合約、發票、LINE 樣板、排程、通知推送設定、錢包／金流、真實帳密。
 **函式／RPC**：`fn_coach_leave_comp`（及其內部用的 `fn_tk_leave_comp_weeks`／`fn_tk_leave_comp_days`）、`fn_table_sigs`、`fn_change_sig`／`fn_change_tick`（快取校驗）、RLS 輔助 `current_staff_role`／`current_employee_id`／`current_member_id`／`is_admin`／`is_staff_desk`／`is_any_staff`。
 **RLS 與 GRANT**：上述表照正式的 policy；新建的表照 `docs/migrations/_TEMPLATE_new_table.sql`（建表→RLS→GRANT authenticated／service_role→policy，anon 不給）。
 **帳號（合成，要業主核准才建）**：管理員 1、店長（`is_manager=true` 的教練）1、一般教練 2（主責＋代課）、櫃檯 1、會員 2。密碼不經過 Claude。
@@ -36,7 +36,7 @@
 ## 4. 每一步預期（手機 390 與 375；每步記「預期／實際／前後截圖」）
 **登記（店長、管理員）**：課卡→調整課程→指派代課教練→教練請假→確認視窗（原課、主責／代課、堂數先不退、效期 X→X+7）。
 - 按「返回」：視窗關，預約、票券、帳本前後相同。
-- 按確定：toast「已標記教練請假…」；重新登入讀回：`bookings.status=coach_leave`、`category=自主訓練`、備註多一行「（原：…）」、帳本有該週「教練請假展延 7 天」、票券效期 +7（同週已延過則不再延）。
+- 按確定：toast「已標記教練請假…」；重新登入讀回：`bookings.status=coach_leave`、`category=自主訓練`、備註多一行「（原：…）」、帳本有該週「教練請假展延 7 天」、票券效期 +7（同週已延過則不再延）；排班表該教練當天多一筆請假時段（不影響薪資）。
 - 正常失敗（例如 RPC 拒絕）：toast 顯示原因、預約維持原狀；重複點只執行一次（`onceAct`）。
 
 **復原（店長、管理員）**：課卡→調整課程→取消教練請假（復原）→確認視窗。
