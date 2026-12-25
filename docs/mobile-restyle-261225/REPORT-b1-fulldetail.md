@@ -1,6 +1,6 @@
 # 內頁第 1 小批：課卡「完整明細」（v261226.0530）
 
-分支 `claude/mobile-restyle-detail-b1`，基底＝已交的 0300 整合版（c6b8262）。只加一段樣式（`/tmp/rs/src/rs3-detail.css` 併進 `m-restyle-261225`），不動任何程式。
+分支 `claude/mobile-restyle-detail-b1`，基底＝已交的 0300 整合版（c6b8262）。只在原本那段 `<style id="m-restyle-261225">` 尾端加一段 `#bk-fd` 樣式，不動任何程式。
 
 - 時間（第 2 列）放大成 30px 主角，日期 18px；其餘欄位改成「小標在上、內容在下」，去掉白框，細線分隔。
 - 英文眉標：LESSON DETAIL、TICKET（使用票券）、MEMBERS（學員名單）。
