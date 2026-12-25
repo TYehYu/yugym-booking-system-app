@@ -46,10 +46,12 @@ revoke all on function public.is_manager_or_admin() from public, anon;
 grant execute on function public.is_manager_or_admin() to authenticated, service_role;
 
 -- 2) bookings 觸發器：進出 coach_leave（R1、R2）要主管以上；R4 先放行
+-- ⚠ 這支刻意「不」用 security definer：definer 函式裡 current_user 會變成函式擁有者（postgres），
+--    下一行的放行判斷就會對所有人成立、等於沒擋。角色判斷交給本身是 definer 的 is_manager_or_admin()。
 create or replace function public.fn_coach_leave_role_guard() returns trigger
-language plpgsql security definer set search_path to 'public','pg_temp' as $$
+language plpgsql set search_path to 'public','pg_temp' as $$
 begin
-  if auth.role() = 'service_role' or current_user in ('postgres','supabase_admin') then return new; end if;
+  if current_user in ('postgres','supabase_admin','service_role') then return new; end if;
   if tg_op = 'INSERT' then
     if new.status = 'coach_leave' and not is_manager_or_admin() then
       raise exception 'COACH_LEAVE.MANAGER_ONLY' using errcode = '42501'; end if;
@@ -106,6 +108,7 @@ drop function if exists public.is_manager_or_admin();
 | T9 | 櫃檯 | 改一般預約（改時間、取消、簽到） | 照舊成功（不受影響） |
 | T10 | 團課 | 教練請假走整堂取消 | 照舊，學員 24 小時規則不變 |
 | T11 | `service_role`（Edge Function） | 任一進出 `coach_leave` | 放行 |
+| T11b | 一般教練、櫃檯 | 經由其他 SECURITY DEFINER 函式（例如簽到、未到課）間接改到 `status` | 確認那些函式內 `current_user` 是 postgres 時會被放行；逐支列出並決定是否要在函式內另擋（目前已知會改 `status` 的 RPC：`fn_checkin_booking`，只會把 `booked` 改成 `checked_in`，不涉及 `coach_leave`） |
 | T12 | 桌機＋手機 | 同一堂兩邊看到的入口、提示、結果 | 一致 |
 
 ## 7. 要業主與 Dot 決定的
