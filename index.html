@@ -18794,7 +18794,7 @@ html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-pre
 <style id="m-coach-leave-askmgr-261225">
 /* 教練請假請找主管登記（業主 12/24 23:00 選 A）：手機上一般教練與櫃檯看到的提示列——
    沿用「按不動、但寫清楚原因」的 .ash-ei-off 版型，字色加深，不要淡到看不清。只在手機寬度。
-   回退：刪掉這段、coachLeaveAskMgrPh 與兩個常數、四處 coachLeaveAskMgrPh() 分支、bkCoachLeave 的 _cn。 */
+   回退：刪掉這段、coachLeaveAskMgrPh 與四個常數、六處 coachLeaveAskMgrPh() 分支、bkCoachLeave 的 _cn。 */
 @media (max-width:600px), (orientation:landscape) and (max-height:520px){
   .ash-eirow.ash-ei-off.ash-ei-askmgr{border:1px solid #C9D8C6;background:#EEF2EC;}
   .ash-eirow.ash-ei-off.ash-ei-askmgr .ash-eilb{font-size:15px;font-weight:800;color:#33523F;}
@@ -19113,8 +19113,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261225.0300';
-const APP_VERSION_LABEL = 'v261225.0300';
+const APP_VERSION = '261225.0930';
+const APP_VERSION_LABEL = 'v261225.0930';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -38001,7 +38001,10 @@ async function ashEditAsk(id,ui){
      已請假的堂，這一張清單只留復原（且團課的請假是整堂取消、救不回來，照舊說清楚）。 */
   if(_leave){
     rows += (b.status==='coach_leave')
-      ? row(`ashCoachLeaveUndoAsk('${b.id}')`,'取消教練請假（復原）','本堂恢復原本的課、票券與效期一併回復','ash-ei-danger')
+      ? ((typeof coachLeaveAskMgrPh==='function' && coachLeaveAskMgrPh())
+          /* 復原也只有主管以上（業主 12/25 09:03）：手機上櫃檯與一般教練看到請找主管，不能按。 */
+          ? row('',COACH_LEAVE_UNDO_ASK_MGR_LB,COACH_LEAVE_UNDO_ASK_MGR_SUB,'ash-ei-off ash-ei-askmgr')
+          : row(`ashCoachLeaveUndoAsk('${b.id}')`,'取消教練請假（復原）','本堂恢復原本的課、票券與效期一併回復','ash-ei-danger'))
       : `<div class="ash-einote">這堂的教練請假是<b>整堂取消</b>，無法復原——需要的話請重新建課。</div>`
         + ((A.staff && !b.card_hidden)
            ? row(`closeModal();ashHideLeftAsk('${b.id}')`,'刪除預約',
@@ -46920,6 +46923,7 @@ function coachLeaveAskMgrPh(){
   return SESSION.role==='front_desk' || (SESSION.role==='coach' && !SESSION.is_manager);
 }
 const COACH_LEAVE_ASK_MGR_LB='教練請假｜請找主管登記', COACH_LEAVE_ASK_MGR_SUB='這堂請假要由店長或管理員登記';
+const COACH_LEAVE_UNDO_ASK_MGR_LB='取消教練請假｜請找主管', COACH_LEAVE_UNDO_ASK_MGR_SUB='要復原這堂請假，請由店長或管理員處理';
 /* 已經標記過教練請假了嗎 —— 教練課看狀態（coach_leave），團課是整堂取消、
    狀態會變 cancelled，所以另外立了 bookings.coach_leave 這個旗標記錄「為什麼取消」。 */
 function bkIsCoachLeave(b){ return !!b && (b.status==='coach_leave' || b.coach_leave===true); }
@@ -47034,7 +47038,9 @@ function bkCoachLeaveBtn(b, editable){
   /* 復原（2026-08-14 使用者需求：「不小心按錯的話沒有返回的功能嗎」）——
      教練課的請假（status=coach_leave）可一鍵復原；團課請假是整堂取消，無法復原、請重新建課。 */
   if(bkIsCoachLeave(b)){
-    const undoBtn=(editable && b.status==='coach_leave')
+    const undoBtn=(editable && b.status==='coach_leave' && typeof coachLeaveAskMgrPh==='function' && coachLeaveAskMgrPh())
+      ? `<span class="bkd-cleave-ask">${COACH_LEAVE_UNDO_ASK_MGR_LB}</span>`
+      : (editable && b.status==='coach_leave')
       ? `<button class="btn btn-ghost btn-sm" style="margin-left:6px;padding:2px 10px;font-size:11px;" onclick="bkCoachLeaveUndo('${b.id}')" title="按錯了？把這堂恢復成原本的課、票券扣回、效期回調">復原</button>`:'';
     return '<span class="tag" style="background:#fbe9e7;color:#b5372e;">教練請假</span>'+undoBtn;
   }
