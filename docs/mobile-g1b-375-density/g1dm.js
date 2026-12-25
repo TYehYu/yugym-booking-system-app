@@ -1,0 +1,8 @@
+const H=require('/home/user/qa/dcmp/harness.js');
+const MUA='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+const PORT=+process.env.PORT||8214, W=+(process.env.W||375), HH=+(process.env.HH||667);
+(async()=>{ const {page,ctx,errs}=await H.open('member',W,{port:PORT,height:HH,mobile:true,ua:MUA,fixtures:'/home/user/qa/fixtures-g1b-n4.js'}); await page.waitForTimeout(1800); await page.evaluate(()=>{try{closeModal();}catch(_){}}); await page.waitForTimeout(400);
+ const r=await page.evaluate(()=>{ const o=[]; const add=(lb,sel)=>{ const e=[...document.querySelectorAll(sel)].find(e=>e.getClientRects().length); if(!e){o.push(lb+':無');return;} const b=e.getBoundingClientRect(); o.push(`${lb}: y${Math.round(b.top)}–${Math.round(b.bottom)} h${Math.round(b.height)} ${e.className.toString().slice(0,40)}`); };
+  add('頂列','.topbar'); add('內容','#content'); add('標題','.memh2 .mh2-head, .mh2-g1b-head, .memh2 h1'); add('發票','.mh2-invpref'); add('下一堂','.mh2-next, .mh2-nx'); add('接下來','.mh2-up'); add('日期區','.memh2 .mh2-top, .memh2 .a2-date, .mh2-date'); add('週列','.memh2 .mh2-week, .memh2 .a2-week, .mh2-wk'); add('今天課卡','#content [onclick^="memh2Tap"]'); add('自主列','#mem-selfbar'); add('底部列','#bottom-nav');
+  const kids=[...document.querySelector('#content .admh2').children].map(e=>{const b=e.getBoundingClientRect(); return e.tagName+'.'+e.className.toString().split(' ').slice(0,2).join('.')+' y'+Math.round(b.top)+' h'+Math.round(b.height);}); return {o,kids}; });
+ console.log(JSON.stringify(r,null,1),'pe',errs.filter(e=>e.startsWith('pageerror')).length); await page.screenshot({path:`/tmp/g1dm-${PORT}-${W}.png`}); await ctx.close(); await H.close(); })();
