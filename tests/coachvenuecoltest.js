@@ -46,7 +46,7 @@ ok('★ 原畫面表頭前面加切換列（非手機回空字串）', /const _h
 ok('★ 新版讀的是同一週一到週日（日期列 7 天的堂數），用的還是原本那支 dbBookingsRange', /if\(_mv2\)\{[\s\S]{0,300}heroWeekMonday/.test(ag) && /dbBookingsRange\(/.test(ag));
 ok('★ 新版沿用正式版的資料（allBk 已合併同行卡、自己的課判斷、＋預約時段）', /host\.innerHTML=mv2CoachCalHTML\(\{allBk,bookings,isMineBk,isGroupBk,memMap,coachObj,selDate,todayStr,AG_START,AG_END,HOUR_H,yOf,nowMin,addLayer\}\)/.test(ag));
 ok('★ 原本兩欄（mine : rest）還在，非新版照舊', /cag-col-mine" data-date="\$\{ds\}"/.test(ag) && /onclick="cagColClick/.test(ag));
-ok('★ 新版只加 .m-v2 .mv2cal 範圍的樣式，不動舊版', (()=>{const lines=src.split('\n').filter(l=>/\.mv2-/.test(l)&&/^\s*\./.test(l));return lines.length>20&&lines.every(l=>l.split(',').every(s=>/\.m-v2 \.mv2cal/.test(s)||/\.m-v2 (\.admh-sticky )?\.mv2-view/.test(s)||!/\.mv2-/.test(s)));})());
+ok('★ 新版只加 .m-v2 .mv2cal 範圍的樣式，不動舊版', (()=>{const lines=src.split('\n').filter(l=>/\.mv2-/.test(l)&&/^\s*\./.test(l));return lines.length>20&&lines.every(l=>l.split(',').every(s=>/\.m-v2 \.mv2cal/.test(s)||/\.m-v2 (\.admh-sticky )?\.mv2-(view|cnote)/.test(s)||!/\.mv2-/.test(s)));})());
 ok('★ 新版樣式最小字 11px', (()=>{const css=src.split('\n').filter(l=>/^\.m-v2 \.mv2cal/.test(l)).join('\n');const fs=[...css.matchAll(/font-size:(\d+(?:\.\d+)?)px/g)].map(m=>+m[1]);return fs.length&&Math.min(...fs)>=11;})());
 
 console.log('\n新版畫面（用假預約實際算一次）');
