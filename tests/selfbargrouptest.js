@@ -70,7 +70,7 @@ console.log('\n③ 全部塞進畫面，必要時縮小圓形');
      && /font-size:calc\(var\(--sbsz,84px\)\*0\.178\)/.test(src)
      && /font-size:calc\(var\(--sbsz,84px\)\*0\.286\)/.test(src));
   ok('★★ 算式要扣掉標籤寬、內距、組間距與組內間距（不然會算得太寬）',
-     /const avail=el\.clientWidth - lw - PAD - Math\.max\(0,grps-1\)\*GGAP - Math\.max\(0,n-grps\)\*GAP;/.test(F));
+     /* G3（12/24）手機展開區改用量到的列寬 _rw，沒有時照舊用 el.clientWidth */ /const avail=(el\.clientWidth|\(_rw!=null\?_rw\+PAD:el\.clientWidth\)) - lw - PAD - Math\.max\(0,grps-1\)\*GGAP - Math\.max\(0,n-grps\)\*GAP;/.test(F));
   ok('★★★ 旋轉／改變寬度要重算（不重抓資料）',
      /window\.addEventListener\('resize', \(\)=>\{ try\{ memSelfBarFit\(\); \}catch\(_\)\{\} \}\);/.test(src)
      && /window\.addEventListener\('orientationchange', \(\)=>\{ setTimeout\(\(\)=>\{ try\{ memSelfBarFit\(\); \}catch\(_\)\{\} \},200\); \}\);/.test(src));

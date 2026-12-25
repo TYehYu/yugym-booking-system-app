@@ -122,12 +122,12 @@ console.log('\n④ 浮動列是 fixed —— 高度要自己扣，不然最後�
      /_sc\.clientHeight-top-16-barH/.test(src)
      && /window\.innerHeight - docTop - navH - 16 - barH/.test(src));
   ok('★★ .content 的下緣讓位只有一個地方在設（兩邊都設會打架）',
-     /if\(sc\) sc\.style\.paddingBottom=\(16\+h\)\+'px';/.test(src)
+     /* G3（12/24）手機摘要列多讓 8px：(16+h+_gap)，非手機 _gap=0 與原式相同 */ /if\(sc\) sc\.style\.paddingBottom=\(16\+h(\+_gap)?\)\+'px';/.test(src)
      && /\.content 的下緣讓位已由 memSelfBarFit 負責/.test(src));
   ok('★★ navH 移到分岔之前量（兩條路共用）',
      src.indexOf("let navH=0;") < src.indexOf("const _sc=document.body.classList.contains('memh2-shell')"));
   ok('★★ 也不能蓋住下方月曆 —— 月曆排在 .admh2-body 之後，屬於外層捲動內容',
-     /if\(sc\) sc\.style\.paddingBottom=\(16\+h\)\+'px';/.test(src)
+     /* G3（12/24）手機摘要列多讓 8px：(16+h+_gap)，非手機 _gap=0 與原式相同 */ /if\(sc\) sc\.style\.paddingBottom=\(16\+h(\+_gap)?\)\+'px';/.test(src)
      && /if\(!_sc\)\{ const _rt=body\.closest\('\.memh2'\); if\(_rt\) _rt\.style\.paddingBottom=barH\?\(16\+barH\)\+'px':''; \}/.test(src));
   ok('　 沒約的人要把留白清掉（交還給 CSS 的 16px），底下不會多一塊空白',
      /沒有浮動列時要把留白清掉（style 設回空字串，交還給 CSS 的 16px）/.test(src));
