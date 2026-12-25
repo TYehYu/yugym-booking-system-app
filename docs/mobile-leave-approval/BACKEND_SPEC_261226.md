@@ -1,6 +1,6 @@
 # 教練本人課程請假：後端角色限制（業務規格＋待驗清單）
 
-**只是規格與待驗清單，沒有執行。** 沒有寫入正式庫或測試庫，沒有改權限。下面的 SQL 是草稿，要業主本人同意、Dot 核過，才由有權限的人在測試環境先跑。
+**只是規格與待驗清單，沒有執行。**（12/26 依 Dot 00:48、業主 00:51 裁定更新：R4 改限主管以上、提示字、待驗 T8；此後不再查正式庫。） 沒有寫入正式庫或測試庫，沒有改權限。下面的 SQL 是草稿，要業主本人同意、Dot 核過，才由有權限的人在測試環境先跑。
 
 依據：使用者 12/22 13:31 確認「教練自己的課程請假要主管以上審核；桌機和主管手機同樣入口／提示／結果，兩邊驗收才一起上線；一般教練只看到『請洽主管』；團課學生 24 小時規則不變」；12/25 21:24 選「兩件都照建議」第 1 項：後端也擋，方案先給 Dot，寫庫要業主本人同意。
 
@@ -24,7 +24,7 @@
 | R1 | 把預約**改成**教練請假（`status` 從非 `coach_leave` → `coach_leave`，含新增時就是 `coach_leave`） | 管理員、在職主管教練 | `bookings` 觸發器 |
 | R2 | **復原**教練請假（`coach_leave` → `booked`） | 同上 | 同一個觸發器 |
 | R3 | 請假展延 7 天（`fn_coach_leave_comp`） | 同上（拿掉一般教練與櫃檯） | 函式開頭的角色判斷 |
-| R4 | `coach_leave` → `completed`（未到場結課） | **待定**：目前櫃檯當天會用。建議維持現行（所有能改預約的人），因為它不是「請假」本身 | 觸發器放行或納入 |
+| R4 | 已登記教練請假的課**變更結課結果**（`coach_leave` → `completed` 等任何離開 `coach_leave` 的改動） | 管理員、在職主管教練（**業主 12/26 00:51 裁定**，經 Dot 轉述：「已登記教練請假的課，復原及變更結課結果均由主管以上處理」；不另開櫃檯例外） | 同一個觸發器 |
 | R5 | 團課請假（整堂取消） | 不變，照現行與 24 小時規則 | 不動 |
 | R6 | 系統與後台（`service_role`、`postgres`、排程） | 一律放行 | 觸發器開頭判斷 |
 
@@ -45,7 +45,7 @@ $$;
 revoke all on function public.is_manager_or_admin() from public, anon;
 grant execute on function public.is_manager_or_admin() to authenticated, service_role;
 
--- 2) bookings 觸發器：進出 coach_leave（R1、R2）要主管以上；R4 先放行
+-- 2) bookings 觸發器：改成 coach_leave（R1）、以及任何離開 coach_leave 的改動（R2 復原、R4 變更結課結果）都要主管以上
 -- ⚠ 這支刻意「不」用 security definer：definer 函式裡 current_user 會變成函式擁有者（postgres），
 --    下一行的放行判斷就會對所有人成立、等於沒擋。角色判斷交給本身是 definer 的 is_manager_or_admin()。
 create or replace function public.fn_coach_leave_role_guard() returns trigger
@@ -60,7 +60,7 @@ begin
   if (old.status is distinct from 'coach_leave') and new.status = 'coach_leave'
      and not is_manager_or_admin() then
     raise exception 'COACH_LEAVE.MANAGER_ONLY' using errcode = '42501'; end if;
-  if old.status = 'coach_leave' and new.status = 'booked' and not is_manager_or_admin() then
+  if old.status = 'coach_leave' and new.status is distinct from 'coach_leave' and not is_manager_or_admin() then
     raise exception 'COACH_LEAVE.MANAGER_ONLY' using errcode = '42501'; end if;
   return new;
 end $$;
@@ -78,7 +78,7 @@ create trigger trg_coach_leave_role_guard
 ## 4. 影響
 
 - **前端**：手機主管端（`claude/mobile-leave-approval-1400`）已經只給主管以上按；桌機要同批對齊（Work 的 R1）。被擋時前端會收到 `42501` 與 `COACH_LEAVE.MANAGER_ONLY`，`dbPut` 的錯誤 toast 要顯示「請找主管登記」，**這段前端要一起改**，否則使用者只看到一般錯誤。
-- **櫃檯**：不能再登記或復原教練請假（符合規則）；其他改預約的功能不受影響（觸發器只看 `status` 進出 `coach_leave`）。
+- **櫃檯**：不能再登記、復原教練請假，也不能變更已請假課的結課結果（業主 12/26 00:51 裁定）；一般未請假課程的結課與其他改預約功能不受影響（觸發器只看 `status` 進出 `coach_leave`）。
 - **一般教練**：不能替自己的課登記請假（符合規則「請洽主管」）。
 - **既有資料**：`coach_leave` 目前 0 筆，沒有要回補的資料。
 - **快取**：觸發器擋下時沒有寫入，不需要 `dbCacheClear`；成功路徑與現在相同。
@@ -104,7 +104,8 @@ drop function if exists public.is_manager_or_admin();
 | T5 | 一般教練 | 直接呼叫 `fn_coach_leave_comp` | `COMP.FORBIDDEN`，帳本不變 |
 | T6 | 管理員、主管 | 復原 | 成功；堂數、效期、帳本照現行 |
 | T7 | 櫃檯、一般教練 | 復原 | 失敗，資料不變 |
-| T8 | 櫃檯 | 對 `coach_leave` 的課做「未到場結課」 | 依 R4 的決定（建議成功） |
+| T8 | 櫃檯、一般教練 | 對 `coach_leave` 的課做「未到場結課」或其他結課變更 | 失敗 `COACH_LEAVE.MANAGER_ONLY`，資料不變；畫面寫「請找主管處理」 |
+| T8b | 管理員、主管 | 同 T8 | 成功，結果照現行 |
 | T9 | 櫃檯 | 改一般預約（改時間、取消、簽到） | 照舊成功（不受影響） |
 | T10 | 團課 | 教練請假走整堂取消 | 照舊，學員 24 小時規則不變 |
 | T11 | `service_role`（Edge Function） | 任一進出 `coach_leave` | 放行 |
@@ -113,6 +114,6 @@ drop function if exists public.is_manager_or_admin();
 
 ## 7. 要業主與 Dot 決定的
 
-1. R4「未到場結課」要不要也限主管以上（建議不限）。
-2. 被擋時的提示字（建議「教練請假要請主管以上登記」）。
+1. ~~R4「未到場結課」要不要也限主管以上~~ → 業主 12/26 00:51 已裁定：限主管以上，不另開櫃檯例外。
+2. 被擋時的提示字：照 Dot 12/26 00:48，沿用「請找主管登記／復原／處理」（登記、復原、變更結課結果三種情境各用一個），桌機手機一致。
 3. 上線順序：桌機 R1 ＋ 手機主管端 ＋ 這支 SQL 同一天；SQL 建議在打烊後（21:00 後）跑。
