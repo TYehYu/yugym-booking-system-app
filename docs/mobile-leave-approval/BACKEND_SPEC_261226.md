@@ -108,7 +108,7 @@ drop function if exists public.is_manager_or_admin();
 | T9 | 櫃檯 | 改一般預約（改時間、取消、簽到） | 照舊成功（不受影響） |
 | T10 | 團課 | 教練請假走整堂取消 | 照舊，學員 24 小時規則不變 |
 | T11 | `service_role`（Edge Function） | 任一進出 `coach_leave` | 放行 |
-| T11b | 一般教練、櫃檯 | 經由其他 SECURITY DEFINER 函式（例如簽到、未到課）間接改到 `status` | 確認那些函式內 `current_user` 是 postgres 時會被放行；逐支列出並決定是否要在函式內另擋（目前已知會改 `status` 的 RPC：`fn_checkin_booking`，只會把 `booked` 改成 `checked_in`，不涉及 `coach_leave`） |
+| T11b | 一般教練、櫃檯 | 經由 SECURITY DEFINER 函式間接改 `status`（這些函式以 postgres 身分執行，觸發器會放行） | 正式庫唯讀查到程式碼裡提到 `coach_leave` 的有 4 支：`hr08_priv.fn_checkin_booking`、`hr08_priv.fn_move_booking_ticket`、`public.fn_coach_leave_comp_week`、`public.handle_checkin_reward`。**還沒逐支讀**，施工前要確認它們不會把預約改進或改出 `coach_leave`；若會，就在那支函式內加同樣的 `is_manager_or_admin()` 判斷 |
 | T12 | 桌機＋手機 | 同一堂兩邊看到的入口、提示、結果 | 一致 |
 
 ## 7. 要業主與 Dot 決定的
