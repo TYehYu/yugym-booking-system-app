@@ -18931,7 +18931,7 @@ html body .ycl-design[data-d03-calendar] .yslot-compact .yslot-c-head>.yslot-pre
         <input type="password" id="login-pw-staff" placeholder="輸入密碼" autocomplete="off" onkeydown="if(event.key==='Enter')doLoginStaff()">
       </div>
       <button class="btn-primary" onclick="doLoginStaff()">登入</button>
-      <div class="login-hint">登入後依帳號身份自動進入對應後台。</div>
+      <div class="login-hint" id="login-staff-hint">登入後依帳號身份自動進入對應後台。</div>
       <div class="login-switch"><span onclick="history.replaceState(null,'',location.pathname);switchLoginMode('member')">← 返回會員登入</span></div>
     </div>
   </div>
@@ -19131,8 +19131,8 @@ async function empMergeSelf(rows){
 let sb=null;
 // ── 版本號（日期+時間格式：年後兩碼+月+日.時分，例 26620.1058 = 26年6/20 10:58）──
 // 每次改版手動更新這一行即可，畫面與 title 會一起更新
-const APP_VERSION = '261225.1945';
-const APP_VERSION_LABEL = 'v261225.1945';
+const APP_VERSION = '261226.0950';
+const APP_VERSION_LABEL = 'v261226.0950';
 const CLOUD = !!(window.YUGYM_CONFIG && window.YUGYM_CONFIG.url && window.YUGYM_CONFIG.anonKey);
 if(CLOUD){ sb = supabase.createClient(window.YUGYM_CONFIG.url, window.YUGYM_CONFIG.anonKey); }
 
@@ -19143,6 +19143,7 @@ window.FEATURE_FLAGS = Object.assign({
   cancelBookingRpc: true,   // 取消改走 fn_cancel_booking（僅單人、有 ticket_id、自動政策；其餘走舊邏輯）
   leaveFinanceV5: true,   // 帳本／核對／金融通知：後端納管與權限守門
   leaveChoiceV4: true,    // 年度選擇與通知：送出鎖定、老闆退回、已讀與同意分離
+  leaveChoiceLine: true,  // 確認單旁的「用 LINE 通知」；後端還沒裝時按鈕自己不出現
   checkinBookingRpc: true,  // 簽到改走 fn_checkin_booking（後端發點；保留前端 30 分鐘時間限制）
 }, window.FEATURE_FLAGS||{});
 
@@ -22186,6 +22187,7 @@ const ROLE_LABEL={admin:'管理員',coach:'教練',member:'會員',front_desk:'�
 function switchLoginMode(mode){
   document.getElementById('login-member-view').classList.toggle('hidden', mode!=='member');
   document.getElementById('login-staff-view').classList.toggle('hidden', mode!=='staff');
+  try{ const sh=document.getElementById('login-staff-hint'); if(sh&&window._deepGo==='leave-choice') sh.textContent='請用自己的員工帳號登入，登入後會直接開啟你的特休確認單。'; }catch(_){}
   const e1=document.getElementById('login-err'); if(e1)e1.style.display='none';
   const e2=document.getElementById('login-err-staff'); if(e2)e2.style.display='none';
   /* LINE 優先版面（2026-07-25）：設定了 LIFF → LINE 主要、手機登入收合在連結後；
@@ -22740,6 +22742,14 @@ function hapticFeedback(ms){
   const sp=new URLSearchParams(location.search);
   if(sp.get('v')) history.replaceState(null,'',location.pathname+(location.hash||''));
 }catch(_){} })();
+/* 員工連結（2026-12-26）：?go=leave-choice 直達自己的特休確認單，LINE 通知用。
+   ・網址裡不放姓名、單號或任何代碼：看到哪一張單，只看登入的是誰。
+   ・LINE 訊息用一般網址＋openExternalBrowser=1（開手機的 Safari／Chrome，員工平常登入的地方），
+     不走 LIFF：那是會員入口，員工在那裡按「使用 LINE 登入」會被帶去會員申辦。
+   ・目標另存 sessionStorage 30 分鐘：登入前重新整理、換帳號（登出會重載）都不會忘記要去哪。 */
+const STAFF_DEEP={'leave-choice':'staff_leave_choices'};
+const STAFF_DEEP_MS=30*60000;
+function staffGoSave(go){ try{ if(go) sessionStorage.setItem('_staffGo',go+'|'+Date.now()); else sessionStorage.removeItem('_staffGo'); }catch(_){} }
 window._deepGo=(function(){
   try{
     const sp=new URLSearchParams(location.search);
@@ -22748,13 +22758,20 @@ window._deepGo=(function(){
       const st=new URLSearchParams(String(sp.get('liff.state')).replace(/^\?/,''));
       go=st.get('go');
     }
-    if(go) history.replaceState(null,'',location.pathname);   // 清掉參數，重整不重複觸發
+    if(go && STAFF_DEEP[go]){ staffGoSave(go); history.replaceState(null,'',location.pathname+'#staff'); return go; }
+    if(go){ staffGoSave(null); history.replaceState(null,'',location.pathname); }   // 清掉參數，重整不重複觸發
+    else{
+      const sv=String(sessionStorage.getItem('_staffGo')||'').split('|');
+      if(STAFF_DEEP[sv[0]] && Date.now()-Number(sv[1])<STAFF_DEEP_MS) return sv[0];
+      if(sv[0]) staffGoSave(null);
+    }
     return go||null;
   }catch(_){ return null; }
 })();
 function applyDeepLink(){
   const go=window._deepGo; if(!go) return false;
   window._deepGo=null;
+  if(STAFF_DEEP[go]) return applyStaffDeepLink(go);
   if(SESSION && SESSION.role==='member'){
     if(go==='scan'){ navTo('member_scan_checkin'); return true; }
     /* 2026-09-14 二修：LINE 圖文選單的「預約自主訓練」也走全螢幕視窗（原本是底部深綠面板） */
@@ -22765,6 +22782,29 @@ function applyDeepLink(){
     if(go==='bookings'||go==='home'){ navTo('mem_bookings'); return true; }
   }
   return false;
+}
+/* 員工連結進場。會員帳號 → 照常進會員首頁，另外問要不要換成員工帳號。 */
+function applyStaffDeepLink(go){
+  staffGoSave(null);
+  if(!SESSION) return false;
+  if(SESSION.role==='member' && !isRealAdmin()){
+    setTimeout(()=>{ try{
+      showModal(`<div class="modal-title">這是員工的確認單</div>
+        <div style="font-size:14px;color:var(--t2);line-height:1.8;">你現在登入的是會員帳號，看不到員工的特休確認單。</div>
+        <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">留在會員頁</button><button class="btn btn-green" onclick="staffGoRelogin('${go}')">改用員工帳號登入</button></div>`);
+    }catch(_){} },400);
+    return false;
+  }
+  try{ HR08.tab='choice'; }catch(_){}   /* 留停中的人只能進本人頁，落在「年度選擇」那一頁 */
+  try{ window._leaveFromLink=leaveOwner(); }catch(_){}
+  navTo(STAFF_DEEP[go]);
+  return true;
+}
+/* 換帳號：登出會重載頁面，所以先把目標和員工登入頁記好 */
+function staffGoRelogin(go){
+  staffGoSave(go);
+  try{ history.replaceState(null,'',location.pathname+'#staff'); }catch(_){}
+  return doLogout();
 }
 /* 店長＝櫃台級權限（2026-07-27 使用者定案：桌機同櫃台介面＋店長導覽列）。
    前端所有「後台人員」判斷統一走這裡；資料庫層 is_staff_desk() 已同步納入店長。 */
@@ -23462,6 +23502,7 @@ function wnBootShow(){
     if(!verUpEnabled()) return;
     const un=wnUnseen();
     if(!un.length) return;
+    if(STAFF_DEEP[window._deepGo]) return;     // 從 LINE 連結進來填確認單：不拿公告蓋住表單，紅點留著、下次進來再跳
     if(!un.some(x=>x&&x.big)){ return; }      // 沒有重要的 → 只留紅點，不打擾
     setTimeout(()=>{ try{ openWhatsNew({only:'unseen'}); }catch(_){} }, 600);
   }catch(_){}
@@ -23554,7 +23595,10 @@ function enterApp(){
   // 桌機｜管理員/櫃台 → 兩層導覽：開啟第一個主選單
   if(!isMobile && (isDeskLike())){
     const groups=visibleGroups();
-    if(groups[0]) selectGroup(groups[0].key);
+    /* 員工連結（?go=leave-choice）桌機也要直達；其他情況照舊開第一個主選單 */
+    const _sgo=!!STAFF_DEEP[window._deepGo];
+    if(_sgo && groups[0]) CUR_GROUP=groups[0].key;
+    if(!(_sgo && applyDeepLink()) && groups[0]) selectGroup(groups[0].key);
   }else{
     let firstItems;
     if(SESSION.role==='admin') firstItems = isMobile?MOBILE_ADMIN_NAV:NAV.admin;
@@ -75009,7 +75053,15 @@ const LEAVE_CHOICE_MESSAGES={
  'LEAVE.CASE_EXISTS':'這個年度的確認單已建立，請重新整理。',
  'LEAVE.STALE':'資料已更新，請重新整理後確認。',
  'LEAVE.BASIS_CHANGED':'計算基準已變更，請重新確認。',
- 'LEAVE.REASON_REQUIRED':'請填寫退回原因。'
+ 'LEAVE.REASON_REQUIRED':'請填寫退回原因。',
+ 'LEAVE.LINE_ALREADY_SENT':'今天已經發過 LINE 了，明天才能再提醒。',
+ 'LEAVE.LINE_IN_PROGRESS':'上一次還在發送，請過一分鐘再重新整理。',
+ 'LEAVE.LINE_NOT_NEEDED':'對方已經選好了，不用再通知。',
+ 'LEAVE.LINE_NOT_BOUND':'對方還沒綁定 LINE，沒有發送。',
+ 'LEAVE.LINE_NOTIFY_OFF':'對方關閉了 LINE 通知，沒有發送。',
+ 'LINE_REJECTED':'LINE 沒有接受這則訊息，沒有送出。',
+ 'LINE_UNKNOWN':'連線中斷，不確定有沒有送出。再按一次不會重複發送。',
+ 'NO_TOKEN':'LINE 官方帳號的設定讀不到，沒有發送。'
 };
 function leaveChoiceError(e){return LEAVE_CHOICE_MESSAGES[e&&e.code]||leaveErrText(e);}
 async function leaveChoiceRead(name,args){
@@ -75032,6 +75084,51 @@ function leaveChoiceHistoryHtml(items){
  const kinds={offer:'建立確認單',choose:'員工送出',return:'老闆退回'};
  return `<div class="ui-card"><h2 class="ui-card__title">處理紀錄</h2>${items.map(x=>`<div class="ui-note"><strong>${leaveChoiceEsc(kinds[x.kind]||'紀錄')}</strong> ${leaveChoiceEsc(x.recordedAt||'')}<p>${leaveChoiceEsc(x.choice==='carry'?'全部結轉':x.choice==='cash'?'全部折薪':x.reason||'')}</p><small>操作碼 ${leaveChoiceEsc(x.operationId)}</small></div>`).join('')}</div>`;
 }
+/* ── 從 LINE 通知的連結進來時，最上面多一段：你是誰、要做什麼、看錯帳號怎麼辦（2026-12-26）── */
+function leaveChoiceLinkHtml(my){
+ if(!window._leaveFromLink||window._leaveFromLink!==leaveOwner())return '';
+ const who=`目前登入的是「${leaveChoiceEsc(my.name)}」。`;
+ const sw='<button type="button" class="ui-btn ui-btn--sm" data-leave-choice-action="switch-account">換帳號登入</button>';
+ if(!my.caseId)return `<div class="ui-note ui-note--warn" id="leave-choice-link"><strong>這個帳號沒有確認單要填</strong><p>${who}如果不是你的帳號，請換成自己的員工帳號；如果是，請跟老闆確認。</p><div style="margin-top:8px">${sw}</div></div>`;
+ if(my.status==='submitted')return `<div class="ui-note" id="leave-choice-link"><strong>你已經送出了，不用再填</strong><p>${who}要改的話，請老闆退回後再重新選擇。</p></div>`;
+ if(my.canChoose===true)return `<div class="ui-note" id="leave-choice-link"><strong>請選擇年底沒休完的特休怎麼處理</strong><p>${who}不是你的帳號請先換。</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="ui-btn ui-btn--primary ui-btn--sm" data-leave-choice-action="go-form">去填寫</button>${sw}</div></div>`;
+ return `<div class="ui-note ui-note--warn" id="leave-choice-link"><strong>這張確認單現在不能填</strong><p>${who}請跟老闆確認。</p></div>`;
+}
+/* ── 管理員追蹤：LINE 通知（2026-12-26）。能不能發由後端決定，這裡只把狀態說出來 ── */
+function leaveChoiceLineOn(){return !!(window.FEATURE_FLAGS&&window.FEATURE_FLAGS.leaveChoiceLine===true);}
+function leaveChoiceLineHtml(x){
+ if(!x)return '';
+ const at=x.last?leaveChoiceEsc(x.last.at):'',help=t=>`<p class="ui-help">${t}</p>`;
+ if(x.block==='not_bound')return help('還沒綁定 LINE，收不到通知。綁定的地方在員工資料。');
+ if(x.block==='notify_off')return help('對方關閉了 LINE 通知，不能發送。');
+ if(x.block==='sent_today')return help(`LINE 已在 ${at} 送出，今天不能再發。`);
+ if(x.block==='sending')return help('LINE 發送中，請過一分鐘再重新整理。');
+ if(x.block||!x.preview)return '';
+ const st=x.last&&x.last.status;
+ const label=st==='sent'?'再用 LINE 提醒一次':st==='failed'?'重新發送 LINE':st==='unknown'?'再送一次確認':'用 LINE 通知';
+ const note=st==='sent'?`上次在 ${at} 送出。`:st==='failed'?`上次（${at}）沒有送出：${x.last.http===429?'LINE 官方帳號的則數可能用完了':'LINE 沒有接受這則訊息'}。`:st==='unknown'?`上次（${at}）結果不明。再按一次不會重複發送。`:'';
+ return `${note?help(note):''}<div style="margin-top:8px"><button type="button" class="ui-btn ui-btn--sm" data-leave-choice-action="line-notify" data-case="${leaveChoiceEsc(x.caseId)}">${label}</button></div>`;
+}
+async function leaveChoiceLineSend(item){
+ const state=leaveChoiceContext();if(state.busy)return;
+ const owner=state.owner;state.busy=true;
+ document.querySelectorAll('[data-leave-choice-action="line-send"]').forEach(b=>{b.disabled=true;b.textContent='發送中…';});
+ let code='LINE_UNKNOWN';
+ try{
+  const r=await sb.functions.invoke('line-leave-choice-notify',{body:{caseId:item.caseId,revision:item.revision}});
+  const d=r&&r.data;
+  if(d&&d.ok===true)code='';
+  else if(d&&d.code)code=d.code;
+  else if(r&&r.error&&r.error.context&&r.error.context.status===404)code='LINE_NOT_READY';
+ }catch(_){}
+ state.busy=false;
+ if(owner!==leaveOwner())return;
+ const msg=code===''?'LINE 已送出。LINE 不會回報對方看了沒有，選好後這裡會變成「已送出・方式鎖定」。'
+  :code==='LINE_NOT_READY'?'LINE 通知功能還沒啟用，沒有發送。'
+  :LEAVE_CHOICE_MESSAGES[code]||(/FORBIDDEN|SELF_APPROVAL/.test(code)?'這個帳號不能發送，沒有發送。':'沒有發送，請重新整理後再試。');
+ closeModal();showToast(msg);
+ if(CUR_PAGE==='staff_leave_choices'){await PAGES.staff_leave_choices();const f=document.getElementById('leave-choice-feedback');if(f)f.textContent=msg;}
+}
 PAGES.staff_leave_choices=async function(){
  if(!SESSION||!['admin','coach','front_desk'].includes(SESSION.role)){showToast('請以員工身分登入');return;}
  if(!leaveChoiceEnabled()){C.innerHTML=head('LEAVE','我的特休','新制尚未啟用')+'<div class="ui-empty">尚在驗收中，目前不能操作新制。</div>';return;}
@@ -75042,19 +75139,26 @@ PAGES.staff_leave_choices=async function(){
   if(owner!==leaveOwner()||CUR_PAGE!=='staff_leave_choices')return;
   if(!my||!Array.isArray(inbox))throw new Error('回傳資料不完整，暫停操作');
   state.my=my;
-  let admin=null,adminError='',history=[];
+  let admin=null,adminError='',history=[],lineItems=[],lineError=false;
   if(SESSION.role==='admin'){
    try{admin=await leaveChoiceRead('fn_leave_choice_admin',{p_year:my.year});if(!admin||!Array.isArray(admin.items))throw new Error('清單不完整');if(leaveChoiceTestMode())admin={...admin,items:admin.items.filter(x=>String(x.employeeId||'').startsWith('zz-draft-gate-'))};}
    catch(e){adminError=leaveChoiceError(e);}
+   /* 後端還沒裝（PGRST202）→ 不出現按鈕，其他照舊；真的讀取失敗才講 */
+   if(admin&&admin.isOwner&&leaveChoiceLineOn()&&admin.items.some(x=>x.caseId)){
+    try{const ls=await leaveChoiceRead('fn_leave_choice_line_status',{p_year:my.year});if(ls&&Array.isArray(ls.items))lineItems=ls.items;}
+    catch(e){if(e.pgcode!=='PGRST202')lineError=true;}
+   }
   }
   if(my.caseId)history=await leaveChoiceRead('fn_leave_choice_history',{p_case:my.caseId});
   if(owner!==leaveOwner()||CUR_PAGE!=='staff_leave_choices')return;
-  state.admin=admin;
+  state.admin=admin;state.line=lineItems;
   const pending=state.ctx.unknown;
   const pendingHtml=pending?`<div class="ui-note ui-note--warn"><strong>上次請求尚待確認</strong><p>請以原操作碼確認，不要重新建立請求。${pending.conflict?'操作碼衝突，請先核對處理紀錄。':''}</p><button class="ui-btn" data-leave-choice-action="retry" ${pending.conflict?'disabled':''}>確認原請求</button><button class="ui-btn" data-leave-choice-action="review-abandon">查核後放棄原請求</button></div>`:'';
   let adminHtml='';
-  if(admin)adminHtml=`<section class="ui-card"><h2 class="ui-card__title">管理員追蹤</h2>${admin.items.map(x=>`<div class="ui-card"><strong>${leaveChoiceEsc(x.name)}</strong> <span class="ui-badge ui-badge--muted">${leaveChoiceEsc(x.eligibility==='excluded'?'不適用':leaveChoiceStatusLabel(x.status))}</span>${x.readiness&&x.readiness.ready===false?'<p class="ui-help">資料待補，不能正式結算。</p>':''}${x.caseId?`<button class="ui-btn ui-btn--sm" data-leave-choice-action="history" data-case="${leaveChoiceEsc(x.caseId)}">查看紀錄</button>`:''}${admin.isOwner&&x.eligibility==='eligible'&&!pending?(x.status==='not_offered'?`<button class="ui-btn ui-btn--primary ui-btn--sm" data-leave-choice-action="offer" data-emp="${leaveChoiceEsc(x.employeeId)}">建立確認單</button>`:x.status==='submitted'&&my.windowOpen?`<button class="ui-btn ui-btn--sm" data-leave-choice-action="return" data-case="${leaveChoiceEsc(x.caseId)}" data-revision="${Number(x.revision)}">退回重選</button>`:''):''}</div>`).join('')}</section>`;
-  C.innerHTML=head('LEAVE','我的特休','選擇方式與年底實際餘額分開保存')+`<div id="leave-choice-v4">${pendingHtml}${leaveChoiceInboxHtml(inbox)}${leaveChoiceCardHtml({...my,canChoose:my.canChoose&&!pending})}${leaveChoiceHistoryHtml(history)}${adminError?`<div class="ui-note ui-note--warn">無法取得管理員清單：${leaveChoiceEsc(adminError)}</div>`:''}${adminHtml}<p id="leave-choice-feedback" role="status"></p></div>`;
+  if(admin)adminHtml=`<section class="ui-card"><h2 class="ui-card__title">管理員追蹤</h2>${admin.items.map(x=>`<div class="ui-card"><strong>${leaveChoiceEsc(x.name)}</strong> <span class="ui-badge ui-badge--muted">${leaveChoiceEsc(x.eligibility==='excluded'?'不適用':leaveChoiceStatusLabel(x.status))}</span>${x.readiness&&x.readiness.ready===false?'<p class="ui-help">資料待補，不能正式結算。</p>':''}${x.caseId?`<button class="ui-btn ui-btn--sm" data-leave-choice-action="history" data-case="${leaveChoiceEsc(x.caseId)}">查看紀錄</button>`:''}${admin.isOwner&&x.eligibility==='eligible'&&!pending?(x.status==='not_offered'?`<button class="ui-btn ui-btn--primary ui-btn--sm" data-leave-choice-action="offer" data-emp="${leaveChoiceEsc(x.employeeId)}">建立確認單</button>`:x.status==='submitted'&&my.windowOpen?`<button class="ui-btn ui-btn--sm" data-leave-choice-action="return" data-case="${leaveChoiceEsc(x.caseId)}" data-revision="${Number(x.revision)}">退回重選</button>`:''):''}${x.caseId&&!pending?leaveChoiceLineHtml(lineItems.find(l=>l.caseId===x.caseId&&l.revision===x.revision)):''}</div>`).join('')}${lineError?'<p class="ui-help">LINE 通知的狀態讀不到，暫時不能發送。</p>':''}</section>`;
+  const linkHtml=leaveChoiceLinkHtml({...my,canChoose:my.canChoose&&!pending});
+  const inboxHtml=leaveChoiceInboxHtml(inbox),cardHtml=leaveChoiceCardHtml({...my,canChoose:my.canChoose&&!pending});
+  C.innerHTML=head('LEAVE','我的特休','選擇方式與年底實際餘額分開保存')+`<div id="leave-choice-v4">${pendingHtml}${linkHtml?linkHtml+cardHtml+inboxHtml:inboxHtml+cardHtml}${leaveChoiceHistoryHtml(history)}${adminError?`<div class="ui-note ui-note--warn">無法取得管理員清單：${leaveChoiceEsc(adminError)}</div>`:''}${adminHtml}<p id="leave-choice-feedback" role="status"></p></div>`;
  }catch(e){if(owner===leaveOwner()&&CUR_PAGE==='staff_leave_choices')C.innerHTML=head('LEAVE','我的特休','讀取未完成')+`<div class="ui-note ui-note--warn">${leaveChoiceEsc(leaveChoiceError(e))}。為避免誤判，目前不能操作。</div>`;}
 };
 function leaveChoiceModal(title,body,action,attrs=''){
@@ -75084,7 +75188,16 @@ if(!window._leaveChoiceClickBound){
    if(a==='abandon'){if(!document.getElementById('leave-choice-reviewed')?.checked){showToast('請先核對處理紀錄');return;}leaveUnknownSet(state.ctx,null);state.ctx.op=leaveNewOp();closeModal();await PAGES.staff_leave_choices();return;}
    if(a==='read-notice'){await leaveChoiceRead('fn_leave_choice_read',{p_event:el.dataset.event});await PAGES.staff_leave_choices();return;}
    if(a==='history'){const rows=await leaveChoiceRead('fn_leave_choice_history',{p_case:el.dataset.case});if(state.owner!==leaveOwner()||CUR_PAGE!=='staff_leave_choices')return;showModal(`<div class="ui-modal"></div><div class="ui-modal-title">處理紀錄</div><div class="ui-modal-body">${leaveChoiceHistoryHtml(rows)}</div><div class="ui-modal-foot"><button class="ui-btn" onclick="closeModal()">關閉</button></div>`);return;}
+   if(a==='go-form'){document.querySelector('#leave-choice-v4 input[name="choice"]')?.closest('.ui-field-row')?.scrollIntoView({block:'center',behavior:'smooth'});return;}
+   if(a==='switch-account'){await staffGoRelogin('leave-choice');return;}
    if(state.ctx.unknown){showToast('請先確認原請求');return;}
+   if(a==='line-notify'||a==='line-send'){
+    if(!state.admin?.isOwner)return;
+    const item=(state.line||[]).find(x=>x.caseId===el.dataset.case);if(!item||item.block||!item.preview)return;
+    if(a==='line-send'){await leaveChoiceLineSend(item);return;}
+    const name=(state.admin.items.find(x=>x.caseId===item.caseId)||{}).name||'';
+    leaveChoiceModal('用 LINE 通知 '+name,`<div class="ui-note" style="white-space:pre-wrap;overflow-wrap:anywhere">${leaveChoiceEsc(item.preview)}</div><p class="ui-help">按「確認」就會送出，送出後收不回來。同一張單一天最多發一次。</p>`,'line-send',`data-case="${leaveChoiceEsc(item.caseId)}"`);return;
+   }
    if(a==='submit-choice'){
     const chosen=document.querySelector('#leave-choice-v4 input[name="choice"]:checked');
     if(!chosen||!['cash','carry'].includes(chosen.value)){showToast('請先選擇折薪或結轉');return;}
