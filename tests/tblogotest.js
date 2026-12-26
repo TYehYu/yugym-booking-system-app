@@ -4,15 +4,21 @@ const s=fs.readFileSync(__dirname+'/../index.html','utf8');
 let pass=0, fail=0;
 const t=(n,ok)=>{ ok?pass++:fail++; console.log((ok?'  ok  ':'  FAIL')+'  '+n); };
 
-t('頂欄改用 Training／YUGYM／有肌訓練 三段結構',
-  /<span class="tb-mark"><span class="tb-lgm"><span class="tb-lgm-script">Training<\/span><span class="tb-lgm-en">YUGYM<\/span><\/span><span class="tb-lgm-zh">有肌訓練<\/span><\/span>/.test(s));
+t('頂欄改用 肌字章／YUGYM／有肌訓練 三段結構（2026-12-20 跟官網統一）',
+  /<span class="tb-mark"><span class="tb-seal" aria-hidden="true">肌<\/span><span class="tb-lgm"><span class="tb-lgm-en">YUGYM<\/span><\/span><span class="tb-lgm-zh">有肌訓練<\/span><\/span>/.test(s));
 t('舊的行內色碼版本已移除', !/<span style="color:var\(--gold\);">YUGYM<\/span>/.test(s));
-t('草寫用與登入頁同一組字體（Yellowtail 優先）',
-  /\.topbar \.tb-lgm-script\{[^}]*"Yellowtail","Snell Roundhand","Apple Chancery","Brush Script MT",cursive/.test(s.replace(/\n\s*/g,'')));
-t('Training 靠右對齊、壓在 YUGYM 上方（負下邊距）',
-  /\.topbar \.tb-lgm-script\{display:block;text-align:right;margin:0 \.08em -\.30em 0;/.test(s));
-t('尺寸用 em，跟著 .tb-mark 走（桌機 24／手機 19／17 不必各寫一份）',
-  /font-size:\.56em/.test(s) && /\.topbar \.tb-lgm-en\{display:block;font-size:1em/.test(s));
+t('草寫 Training 與 Yellowtail 已全部移除（含字型請求）',
+  !/tb-lgm-script|lgm-script|lgm-word/.test(s) && !/family=Yellowtail/.test(s));
+t('字章是圓框、跟著字色（currentColor），尺寸用 em 跟著 .tb-mark 走',
+  /\.topbar \.tb-seal\{[^}]*width:2\.2em;height:2\.2em;border:1\.2px solid currentColor;border-radius:50%;/.test(s));
+t('YUGYM 用已載入的 Cormorant Garamond、寬字距（官網字標）',
+  /\.topbar \.tb-lgm-en\{display:block;font-family:"Cormorant Garamond"[^}]*letter-spacing:\.26em;/.test(s));
+t('夜間／Ink 的金色覆寫一併換成字章（不然字章會沒跟著變色）',
+  /:is\(\.tb-seal,\.tb-lgm-en\)\{color:var\(--gold\);\}/.test(s) && /:is\(\.tb-seal,\.tb-lgm-en\)\{color:#A98A55 !important;\}/.test(s));
+t('★ 「肌」直接在字章裡、沒有內層 span（不然會被 .tb-mark span 染成別的顏色）',
+  !/class="tb-seal-ch"/.test(s));
+t('★ 有肌訓練仍是 .tb-mark 的最後一個子元素（:last-child 副標規則靠它）',
+  /<span class="tb-lgm-zh">有肌訓練<\/span><\/span>\s*<span class="tb-ver"/.test(s));
 t('.tb-mark 改 inline-flex 靠底對齊', /\.topbar \.tb-mark\{display:inline-flex;align-items:flex-end/.test(s));
 t('手機那條也從 baseline 改 flex-end（否則有肌訓練會被拉到最上面）',
   /\.topbar \.tb-mark\{display:flex;align-items:flex-end;gap:7px;white-space:nowrap;\}/.test(s));
