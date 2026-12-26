@@ -8,6 +8,7 @@
      ③ 取消走既有的 cancelBooking，而且是 force＋silent
      ④ 權限只給管理員／店長 */
 const fs=require('fs');
+const mig=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/docs/migrations/20261221_closure_extension.sql','utf8');
 const src=fs.readFileSync(process.env.HOME+'/Projects/yugym-booking-system-app/index.html','utf8');
 let pass=0,fail=0;
 const ok=(n,c,x)=>{ if(c){pass++;console.log('  ✓ '+n);} else {fail++;console.log('  ✗ '+n+(x!==undefined?'  → '+JSON.stringify(x):''));} };
@@ -66,7 +67,7 @@ ok('★★★ 取消理由先寫進 booking（cancelBooking 會重讀，所以�
    /cur\.cancel_reason=reasonTxt;\s*\n\s*await dbPut\('bookings',cur\);/.test(src));
 ok('★★★ 動手前重算一次（視窗可能開很久）',
    /const st=await cdayStat\(ds\);\s+\/\/ 重新算一次/.test(src));
-ok('★★★ 展延有寫進票券帳本', /臨時停課展延：\$\{from\} → \$\{to\}/.test(src));
+ok('★★★ 展延有寫進票券帳本（2026-12-21 起在後端 fn_cday_extend 寫）', /insert into ticket_logs\(id,ticket_id,action,delta,booking_id,operator,note\)\s*values \('LG-CD-'/.test(mig));
 ok('★★ 做完清掉動到的那幾張表的快取',
    /dbCacheClear\(\['bookings','member_tickets','ticket_logs','notifications'\]\);[\s\S]{0,80}closeModal\(\);/.test(src));
 ok('★★ 防連點（onceAct）', /async function cdayGo\(\)\{ return onceAct\('cday', \(\)=>_cdayRun\(\)\); \}/.test(src));
@@ -123,18 +124,23 @@ console.log('\n\u2465 2026-10-23 颱風假當天踩到的兩個洞');
      （見⑧）。這裡只要守住「欄位真的被寫進去」。 */
   ok('★★★ 取消前會寫下理由',
      /cur\.cancel_reason=reasonTxt;/.test(src));
-  ok('★★★ 展延前先看帳本：這張票這一天延過就跳過',
-     /const _mark=`｜\$\{ds\} 全館停課`;/.test(src)
-     && /\/\^\(臨時停課\|天災停課\)展延\/\.test\(l\.note\)/.test(src)
-     && /_done\[String\(l\.ticket_id\)\]=1;/.test(src)
-     && /if\(_done\[String\(st\.tk\[i\]\.id\)\]\)\{ extSkip\+\+; continue; \}/.test(src));
-  ok('★★★ 帳本讀不到就整個不展延（寧可不延，也不要重複延）',
-     /讀不到展延紀錄，這次先不展延票券（避免重複延）/.test(src)
-     && /for\(let i=0;i<st\.tk\.length && _done;i\+\+\)\{/.test(src));
-  ok('★★ 同一圈內也不會重複（成功後立刻記起來）',
-     /_done\[String\(t\.id\)\]=1;/.test(src));
-  ok('★★ 紀錄的尾巴用同一個 _mark，下次才比對得到',
-     /臨時停課展延：\$\{from\} → \$\{to\}（\$\{days\} 天）\$\{_mark\}/.test(src));
+  /* 2026-12-21 Dot 第四次複驗：防重從「前端讀帳本」搬到後端同一筆交易（fn_cday_extend）——
+     每張票「先佔 closure_day_marks（一張票一天一列）→ 改效期 → 寫帳」一起成或一起退。
+     同時送出、寫帳失敗都不會重延；店休佔同一張表，兩條路共用。實際行為在
+     docs/closure-extension/local/run.sh 用本機資料庫驗（含併發與寫帳失敗）。 */
+  ok('★★★ 展延走後端同一筆交易（不再前端逐張改效期）',
+     /await clxRpc\('fn_cday_extend',\{p_date:ds,p_ticket_ids:st\.tk\.map\(t=>String\(t\.id\)\)\.filter\(id=>stoppedTk\[id\]\),p_days:days,p_reason:reasonShort\}\);/.test(src)
+     && !/t\.expire_date=to;\s*if\(t\.status==='expired'\) t\.status='usable';\s*await dbPut\('member_tickets',t\);/.test(src));
+  ok('★★★ 後端：先鎖票、再佔防重、再改效期、再寫帳，同一個子交易（Dot 第五次複驗：鎖定順序跟店休一致）',
+     /select \* into t from member_tickets where id = v_tid for update;[\s\S]*?insert into closure_day_marks\(ticket_id, day, source\) values \(v_tid, p_date, 'emergency'\);[\s\S]*?update member_tickets set expire_date = v_to[\s\S]*?insert into ticket_logs[\s\S]*?when unique_violation then v_skip := v_skip \+ 1;[\s\S]*?when others then v_fail := v_fail \+ 1;/.test(mig));
+  ok('★★ 展延整個沒完成：講清楚這次沒有任何一張被延（不承諾重按：課都停掉後同一顆鈕已經按不了）',
+     /展延沒有完成，這次沒有任何一張被延/.test(src));
+  ok('★★★ 後端自己確認票屬於那天被臨時停課停掉的課，不是的不延、講出張數',
+     /b\.date = p_date and b\.status::text = 'cancelled'[\s\S]*?cancel_reason like '臨時停課%' or b\.cancel_reason like '天災停課%'[\s\S]*?v_rej := v_rej \+ 1;/.test(mig)
+     && /張的課沒有停掉，沒延/.test(src));
+  ok('★★ 紀錄的尾巴照舊「｜日期 全館停課」，舊資料也補進防重紀錄',
+     /'臨時停課展延：'\|\|v_from\|\|' → '\|\|v_to\|\|'（'\|\|p_days\|\|' 天）｜'\|\|p_date\|\|' 全館停課　'/.test(mig)
+     && /select public\.fn_closure_backfill_marks\(\);/.test(mig));
   ok('★★★ 訊息改成「可以再按一次，已處理的不會重複」',
      /可以再按一次，已處理的不會重複/.test(src)
      && !/堂失敗，請重按一次/.test(src));

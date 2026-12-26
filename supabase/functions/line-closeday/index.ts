@@ -30,6 +30,33 @@ const CORS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
+/* 這位會員要不要寫「票券效期已延長」（2026-12-22 Dot 第六次複驗）——
+   逐位、逐名額確認：他那天每一堂被臨時停課停掉的課，用到的每一張票都已有那天的展延紀錄
+   （closure_day_marks，source＝emergency／legacy），才寫；否則只通知停課，不承諾展延。
+   單人課看 ticket_id；團課看 seat_tickets 裡他的每一格（key＝會員 id 或「會員 id#n」），格數要等於他在 member_ids 出現的次數
+   （會員自己報名團課不寫 seat_tickets → 查不到用哪張票 → 不承諾）。
+   ⚠ index.html 的 cdayExtConfirmedMembers 是同一份判斷（App 那一封），兩邊要一起改。 */
+// <ext-confirm>
+function extConfirmedMembers(bks: any[], done: Set<string>): Set<string> {
+  const okM: any = {}, badM: any = {};
+  (bks || []).forEach((b: any) => {
+    if (Array.isArray(b.member_ids) && b.member_ids.length) {
+      const st: any = (b.seat_tickets && typeof b.seat_tickets === 'object') ? b.seat_tickets : {};
+      const need: any = {};
+      b.member_ids.forEach((m: any) => { if (m) need[String(m)] = (need[String(m)] || 0) + 1; });
+      Object.keys(need).forEach((m: string) => {
+        const tks = Object.keys(st).filter((k: string) => String(k).split('#')[0] === m).map((k: string) => st[k]);
+        const ok = tks.length === need[m] && tks.every((t: any) => t && done.has(String(t)));
+        (ok ? okM : badM)[m] = 1;
+      });
+    } else if (b.member_id) {
+      const m = String(b.member_id);
+      ((b.ticket_id && done.has(String(b.ticket_id))) ? okM : badM)[m] = 1;
+    }
+  });
+  return new Set(Object.keys(okM).filter((m: string) => !badM[m]));
+}
+// </ext-confirm>
 const nid = () => 'NT-CD' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* 與 line-push-daily 同一套人話（403＝沒加好友是最常見的那一種） */
@@ -109,7 +136,7 @@ Deno.serve(async (req) => {
        之後改成「臨時停課・<理由>」—— 使用者可以自己打理由，前綴固定。
        只認前綴、不認理由本身，所以使用者打什麼都不影響這裡找得到課。 */
     const { data: bks, error: bkErr } = await admin.from('bookings')
-      .select('id,member_id,member_ids,cancel_reason,status')
+      .select('id,member_id,member_ids,cancel_reason,status,ticket_id,seat_tickets')
       .eq('date', date).eq('status', 'cancelled')
       .or('cancel_reason.like.臨時停課*,cancel_reason.like.天災停課*');
     if (bkErr) return J({ ok: false, error_code: 'BOOKINGS_QUERY', detail: bkErr.message }, 500);
@@ -126,6 +153,14 @@ Deno.serve(async (req) => {
       return J({ ok: true, date, bookings: (bks || []).length, members: 0, sent: 0 });
     }
 
+    /* ── 誰的票真的延了（Dot 第六次複驗）：讀那天的展延紀錄；讀不到就當沒有，整批只通知停課 ── */
+    let extOk = new Set<string>();
+    if (extDays > 0) {
+      const { data: mk, error: mkErr } = await admin.from('closure_day_marks')
+        .select('ticket_id').eq('day', date).in('source', ['emergency', 'legacy']);
+      if (!mkErr) extOk = extConfirmedMembers(bks || [], new Set<string>((mk || []).map((x: any) => String(x.ticket_id))));
+    }
+
     /* ── 已經發過的不重發 ── */
     const { data: done, error: dErr } = await admin.from('notifications')
       .select('recipient_id').eq('type', 'cday_line').like('body', '%' + date + '%');
@@ -139,20 +174,21 @@ Deno.serve(async (req) => {
     const md = date.slice(5).replace('-', '/');
     /* 沒有展延時那一行要整行消失，不能留一個空行（與 line-push-daily 的場地那一行同一個做法）。
        ⚠ 空字串在這裡是「真的要一個空行」，所以不能用 filter(Boolean) 整串清掉 —— 分段組。 */
-    const text = ['【有肌訓練 貼心提醒】', '停課通知', '']
+    const textOf = (withExt: boolean) => ['【有肌訓練 貼心提醒】', '停課通知', '']
       .concat([`${reasonLine}，${md} 的課程已取消。`, '這一堂沒有扣堂數。'])
-      .concat(extDays > 0 ? [`票券效期已延長 ${extDays} 天。`] : [])
+      .concat(withExt ? [`票券效期已延長 ${extDays} 天。`] : [])
       .concat(['', '請重新預約，造成不便請見諒。', '',
         '（這是系統自動發送的訊息，直接回覆不會有人看到；需要協助請聯繫櫃檯）'])
       .join('\n');
+    const text = textOf(false);
 
     if (dryRun) {
       return J({
         ok: true, dryRun: true, date, bookings: (bks || []).length,
-        members: ids.size, already_sent: sentAlready.size,
+        members: ids.size, already_sent: sentAlready.size, ext_confirmed: extOk.size,
         no_line: (mems || []).filter((m: any) => !m.line_user_id).length,
         opt_out: (mems || []).filter((m: any) => m.line_notify === false).length,
-        text,
+        text, text_with_ext: extDays > 0 ? textOf(true) : null,
       });
     }
     if (!token) return J({ ok: false, error_code: 'NO_TOKEN' }, 500);
@@ -161,13 +197,14 @@ Deno.serve(async (req) => {
     const failDetail: Array<{ member: string; reason: string }> = [];
     for (const m of (mems || [])) {
       const mid = String((m as any).id);
+      const withExt = extDays > 0 && extOk.has(mid);
       if (sentAlready.has(mid)) { skipSent++; continue; }
       if (!(m as any).line_user_id) { skipNoLine++; continue; }
       if ((m as any).line_notify === false) { skipOptOut++; continue; }
       const r = await fetch('https://api.line.me/v2/bot/message/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ to: (m as any).line_user_id, messages: [{ type: 'text', text }] }),
+        body: JSON.stringify({ to: (m as any).line_user_id, messages: [{ type: 'text', text: textOf(withExt) }] }),
       });
       if (r.ok) {
         sent++;
@@ -176,7 +213,7 @@ Deno.serve(async (req) => {
           await admin.from('notifications').insert({
             id: nid(), recipient_type: 'member', recipient_id: mid, type: 'cday_line',
             title: '停課通知（LINE 已送出）',
-            body: `${date} 全館停課的 LINE 通知已送出` + (extDays > 0 ? `，票券效期 +${extDays} 天` : ''),
+            body: `${date} 全館停課的 LINE 通知已送出` + (withExt ? `，票券效期 +${extDays} 天` : ''),
             read: true, created_at: new Date().toISOString(),
           });
         } catch (_) { /* 留痕失敗不影響推播本身 */ }
@@ -197,7 +234,7 @@ Deno.serve(async (req) => {
       } catch (_) { /* 記錄失敗不影響其他人 */ }
     }
     const out = {
-      ok: true, date, bookings: (bks || []).length, members: ids.size,
+      ok: true, date, bookings: (bks || []).length, members: ids.size, ext_confirmed: extOk.size,
       sent, skip_already_sent: skipSent, skip_no_line: skipNoLine, skip_opt_out: skipOptOut,
       failed, fail_detail: failDetail, by: who,
     };
