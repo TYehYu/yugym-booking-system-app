@@ -43,7 +43,8 @@ function makeEnv(db,o){
     DB_CACHE_TTL:20000, DB_CACHE_TTL_BY:{}, DB_SWR_MAX:600000, DELTA_MAX:o.deltaMax||400,
     occCacheClear:()=>{},
     sb:{
-      rpc:async()=>({data:Object.assign({bookings:db.sigOf()},{_log:db.logAt()}),error:null}),
+      /* 2026-12-19：fn_change_tick 假裝不存在（＝退回舊做法），這支只測增量補資料 */
+      rpc:async(n)=>n==='fn_change_tick' ? {data:null,error:{code:'PGRST202'}} : ({data:Object.assign({bookings:db.sigOf()},{_log:db.logAt()}),error:null}),
       from:(t)=>({
         select(){
           if(t==='change_log'){
@@ -68,7 +69,7 @@ function makeEnv(db,o){
      這支測的是增量補資料，存檔行為由 idbcachetest 驗，這裡放個空的即可。 */
   /* 0823：dbGetAll 會呼叫 dbWhy() 記錄快取決策（純量測）——沙箱補一個空的。 */
   const code=['function dbWhy(){}', "let _dbDeltaWhy='';", 'function cacheMarkDirty(){}', grabFn('dbCacheClear'),
-    'let _sigPromise=null,_sigAt=0;\n'+grabFn('tableSigs'),
+    'let _sigPromise=null,_sigAt=0;\nlet _tickPromise=null,_tickAt=0,_tickOff=false,_sigsCache=null,_sigsTick=null;\n'+grabFn('changeTick')+'\n'+grabFn('tableSigs'),
     'async '+grabFn('dbDeltaPatch'),
     /* 2026-08-05：10 分鐘整表校正改背景做（_dbRebaseBg），一起帶進沙箱 */
     /* 2026-10-02：dbGetAll 多了「快取筆數要與簽章相符」的自我檢查（見 cacherowstest），
