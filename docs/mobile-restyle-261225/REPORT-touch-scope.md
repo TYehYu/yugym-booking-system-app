@@ -6,23 +6,29 @@
 
 只改「新版」的套用條件。原本是寬 ≤600，或橫式且高 ≤520；現在再加上 `(hover:none) and (pointer:coarse)`，也就是主要輸入是手指的時候才套用。
 
-**樣式（4 段，整合包新加的）**
+**樣式（3 段 media query，整合包新加的）**
 
 | 樣式 | 內容 |
 |---|---|
 | `m-restyle-261225` | 主體 |
 | `m-admin-nav-g7-261225` | 管理員底部「會員」格 |
-| `m-member-home-g1b-261225` | 會員首頁下一堂卡 |
-| `m-member-selfbar-261224` | 自主訓練列 |
+| `m-member-selfbar-261224`（第二段，約 19781 行） | 自主訓練列 |
 
-**小段判斷（6 處，都是整合包新加的）**
+`m-member-home-g1b-261225`（會員首頁下一堂卡）本身沒有 media query，是靠下面的 `memh2PhG1b()` 判斷才加上 class，所以不用另外改。
+
+**小段判斷（5 處 `matchMedia`，都是整合包新加的）**
 
 | 判斷 | 用途 |
 |---|---|
-| `rs3On()` | 各頁眉標頁首、`rs3pg-*` class |
-| G6 管理員首頁 | 未打卡、待處理 |
-| G1b ×2 | `memh2NextCardHTML`、`memh2PhG1b` |
-| 會員自主訓練列 | 新呈現 |
+| G6 管理員首頁（約 32075 行） | 未打卡、待處理 |
+| `rs3On()`（約 78703 行） | 各頁眉標頁首、`rs3pg-*` class |
+| `memh2NextCardHTML`（約 79059 行） | G1b 下一堂卡 |
+| `memh2PhG1b`（約 79099 行） | G1b 下一堂卡 class |
+| 會員自主訓練列 `_ph`（約 79498 行） | 新呈現 |
+
+另外兩處改的是版號（`APP_VERSION`、`APP_VERSION_LABEL`）。合計就是 aeda589 裡 `index.html` 的 3＋5＋2 處。
+
+> 更正（12/26 10:05，Dot 10:00 指出）：這份報告和 PR 留言 8081563953 原本寫「4 段樣式、6 處判斷」，數錯了。程式沒有改，只改這段紀錄。
 
 源檔 `/tmp/rs/src/base.css` 同步改了。
 
@@ -66,7 +72,7 @@
 
 ## 回退
 
-把那 4 段樣式的 media query、6 處 `matchMedia` 字串裡的 ` and (hover:none) and (pointer:coarse)` 拿掉。也可以 `git revert` 這個 commit。
+把那 3 段樣式的 media query、5 處 `matchMedia` 字串裡的 ` and (hover:none) and (pointer:coarse)` 拿掉。也可以 `git revert` 這個 commit。
 
 ## 沒驗／限制
 
